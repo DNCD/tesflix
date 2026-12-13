@@ -1,6 +1,7 @@
 # Builds the self-hosted server image, runs the tests inside it, smoke-tests the
 # container and publishes it to GitHub Container Registry:
 #   ghcr.io/tesflix/tesflix:latest      every push to main
+#   ghcr.io/tesflix/tesflix:dev         every push to dev
 #   ghcr.io/tesflix/tesflix:sha-<7>     every build (pin or roll back to one)
 #   ghcr.io/tesflix/tesflix:<x.y.z>     tags named v<x.y.z>
 # On Unraid: Docker tab → Check for Updates → Apply Update pulls the new :latest.
@@ -9,7 +10,7 @@ name: image
 on:
   # paths: everything but the repository's own pages and settings, the README's pictures, the showcase and the export tool.
   push:
-    branches: [main]
+    branches: [main, dev]
     paths: ['**', '!.github/**', '.github/workflows/image.yml', '!README.md', '!CONTRIBUTING.md', '!SECURITY.md', '!LICENSE', '!.gitattributes', '!docs/screenshots/**', '!showcase/**', '!tools/export-public*.mjs']
     tags: ['v*']
   pull_request:
@@ -122,6 +123,7 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=raw,value=dev,enable=${{ github.ref == 'refs/heads/dev' }}
             type=sha,prefix=sha-,format=short
             type=match,pattern=v(.*),group=1
 
