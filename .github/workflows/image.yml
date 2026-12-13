@@ -13,7 +13,6 @@ on:
     paths: ['**', '!.github/**', '.github/workflows/image.yml', '!README.md', '!CONTRIBUTING.md', '!SECURITY.md', '!LICENSE', '!.gitattributes', '!docs/screenshots/**', '!showcase/**', '!tools/export-public*.mjs']
     tags: ['v*']
   pull_request:
-    paths: ['**', '!.github/**', '.github/workflows/image.yml', '!README.md', '!CONTRIBUTING.md', '!SECURITY.md', '!LICENSE', '!.gitattributes', '!docs/screenshots/**', '!showcase/**', '!tools/export-public*.mjs']
   workflow_dispatch:
 
 permissions:
