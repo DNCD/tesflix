@@ -1,0 +1,26 @@
+services:
+  # The service and container keep the name from before TesFlix: renamed, `docker compose up -d`
+  # on an existing install would start a second container beside the first, on the same port.
+  tescast:
+    image: ghcr.io/tesflix/tesflix:latest   # built by CI; `docker compose pull` to update
+    # build: .                                    # or build it here instead
+    container_name: tescast
+    restart: unless-stopped
+    ports:
+      - "8770:8080"   # host port: any free one
+    volumes:
+      - ./config:/config            # Unraid: /mnt/user/appdata/tesflix:/config (an install from before TesFlix: keep its own folder)
+    environment:
+      # Who gets full access (emails and/or Plex usernames). Vehicles sign in by QR with Plex; friends are switched on in Settings → Friends.
+      ALLOWED_USERS: "you@example.com"
+      # ACCESS_CODE: ""             # optional fallback code
+      # LAN address of Plex. Optional: without it the server finds Plex through your account.
+      # PLEX_URL: "http://192.168.1.10:32400"
+      VIDEO_ENCODER: "libx264"      # or h264_vaapi (Intel/AMD iGPU), h264_qsv, h264_nvenc
+      MAX_HEIGHT: "1080"
+      MAX_VIDEO_KBPS: "6000"
+      # MAX_STREAMS: "4"            # videos at once; not set: no limit
+      # FRIEND_STREAMS: "2"         # of those, for one friend
+    # Uncomment for Intel/AMD hardware encoding with VIDEO_ENCODER=h264_vaapi:
+    # devices:
+    #   - /dev/dri:/dev/dri

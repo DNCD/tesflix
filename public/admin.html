@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex">
+<title>TesFlix admin</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="Admin">
+    <div class="brand"><svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#F5F5F7"></rect><path d="M12.5 9.5l10 6.5-10 6.5z" fill="#050506"></path></svg>TesFlix admin</div>
+    <button data-go="live" aria-current="page">Live <span class="n" id="n-live"></span></button>
+    <button data-go="today">Today</button>
+    <button data-go="problems">Problems <span class="n hot" id="n-open"></span></button>
+    <button data-go="speed">Speed</button>
+    <button data-go="people">People <span class="n" id="n-people"></span></button>
+    <button data-go="sessions">Sessions</button>
+    <button data-go="server">Server</button>
+    <div class="foot" id="foot"></div>
+  </nav>
+  <header class="status" id="status" aria-label="The server now"></header>
+  <main>
+    <section id="live"><div class="scroll" id="live-in"></div></section>
+    <section id="today" hidden><div class="scroll" id="today-in"></div></section>
+    <section id="problems" hidden>
+      <div class="split">
+        <div class="list">
+          <div class="bar"><h1>Problems</h1>
+            <div class="chips" role="group" aria-label="Show"><button data-f="open" aria-pressed="true">Open<i id="c-open"></i></button><button data-f="fixed" aria-pressed="false">Fixed<i id="c-fixed"></i></button><button data-f="ignored" aria-pressed="false">Ignored<i id="c-ignored"></i></button><button data-f="all" aria-pressed="false">All</button></div>
+            <input class="find" id="find" type="search" placeholder="Number, person, service, words" aria-label="Find a problem">
+          </div>
+          <div class="fails" id="fails"></div>
+          <div class="rows" id="rows" role="listbox" aria-label="Problems" tabindex="0"></div>
+          <div class="keys hide-s"><kbd>J</kbd> <kbd>K</kbd> move &nbsp; <kbd>F</kbd> fixed &nbsp; <kbd>I</kbd> ignore &nbsp; <kbd>/</kbd> find</div>
+        </div>
+        <div class="detail" id="detail"></div>
+      </div>
+    </section>
+    <section id="speed" hidden><div class="scroll" id="speed-in"></div></section>
+    <section id="people" hidden><div class="scroll" id="people-in"></div></section>
+    <section id="sessions" hidden><div class="scroll" id="sessions-in"></div></section>
+    <section id="server" hidden><div class="scroll" id="server-in"></div></section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="hover-tip" id="tip" hidden></div>
+<script type="module" src="admin.js"></script>
+</body>
+</html>

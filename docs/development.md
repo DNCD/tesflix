@@ -1,0 +1,107 @@
+# TesFlix server: developer guide
+
+For working on the code. What TesFlix is and how to install it: the [main README](../README.md).
+
+## Configure
+
+The owners' guide is [`docs/settings.md`](settings.md). Keep it in step with this table.
+
+| Variable | Default | |
+|---|---|---|
+| `ALLOWED_USERS` | empty | who gets full access (Plex usernames or emails). Empty: the first sign-in from your home internet becomes the owner. |
+| `ACCESS_CODE` | off | optional fallback code typed on the vehicle |
+| `PUBLIC_URL` | from each request | the address people reach TesFlix at; QR codes and links use it |
+| `UPDATE_CHECK` | `1` | `0` stops the daily look for a newer build (shown in About and Diagnostics) |
+| `NOTIFY_URL` | off | a webhook (Discord, ntfy, Slack, Home Assistant…) that hears about a friend's request, a new vehicle, Plex needing linking, an update and wrong-code limits; `NOTIFY_EVENTS` picks which, `NOTIFY_NAMES=1` adds names |
+| `TRUSTED_PROXIES` | this machine and private networks | addresses or ranges of your reverse proxy, comma separated. Only these are believed about who a visitor is. Set it if your proxy has a public address. |
+| `PUID` / `PGID` | `99` / `100` | the user and group TesFlix runs as inside the container (it doesn't run as root). `/config` is handed to them at start. |
+| `VIDEO_ENCODER` | `libx264` | for TesFlix's own conversions (Plex converts its own titles): `h264_vaapi` / `h264_qsv` (Intel/AMD, add `/dev/dri`), `h264_nvenc`. The admin page (`/admin` → Server) shows which of them work on your server. |
+| `MAX_HEIGHT` | `1080` | cap for converted video |
+| `MAX_VIDEO_KBPS` | `6000` | keep under your home upload (each vehicle uses 2–6 Mb/s) |
+| `MAX_STREAMS` | no limit | streams at once (`FRIEND_STREAMS`, default 2, for one friend) |
+| `PLEX_URL` | auto | Plex's LAN address, if discovery fails |
+| `PLEX_TRANSCODE` | `1` | `0`: convert with TesFlix's ffmpeg instead of Plex's transcoder |
+| `YTDLP_AUTOUPDATE` | `1` | `0` stops the daily yt-dlp update |
+| `SPOTIFY` | on | `0` removes Spotify (each person signs in to their own Premium account; see [docs/settings.md](settings.md#spotify)) |
+| `NETFLIX` | on | `0` removes Netflix (each person signs in to their own account; see [docs/settings.md](settings.md#netflix)) |
+| `YOUTUBETV` | on | `0` removes YouTube TV (each person signs in to their own account and plan; see [docs/settings.md](settings.md#youtube-tv)) |
+| `PRIMEVIDEO` | on | `0` removes Amazon Prime Video (each person signs in to their own membership; plays in SD, about 540p; see [docs/settings.md](settings.md#amazon-prime-video)) |
+| `APPLETV` | on | `0` removes Apple TV (each person signs in to their own Apple Account; needs an Apple TV subscription; plays in SD, about 480p; see [docs/settings.md](settings.md#apple-tv)) |
+| `DISNEYPLUS` | on | `0` removes Disney+ (each person signs in to their own account; plays in SD; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
+| `HBOMAX` | on | `0` removes HBO Max (each person signs in to their own account; plays in SD; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
+| `PARAMOUNTPLUS` | on | `0` removes Paramount+ (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
+| `HULU` | on | `0` removes Hulu (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
+| `BROWSER_MEMORY_GB` | `8` | memory the hidden browsers may use at most: one for each person and each service of theirs that plays on its own web page, about 0.75 GB each while it runs |
+| `BROWSERS_PER_PERSON` | `3` | how many of those services one person plays at once, across their screens |
+
+`/config/tesflix.json` holds every sign-in and token, with a copy for each of the last 7 days it changed in `/config/backups`. Treat the folder as secret.
+
+The reverse proxy serves HTTPS, passes `X-Forwarded-Proto`, leaves responses unbuffered and has no login wall of its own. For Nginx Proxy Manager: Websockets on, Cache Assets off, Force SSL on, and under Advanced:
+
+```
+proxy_buffering off;
+proxy_request_buffering off;
+proxy_read_timeout 1h;
+proxy_send_timeout 1h;
+```
+
+## Layout
+
+| Path | |
+|---|---|
+| `server.js` | Express app: sign-in, the auth gate, who a request is for, and every API route |
+| `lib/` | Sources (`plex.js`, `jellyfin.js`, `iptv.js`, `youtube.js`, `ytmusic.js`, `twitch.js`, `spotify.js`, `netflix.js`, `prime.js`, `prime-home.js`, `primeplay.js`, `appletv.js`, `appletv-home.js`, `sources.js`), the hidden browsers Spotify, Netflix and the others play in, one a person and service (`browser.js`), and which of a person's screens has each (`players.js`), streaming (`ffmpeg-args.js`, `probe.js`, `rangeproxy.js`), checks on addresses a person gives (`netguard.js`, `guardrelay.js`), people (`auth.js`, `identity.js`, `friends.js`, `who.js`, `pairing.js`, `remote.js`), games (`games/`) |
+| `public/` | The vehicle app (`index.html`, `style.css`, and `app.js`, which loads one file per part: `core.js`, `home.js`, `library.js`, `cards.js`, `music.js`, `youtube.js`, `livetv.js`, `games.js`, `playback.js`, `phones.js`, `watched.js`, `profiles.js`, `setup.js`, `settings.js`, `diagnostics.js`, `icons.js`; `nav.js` for arrow keys and controllers, `util.js` shared by every page, which also keeps which page is open: the address bar never shows it), `twitch.js`, `xbox.js`, the player (`player.js`, `fmp4.js`, `captions.js`), the game player (`game.js`, `game-audio.js`, `pcinput.js` for the PC's keyboard and touch mouse), phone pages (`signin.*`, `connect.*`, `remote.*`, `pc.html`, `psn.html`) |
+| `test/` | Unit tests and stand-ins for Plex, plex.tv, Jellyfin, Xtream, M3U and a live stream |
+| `pc/` | TesFlix for PC (Go, Windows) |
+| `pc-stream/` | `tc-moonlight`, the PC game stream helper (C, moonlight-common-c) |
+| `ps/` | `tc-chiaki`, the PlayStation Remote Play helper (C, chiaki-ng) |
+| `tools/touchpad/` | Bakes the touch controller's drawing from a 3D model |
+| `THIRD-PARTY.md` | Everything that is not TesFlix's own code, where it ends up and under what terms. Keep it in step with the `Dockerfile`, `package.json` and `pc/go.mod` |
+| `docs/` | Guides for owners (`settings.md`, `playstation.md`, `xbox.md`, `pc-gaming.md`) and the rules the project follows (`principles.md`: read it before adding a source or a page; `adding-a-service.md`: the path for a new service, from its entry in `public/services.js` to the pull request; `now-playing-card.md`: what the vehicle's Now Playing card needs from a page) |
+| `unraid/tesflix.xml` | Unraid template |
+| `Dockerfile` | Builds the helpers, runs the tests (`test` target) and makes the app image (`app` target) |
+
+## Run it
+
+```
+npm install
+npm test                                     # parsers, ffmpeg args, demuxer, phone sign-out, Moonlight, game stream framing, friends
+PORT=8099 ACCESS_CODE=DEV node server.js     # sign in on the vehicle page with the code DEV
+```
+
+WebCodecs needs a secure page, so open `http://localhost:8099` (localhost counts) or put it behind HTTPS.
+
+### Against stand-ins
+
+```
+node test/mock-plex.mjs      # Plex on :32499, plus plex.tv under /tv (sign-in, friends, Plex Home, transcoder)
+node test/mock-media.mjs     # Jellyfin, Xtream, M3U and a live stream on :32500
+node test/flaky-proxy.mjs    # a proxy on :8794 that answers 502 on request, to try restarts and lost connections
+```
+
+Run the server against the Plex stand-in with a config folder holding `tesflix.json`:
+
+```json
+{"plex":{"token":"mock-token","user":"mock"},"plexLibs":{"shown":["1"],"chosen":true},
+ "owner":{"provider":"plex","id":"uuid-mockowner","label":"mockowner"}}
+```
+
+```
+CONFIG_DIR=<that folder> PLEX_URL=http://127.0.0.1:32499 PLEX_TV_URL=http://127.0.0.1:32499/tv PLEX_DISCOVER_URL=http://127.0.0.1:32499/discover \
+  PORT=8097 ACCESS_CODE=DEV node server.js
+node test/friends-test.mjs   # friends, Plex Home profiles and Plex's transcoder, end to end
+```
+
+Other stand-in logins: Jellyfin `http://127.0.0.1:32500/jf`, Xtream `http://127.0.0.1:32500/xt` (both `demo` / `demo`), M3U `http://127.0.0.1:32500/m3u/playlist.m3u`, one live stream `http://127.0.0.1:32500/hls/master.m3u8`.
+
+## Ship it
+
+Push to `main`. GitHub Actions builds the image, tests it and publishes `ghcr.io/tesflix/tesflix:latest` (and `:sha-<7>`). A newer push cancels a running build. On Unraid: Docker → Check for Updates → Apply Update; `/healthz` shows the build.
+
+## Gotchas
+
+- Windows working copies have CRLF line endings. Normalise before string-matching in scripts.
+- A browser can keep an old `/v/<build>/app.js` cached after a local restart. Force-refresh before believing a test.
+- Stopping a background `node server.js` from Git Bash can leave the node process holding the port. Free it with `Get-NetTCPConnection -LocalPort <port> | Stop-Process` in PowerShell.
+- `pc/rsrc_windows_amd64.syso` (manifest and icon) is generated in the image build and git-ignored. The Dockerfile's `pcapp` stage shows how it is made.

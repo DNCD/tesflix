@@ -1,0 +1,49 @@
+name: New service
+description: Propose a video service, a music service, or a place games come from
+labels: [service]
+body:
+  - type: input
+    id: name
+    attributes: { label: Service, placeholder: Its name }
+    validations: { required: true }
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      description: The tab it belongs under. A service has exactly one.
+      options: [watch, music, games]
+    validations: { required: true }
+  - type: textarea
+    id: signin
+    attributes:
+      label: How a person signs in
+      description: Each person uses their own account, and no password is typed into TesFlix. A code or QR on their phone is the usual way.
+    validations: { required: true }
+  - type: dropdown
+    id: route
+    attributes:
+      label: How TesFlix would talk to it
+      description: The first that works, in this order.
+      options:
+        - The service's official API
+        - An open-source library or tool
+        - A browser running on the server
+    validations: { required: true }
+  - type: textarea
+    id: source
+    attributes:
+      label: Where the knowledge comes from
+      description: Official documents, or the open-source projects you would learn from, with their licences. Never a leaked, decompiled or closed-source program.
+    validations: { required: true }
+  - type: textarea
+    id: paid
+    attributes:
+      label: What a person must already have
+      description: The account, plan or hardware it needs. TesFlix only plays what a person already owns or pays for.
+    validations: { required: true }
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Who builds it
+      options:
+        - label: I intend to build this myself

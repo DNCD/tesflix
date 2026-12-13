@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<!--
+  Unraid container template for TesFlix.
+  Install: copy this file to the flash drive as
+    /boot/config/plugins/dockerMan/templates-user/my-TesFlix.xml
+  then Docker → Add Container → Template: TesFlix → Apply.
+  Update: Docker → Check for Updates → Apply Update (pulls the newest :latest).
+  Already running it as TesCast: keep that container. Edit it, set Repository to ghcr.io/tesflix/tesflix:latest and Apply. Adding this template beside it
+  makes a second one, with a new, empty folder (appdata/tesflix) and on the same port.
+-->
+<Container version="2">
+  <Name>TesFlix</Name>
+  <Repository>ghcr.io/tesflix/tesflix:latest</Repository>
+  <Registry>https://github.com/TesFlix/tesflix/pkgs/container/tesflix</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/TesFlix/tesflix</Support>
+  <Project>https://github.com/TesFlix/tesflix</Project>
+  <Overview>Plays your Plex, Jellyfin and IPTV in the Tesla browser, including for passengers while driving. Put it behind your Cloudflare Tunnel (e.g. tesflix.yourdomain → http://[unraid-ip]:8770); the car needs HTTPS. Cars sign in by scanning a QR code and signing in with Plex on your phone; set Allowed users to choose who.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/TesFlix/tesflix/main/public/icon-512.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Web port" Target="8080" Default="8770" Mode="tcp" Description="Any free port on Unraid. Point your reverse proxy or Cloudflare Tunnel at http://[unraid-ip]:this-port." Type="Port" Display="always" Required="true" Mask="false">8770</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/tesflix" Mode="rw" Description="Every sign-in and token (Plex, friends, YouTube, IPTV, PlayStation), your sources, and 7 days of backups. Treat it and its backups as secret." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/tesflix</Config>
+  <Config Name="Allowed users" Target="ALLOWED_USERS" Default="" Mode="" Description="Who gets FULL access (settings, sources, games): your Plex username or email, comma separated for more. Not for friends: switch those on in TesFlix, Settings → Friends. Empty: the first sign-in from your home Wi-Fi becomes the owner." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Access code" Target="ACCESS_CODE" Default="" Mode="" Description="Optional fallback: a code a car can type instead of signing in with a phone. Leave empty to turn it off." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Video encoder" Target="VIDEO_ENCODER" Default="libx264|h264_vaapi|h264_qsv|h264_nvenc" Mode="" Description="For what TesFlix converts itself (Plex converts its own titles). libx264 = CPU. h264_vaapi = Intel (Quick Sync) or AMD GPU: also add a Device, /dev/dri, with “Add another Path, Port, Variable, Label or Device”. h264_nvenc = NVIDIA (needs the Nvidia driver plugin and --runtime=nvidia). Settings → Diagnostics in TesFlix shows which work." Type="Variable" Display="always" Required="true" Mask="false">libx264</Config>
+  <Config Name="Plex URL" Target="PLEX_URL" Default="" Mode="" Description="Optional LAN address of Plex, e.g. http://192.168.1.10:32400. Without it the server finds Plex through your account." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Max height" Target="MAX_HEIGHT" Default="1080" Mode="" Description="Converted video is scaled to at most this height." Type="Variable" Display="advanced" Required="false" Mask="false">1080</Config>
+  <Config Name="Max video kb/s" Target="MAX_VIDEO_KBPS" Default="6000" Mode="" Description="Video bitrate cap; keep it under your home upload speed." Type="Variable" Display="advanced" Required="false" Mask="false">6000</Config>
+  <Config Name="Public address" Target="PUBLIC_URL" Default="" Mode="" Description="The address people reach TesFlix at, e.g. https://tesflix.yourdomain. QR codes and links then always use it." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Notify URL" Target="NOTIFY_URL" Default="" Mode="" Description="Optional webhook (a Discord webhook works well; also ntfy, Slack, Home Assistant…): TesFlix posts there when a friend asks to be let in, a car signs in, Plex needs linking again, an update is out or wrong codes hit a limit." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Only if your reverse proxy has a public address: its addresses or ranges, comma separated. Empty: this machine and private networks are trusted." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="The user TesFlix runs as (it never runs as root). 99 is Unraid's nobody." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="The group TesFlix runs as. 100 is Unraid's users." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Max streams" Target="MAX_STREAMS" Default="" Mode="" Description="Videos playing at once, across everyone. Empty: no limit. Set a number on a small server." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Streams for one friend" Target="FRIEND_STREAMS" Default="2" Mode="" Description="How many videos one friend may play at once (a front screen and a rear one). 0: no limit." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+</Container>

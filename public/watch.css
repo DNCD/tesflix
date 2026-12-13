@@ -1,0 +1,71 @@
+/* Watch along, on a tablet or phone (public/watch.html). The page is the phone remote's join card and the rear screen's
+   follow view (style.css, remote.css); these are the few rules it adds. */
+
+/* The join card: the vehicle's title with its picture, one action. */
+.rm-ico.blue { background: var(--blue); }
+.wa-now { display: flex; align-items: center; gap: 12px; margin: -4px 0 2px; }
+.wa-now[hidden] { display: none; }
+.wa-now img { width: 96px; aspect-ratio: 16 / 9; border-radius: 10px; object-fit: cover; flex: 0 0 auto; }
+.wa-now > span { font-size: 16px; font-weight: 600; color: #D1D1D6; min-width: 0; }
+.wa .rm-join-card .rm-field[hidden] { display: none; }
+@media (min-width: 700px) { .wa .rm-join { max-width: 460px; } }
+
+/* Nothing to show a picture of: a quiet card in the middle. */
+.wa-idle { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; }
+.wa-idle[hidden] { display: none; }
+.wa-idle .rm-card { width: min(460px, 100%); padding: 26px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
+.wa-idle h1 { margin: 0; font-size: 30px; }
+.wa-idle .wa-now { margin: 0; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.10); }
+.wa-idle .wa-now b { display: block; font-size: 17px; color: var(--fg); }
+.wa-idle .wa-now span span { display: block; font-size: 14px; color: #AEAEB2; }
+/* Nothing playing: the vehicle's Up Next under the card's rule, in the card's own type (the title and its line), the first
+   five rows in view and the rest a scroll away, a whole row at a time (as Now Playing's Up next). */
+.wa-next { padding-top: 14px; border-top: 1px solid rgba(255,255,255,.10); }
+.wa-next[hidden] { display: none; }
+.wa-next h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: #AEAEB2; }
+.wa-next ol { list-style: none; margin: 0; padding: 0; max-height: calc(5 * 50px); overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; scrollbar-width: none; }
+.wa-next ol::-webkit-scrollbar { display: none; }
+.wa-next li { height: 50px; display: flex; flex-direction: column; justify-content: center; scroll-snap-align: start; min-width: 0; }
+.wa-next li b, .wa-next li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wa-next li b { font-size: 17px; font-weight: 600; color: var(--fg); }
+.wa-next li span { font-size: 14px; color: #AEAEB2; }
+.wa-next li span:empty { display: none; }
+
+/* Where it watches from, and its level (on the join card and the idle card; in the tools while watching: style.css .f-who). */
+.wa-from { display: flex; align-items: center; gap: 10px; color: var(--fg-2); font-weight: 600; font-size: 16px; }
+.wa-from[hidden] { display: none; }
+/* The name the vehicle knows this device by, with its badge as the vehicle's list shows it (style.css .flw-i). */
+.wa-me { display: flex; align-items: center; gap: 12px; color: var(--fg-2); font-size: 16px; }
+.wa-me[hidden] { display: none; }
+.wa-me b { color: var(--fg); font-weight: 600; }
+.wa-me .flw-i { margin: 5px; }
+/* Its sound: one round button on the left, on the play controls' line, as Close is drawn. On, it is white. */
+.wa-sound { position: absolute; left: 36px; top: calc((100% - 150px) / 2); transform: translateY(-50%); z-index: 6; }
+.wa-sound[hidden] { display: none; }
+.wa-sound .s-on, .wa-sound[aria-pressed="true"] .s-off { display: none; }
+.wa-sound[aria-pressed="true"] .s-on { display: block; }
+.wa-sound[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.wa .f-hint { left: 112px; } /* (the first-time line, beside the button) */
+@media (max-width: 640px) {
+  .wa-sound { left: 14px; top: calc(72px + env(safe-area-inset-top)); transform: none; width: 48px; height: 48px; }
+  .wa-sound svg { width: 22px; height: 22px; }
+  .wa .f-hint { left: 74px; }
+  .follow.f-music .wa-sound { top: 112px; }
+}
+@media (max-height: 520px) {
+  .wa-sound { left: 14px; top: 64px; transform: none; width: 46px; height: 46px; }
+  .wa-sound svg { width: 22px; height: 22px; }
+  .wa .f-hint { left: 74px; top: 64px; }
+}
+/* Music on the vehicle: its Now Playing (style.css). Where this browser can't play its sound (no button on the left to clear),
+   it moves left; with the button, the following screen's own room for it. */
+body.wa .follow.f-music:not(:has(.wa-sound:not([hidden]))) .np.f-np { padding-left: 96px; }
+/* (remote.css, loaded for the cards, has a .np and .np-ctl of the phone remote's own: put back to the vehicle's.) */
+body.wa:not(.rm) .np.f-np { flex-direction: row; border-radius: 0; }
+body.wa:not(.rm) .f-np .np-ctl { flex-direction: row; padding: 0; gap: clamp(2px, 1.2vw, 22px); }
+@media (max-width: 1000px) { body.wa:not(.rm) .np.f-np { flex-direction: column; } }
+@media (max-width: 1000px) { body.wa .follow.f-music .np.f-np { padding-left: 24px; } }
+/* A phone on its side: the title stays clear of the brightness slider on the right (style.css); the sound button on the left sits above it. */
+@media (max-height: 520px) { .wa .follow .p-bottom { left: 24px; } }
+/* While watching: its few messages ("Tesla gave you Control") at the top under the tools, as a following screen's, clear of the bar. */
+body.wa:has(#wv:not([hidden])) .rm-toast { bottom: auto; top: var(--nt); z-index: 61; min-height: 52px; padding: 12px 22px; border-radius: 26px; font-size: 17px; }

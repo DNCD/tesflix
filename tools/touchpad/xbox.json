@@ -1,0 +1,79 @@
+{
+ "source": "https://sketchfab.com/3d-models/xbox-inalambric-controller-black-29cc9624894a4f2cae7d2a675044db45 (download the GLB, 1k textures, into model/)",
+ "model": "model/xbox_inalambric_controller_black.glb",
+ "split": true,
+ "up": "0,0.774,0.633",
+ "front": "0,-0.633,0.774",
+ "crease": 40,
+ "eps": 0.015,
+ "parts": {
+  "Object_0~2": "dpad",
+  "Object_0~9": "a",
+  "Object_0~6": "b",
+  "Object_0~10": "x",
+  "Object_0~12": "y",
+  "Object_0~13": "menu",
+  "Object_0~14": "view",
+  "Object_0~16": "guide",
+  "Object_0~15": "guide+1"
+ },
+ "features": {
+  "lb": [
+   [
+    -0.2,
+    -0.0506,
+    0.0619
+   ]
+  ],
+  "rb": [
+   [
+    0.18,
+    -0.0506,
+    0.0619
+   ]
+  ],
+  "lt": [
+   [
+    -0.24,
+    -0.0506,
+    0.0619
+   ]
+  ],
+  "rt": [
+   [
+    0.24,
+    -0.0506,
+    0.0619
+   ]
+  ]
+ },
+ "featureParts": [
+  "lb",
+  "rb",
+  "lt",
+  "rt"
+ ],
+ "sticks": {
+  "l": [
+   "Object_0~5",
+   "Object_0~18",
+   "Object_0~8"
+  ],
+  "r": [
+   "Object_0~4",
+   "Object_0~17",
+   "Object_0~7"
+  ]
+ },
+ "symbols": {
+  "auto": true,
+  "keys": [
+   "a",
+   "b",
+   "x",
+   "y"
+  ],
+  "scale": 0.5
+ },
+ "credit": "Based on \"Xbox Inalambric Controller (Black)\" by Chistodrako._. (sketchfab.com/oscar.lopez.riviello), CC-BY-4.0"
+}

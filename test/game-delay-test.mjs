@@ -1,0 +1,157 @@
+// The delay figures every game's session log carries (2026-12-12): the page's meter
+// (public/game-delay.js), the route delay and the log's summary (lib/games/telemetry.js), the server's own leg and backlog
+// (lib/games/relay.js), GeForce NOW's connection figures (public/gfn-stream.js netFigures) and Xbox's (lib/games/tc-xcloud.mjs
+// svcFromStats, read from a real werift connection on this machine). Nothing here signs in anywhere.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+
+process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-delay-'));
+const { pct, delayMeter } = await import('../public/game-delay.js');
+const telemetry = await import('../lib/games/telemetry.js');
+const { relayToCar, backlogMs, svcFigures } = await import('../lib/games/relay.js');
+const { netFigures } = await import('../public/gfn-stream.js');
+const { svcFromStats, depacketizer } = await import('../lib/games/tc-xcloud.mjs');
+
+let failed = 0;
+const ok = (cond, msg) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${msg}`); if (!cond) failed++; };
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+const lines = (name) => fs.readFileSync(path.join(process.env.CONFIG_DIR, 'telemetry', name), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+
+// ---- the page's meter ----
+ok(pct([], 0.5) === null && pct([3, 1, 2], 0.5) === 2 && pct([1, 2, 3, 4], 0.5) === 2 && pct(Array.from({ length: 100 }, (_, i) => i + 1), 0.95) === 95, 'median and 95th by nearest rank');
+{
+  const m = delayMeter();
+  // Sixty pictures 16 ms apart, each drawn 4 ms after it came but every tenth 20 ms; one not decoded (its place taken by the next).
+  for (let i = 0; i < 60; i++) { m.arrived(i, i * 16); if (i !== 30) m.drawn(i, i * 16 + (i % 10 === 9 ? 20 : 4), 1280, 720); }
+  m.arrived(60, 60 * 16 + 300); m.drawn(60, 60 * 16 + 304, 1280, 720); // (a gap: 300 ms with no picture)
+  const n1 = m.ping(0), n2 = m.ping(500), n3 = m.ping(1000);
+  m.pong(n1, 40); m.pong(n2, 560); m.pong(999, 600); // (an answer to nothing is ignored)
+  const d = m.take(2600);
+  ok(d.drawMedMs === 4 && d.drawP95Ms === 20 && d.drawN === 60, `arrival to drawn: median 4, 95th 20 ms, 60 timed: ${JSON.stringify(d)}`);
+  ok(d.pageRttMs === 40 && d.pageRttN === 2 && d.pageRttMaxMs === 1600, 'round trips: the median answered, and the one still unanswered after 1.6 s counts in the worst');
+  ok(d.arriveGapMaxMs === 316 && d.w === 1280 && d.h === 720, 'the longest wait between two pictures, and the size drawn');
+  const e = m.take(2700);
+  ok(e.drawMedMs === null && e.drawN === 0 && e.pageRttMs === null && e.pageRttMaxMs === 1700, 'the next period starts empty (the unanswered one still waiting)');
+  m.pong(n3, 3000);
+  ok(m.take(3100).pageRttMs === 2000, 'an answer that comes in a later period counts there');
+}
+
+// ---- the route delay, the same way for every service ----
+{
+  const via = telemetry.routeDelay({ drawMedMs: 6, pageRttMs: 30, svcRttMs: 20, directRttMs: null });
+  const psLike = telemetry.routeDelay({ drawMedMs: 6, pageRttMs: 30, svcRttMs: null, directRttMs: null });
+  const direct = telemetry.routeDelay({ drawMedMs: 6, pageRttMs: null, svcRttMs: null, directRttMs: 40 });
+  ok(via.routeMs === 31 && via.routeOf === 'via server', 'through the server: (20 + 30) / 2 + 6');
+  ok(psLike.routeMs === 21 && psLike.routeOf === 'via server, no service leg', 'through the server with no figure for the service’s leg: said so');
+  ok(direct.routeMs === 26 && direct.routeOf === 'direct', 'straight from the service: 40 / 2 + 6');
+  ok(telemetry.routeDelay({ drawMedMs: null, directRttMs: 40 }).routeMs === null && telemetry.routeDelay({ drawMedMs: 5 }).routeMs === null, 'nothing drawn, or no round trip: no estimate');
+  const c = telemetry.carDelay({ drawMedMs: '5', pageRttMs: 10, routeMs: 1, routeOf: 'made up', svcRttMs: 1, extra: 'x', w: -1 }, { rttMs: 4 });
+  ok(c.drawMedMs === null && c.routeMs === null && c.svcRttMs === 4 && !('extra' in c) && c.w === null && Object.keys(c).length === 15, `what the page says is kept as numbers only, and its own route or service figures are not believed: ${JSON.stringify(c)}`);
+}
+
+// ---- the session's log ----
+{
+  const tel = telemetry.startSession({ kind: 'gfn', route: 'rig to vehicle (not through this server)' });
+  tel.car({ video: { decoded: 120 }, delay: { drawMedMs: 3, drawP95Ms: 8, drawN: 120, directRttMs: 30, fps: 60, kbps: 20000, w: 1920, h: 1080 }, direct: { rttMs: 30, jitterBufferMs: null } });
+  await wait(950);
+  tel.car({ delay: { drawMedMs: 5, directRttMs: 50, fps: 58 } });
+  tel.end({ reason: 'ended' });
+  await wait(100);
+  const ls = lines(tel.name).filter(l => l.t === 'car');
+  ok(ls.length === 2 && ls[0].delay.routeMs === 18 && ls[0].delay.routeOf === 'direct' && ls[0].direct.rttMs === 30 && ls[1].delay.routeMs === 30, 'GeForce NOW: the route delay from the page’s round trip to the rig');
+  const x = telemetry.startSession({ kind: 'xbox' });
+  x.service({ rttMs: 12 });
+  x.car({ delay: { drawMedMs: 4, pageRttMs: 20, fps: 60 } });
+  x.end({});
+  await wait(100);
+  const xl = lines(x.name).find(l => l.t === 'car');
+  ok(xl.delay.svcRttMs === 12 && xl.delay.routeMs === 20 && xl.delay.routeOf === 'via server', 'Xbox: the server’s leg as the helper last said, in the page’s report');
+  const sum = telemetry.list().find(s => s.file === tel.name);
+  ok(sum && sum.routeMedMs === 18 && sum.routeP95Ms === 30 && sum.routeOf === 'direct' && sum.directRttMedMs === 30 && sum.drawMedMs === 3 && sum.fpsMed === 58, `the session list sums the delay up: ${JSON.stringify(sum && { routeMedMs: sum.routeMedMs, routeP95Ms: sum.routeP95Ms, routeOf: sum.routeOf, fpsMed: sum.fpsMed })}`);
+  const xs = telemetry.list().find(s => s.file === x.name);
+  ok(xs && xs.svcRttMedMs === 12 && xs.pageRttMedMs === 20 && xs.directRttMedMs === null, 'and keeps each leg apart');
+}
+
+// ---- the server's leg and backlog (relay.js) ----
+ok(backlogMs(0, 0, 2000) === 0 && backlogMs(1000, 0, 2000) === null && backlogMs(500000, 2000000, 2000) === 500, 'backlog in ms: half a second of what the window sent');
+ok(JSON.stringify(svcFigures({ t: 'svc', rttMs: 3.14159, lostPct: 0.5, host: '192.168.1.2', kbps: '9', jitterMs: -1, plis: Infinity })) === '{"rttMs":3.1,"lostPct":0.5}', 'a helper’s figures: known names, numbers only');
+{
+  const proc = { stdout: new EventEmitter(), stdin: { writable: true, write() {} } };
+  const ws = { readyState: 1, bufferedAmount: 0, texts: [], send(d) { if (typeof d === 'string') this.texts.push(JSON.parse(d)); } };
+  const logged = [], heard = [];
+  const tel = { log: (o) => logged.push(o), service: (o) => heard.push(o) };
+  const relay = relayToCar(proc, ws, { tel, hevc: () => false });
+  const frame = (type, payload) => { const h = Buffer.alloc(5); h[0] = type; h.writeUInt32BE(payload.length, 1); return Buffer.concat([h, payload]); };
+  proc.stdout.emit('data', frame(3, Buffer.from(JSON.stringify({ t: 'svc', rttMs: 9, lostPct: 1.5, nacks: 2 }))));
+  proc.stdout.emit('data', frame(3, Buffer.from('{"t":"connected"}')));
+  ws.bufferedAmount = 300000;
+  proc.stdout.emit('data', frame(1, Buffer.concat([Buffer.from([0]), Buffer.alloc(100000, 1)])));
+  relay.pong(5); relay.pong(-1); relay.pong('5'); relay.pong(1.5);
+  await wait(50);
+  relay.done();
+  const srv = logged.find(l => l.t === 'server');
+  ok(!ws.texts.some(t => t.t === 'svc') && ws.texts.some(t => t.t === 'connected'), 'the helper’s figures stay on the server; its other events reach the page');
+  ok(heard.length === 1 && heard[0].rttMs === 9 && !logged.some(l => l.t === 'event' && 'rttMs' in l), 'they go to the session (for the route delay), not as an event line');
+  ok(srv && srv.svc && srv.svc.rttMs === 9 && srv.svc.nacks === 2 && srv.backlogMax === 300000 && srv.backlogMs > 0, `the server line: the way to the service and the backlog in ms: ${JSON.stringify(srv)}`);
+  ok(ws.texts.filter(t => t.t === 'pong').map(t => t.n).join() === '5', 'a round trip is answered only for a whole number');
+}
+
+// ---- GeForce NOW: the page's own connection figures (Chrome's getStats) ----
+{
+  const report = (rtt, delay, emitted) => new Map(Object.entries({
+    a: { type: 'candidate-pair', nominated: false, state: 'succeeded', currentRoundTripTime: 0.2 },
+    b: { type: 'candidate-pair', nominated: true, state: 'succeeded', currentRoundTripTime: rtt },
+    c: { type: 'inbound-rtp', kind: 'video', packetsLost: 5, packetsReceived: 995, jitter: 0.004, nackCount: 3, pliCount: 1, framesDropped: 0, jitterBufferDelay: delay, jitterBufferEmittedCount: emitted },
+    d: { type: 'local-candidate', address: '192.168.1.2' },
+  }));
+  const f1 = netFigures(report(0.031, 1.2, 100));
+  const f2 = netFigures(report(0.035, 1.2 + 0.6, 160), f1.jb);
+  ok(f1.rttMs === 31 && f1.lostPct === 0.5 && f1.jitterMs === 4 && f1.nacks === 3 && f1.plis === 1 && f1.jitterBufferMs === 12, 'the chosen pair’s round trip, loss, jitter and the jitter buffer’s average wait');
+  ok(f2.rttMs === 35 && f2.jitterBufferMs === 10 && !JSON.stringify(f2).includes('192.168'), 'the jitter buffer over the period since the last report; no address read');
+  ok(netFigures(new Map([['x', { type: 'candidate-pair', nominated: false, state: 'succeeded', currentRoundTripTime: 0.05 }]])).rttMs === 50 && netFigures(new Map()).jitterBufferMs === null, 'a pair not marked chosen still gives the round trip; nothing known, nothing made up');
+}
+
+// ---- Xbox: the way to the service from werift ----
+{
+  const got = [];
+  const d = depacketizer((au, lost, stamp, firstAt) => got.push(firstAt));
+  d(1, 900, false, Buffer.from([0x7c, 0x85, 1]), 10); d(2, 900, true, Buffer.from([0x7c, 0x45, 2]), 14); // (one picture in two packets)
+  d(3, 1800, true, Buffer.from([0x41, 3]), 40);
+  d(4, 2700, false, Buffer.from([0x41, 4]), 70); d(5, 2700, true, Buffer.from([0x41, 5]), 75);
+  ok(got.join() === '10,40,70', `a whole picture says when its first packet came: ${got.join()}`);
+  const fake = new Map(Object.entries({
+    p: { type: 'candidate-pair', nominated: true, currentRoundTripTime: 0.0123 },
+    v: { type: 'inbound-rtp', kind: 'video', packetsReceived: 1990, packetsLost: 10, bytesReceived: 3e6, jitter: 0.002, nackCount: 4, pliCount: 1 },
+    l: { type: 'remote-candidate', address: '203.0.113.9' },
+  }));
+  const s = svcFromStats(fake, { got: 990, lost: 0, bytes: 5e5, nacks: 1, plis: 1 }, 2000);
+  ok(s.out.t === 'svc' && s.out.rttMs === 12.3 && s.out.lostPct === 1 && s.out.kbps === 10000 && s.out.nacks === 3 && s.out.plis === 0 && s.out.jitterMs === 2 && !JSON.stringify(s.out).includes('203.0'), `the period's loss, rate and asks from werift's totals: ${JSON.stringify(s.out)}`);
+  // A real werift connection on this machine: one side sends 60 pictures (every tenth missing), the other reads its own figures.
+  const W = await import('werift');
+  const codecs = { video: [new W.RTCRtpCodecParameters({ mimeType: 'video/H264', clockRate: 90000, rtcpFeedback: [W.useNACK(), W.usePLI()], parameters: 'packetization-mode=1;profile-level-id=42e01f' })], audio: [] };
+  const a = new W.RTCPeerConnection({ codecs }), b = new W.RTCPeerConnection({ codecs });
+  a.onIceCandidate.subscribe((c) => c && b.addIceCandidate(c).catch(() => {}));
+  b.onIceCandidate.subscribe((c) => c && a.addIceCandidate(c).catch(() => {}));
+  const track = new W.MediaStreamTrack({ kind: 'video' });
+  a.addTransceiver(track, { direction: 'sendonly' });
+  await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
+  for (let i = 0; i < 100 && b.connectionState !== 'connected'; i++) await wait(50);
+  const first = svcFromStats(await b.getStats(), null, 1);
+  for (let i = 0; i < 60; i++) {
+    if (i % 10 !== 5) track.writeRtp(new W.RtpPacket(new W.RtpHeader({ payloadType: 96, sequenceNumber: i, timestamp: i * 1500, marker: true, ssrc: 1234 }), Buffer.from([0x65, ...Array(500).fill(7)])));
+    await wait(16);
+  }
+  await wait(300);
+  const real = svcFromStats(await b.getStats(), first.totals, 1000).out;
+  ok(b.connectionState === 'connected' && real.rttMs > 0 && real.rttMs < 1000, `werift's own round trip on the chosen pair: ${real.rttMs} ms`);
+  ok(real.lostPct >= 9 && real.lostPct <= 11 && real.kbps > 0 && real.nacks > 0 && typeof real.jitterMs === 'number', `werift's loss (6 of 60 never sent), rate and resends asked: ${JSON.stringify(real)}`);
+  await a.close(); await b.close();
+}
+
+fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true });
+if (failed) { console.log(`${failed} failed`); process.exit(1); }
+console.log('game delay: all good');
+process.exit(0);

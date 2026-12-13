@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Remote · TesFlix</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/remote.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="TesFlix">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="remote.css">
+</head>
+<body class="rm">
+<div class="rm-glow" aria-hidden="true"></div>
+<img class="rm-bg" id="rm-bg" alt="" aria-hidden="true" hidden>
+<div class="rm-shade" aria-hidden="true"></div>
+
+<main id="join" class="rm-join" hidden>
+  <div class="rm-brand"><img src="favicon.svg" alt="">TesFlix</div>
+  <form id="join-form" class="rm-card rm-join-card">
+    <span class="rm-ico" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#2A1A00" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18h2"></path></svg></span>
+    <h1>Phone remote</h1>
+    <div class="rm-field"><label for="join-code">Vehicle code</label><input id="join-code" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+    <button class="rm-primary press" type="submit">Connect</button>
+    <p class="err" id="join-err" role="alert"></p>
+  </form>
+  <p class="rm-hint">Or scan the code on the vehicle’s screen.</p>
+</main>
+
+<main id="offline" class="rm-join" hidden>
+  <div class="rm-brand"><img src="favicon.svg" alt="">TesFlix</div>
+  <div class="rm-card rm-join-card rm-offline">
+    <h1>Can’t reach TesFlix</h1>
+    <p class="muted" id="offline-why" role="status">Trying again…</p>
+    <button class="rm-primary press" type="button" id="offline-retry">Try again</button>
+  </div>
+</main>
+
+<main id="app" class="rm-app" hidden>
+  <header class="rm-head">
+    <button class="rm-back press" id="rm-back" type="button" aria-label="Back" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>
+    <h1 class="rm-h1" id="rm-h1">Home</h1>
+    <button class="rm-pill press" id="who" type="button" aria-label="Who’s connected">
+      <span class="dot" id="car-dot"></span><span id="car-label">Vehicle</span><span class="rm-lvl" id="lvl"></span><span class="avs" id="avs"></span>
+    </button>
+  </header>
+
+  <!-- The mini player sits above the bar: what's playing, play/pause and +30 (next, for music); a tap opens Now playing.
+       Nothing playing: Up Next, when it has something in it. -->
+  <div class="rm-mini" id="mini" hidden>
+    <button class="mini-open" id="mini-open" type="button"><span class="mini-pic"><img id="mini-img" alt="" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2c0-.8.9-1.3 1.6-.9l10 6.4c.6.4.6 1.3 0 1.7l-10 6.4c-.7.4-1.6-.1-1.6-.9z"></path></svg></span><span class="mini-txt"><span class="mini-t" id="mini-t"></span><span class="mini-s" id="mini-s"></span></span></button>
+    <button class="mini-btn" id="mini-play" type="button" aria-label="Play"></button>
+    <button class="mini-btn" id="mini-fwd" type="button" aria-label="Forward 30 seconds"></button>
+    <button class="mini-q press" id="mini-q" type="button" hidden></button>
+    <!-- A follower choosing (public/remote.js `choose`): back to its picture. -->
+    <button class="mini-back press" id="mini-back" type="button" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2.5"></rect><path d="M9 20h6"></path></svg>Picture</button>
+    <span class="mini-prog" aria-hidden="true"><i id="mini-prog"></i></span>
+  </div>
+
+  <section id="browse" class="browse" aria-live="polite"></section>
+  <nav class="rm-bar" id="rm-bar" aria-label="TesFlix">
+    <div>
+      <button type="button" data-area="home" class="on" aria-current="page"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5L12 4l8 6.5V20h-5v-6H9v6H4z"></path></svg>Home</button>
+      <button type="button" data-area="watch"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="13" rx="2.5"></rect><path d="M10 9.2v5.6l4.6-2.8z" fill="currentColor"></path></svg>Watch</button>
+      <button type="button" data-area="music"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 18V6l11-2v12"></path><circle cx="6" cy="18" r="3"></circle><circle cx="17" cy="16" r="3"></circle></svg>Music</button>
+      <button type="button" data-area="search"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>Search</button>
+    </div>
+  </nav>
+</main>
+
+<!-- Now playing: the mini player above the bar opens it; a chevron or a drag down closes it. -->
+<div id="np-wrap" class="np-wrap" hidden>
+  <div class="np-panel" id="np-panel" role="dialog" aria-modal="true" aria-label="Now playing">
+    <div class="np-top" id="np-top"><button class="np-close press" id="np-close" type="button" aria-label="Close"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><span class="np-where"><span class="dot on"></span>Playing on Vehicle</span><span class="np-sp"></span></div>
+  <section class="np idle" id="np" aria-label="Now playing">
+    <div class="np-row" id="np-row">
+      <div class="np-art">
+        <img id="np-img" alt="" hidden>
+        <svg class="np-none" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2c0-.8.9-1.3 1.6-.9l10 6.4c.6.4.6 1.3 0 1.7l-10 6.4c-.7.4-1.6-.1-1.6-.9z"></path></svg>
+        <span class="np-status" id="np-status"></span>
+      </div>
+      <div class="np-text"><div class="np-title" id="np-title"></div><div class="np-sub" id="np-sub"></div></div>
+    </div>
+    <div class="np-ctl" id="ctl" hidden>
+      <div class="seekrow" id="seekrow">
+        <input type="range" id="t-seek" class="rm-seek" min="0" max="1000" value="0" aria-label="Position">
+        <div class="tms"><span id="t-cur" class="tm">0:00</span><span id="t-dur" class="tm"></span></div>
+      </div>
+      <div class="live-pill" id="live-pill" hidden><span class="live-badge">LIVE</span></div>
+      <div class="rm-transport">
+        <button class="rm-round press" id="r-cc" type="button" aria-label="Subtitles, audio and quality"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M7 11h4M7 15h7M14 11h3M16 15h1"></path></svg></button>
+        <button class="rm-skip press" id="r-rew" type="button" aria-label="Back 10 seconds"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a7 7 0 1 0 2-4.9"></path><path d="M6.5 3.5v4h4"></path></svg><span aria-hidden="true">10</span></button>
+        <button class="rm-skip press" id="r-fav" type="button" aria-label="Favorite channel" hidden><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"></path></svg></button>
+        <button class="rm-play press" id="r-play" type="button" aria-label="Play"></button>
+        <button class="rm-skip press" id="r-fwd" type="button" aria-label="Forward 30 seconds"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"></path><path d="M19.5 3.8v3.6h-3.6"></path><text x="11.8" y="15" text-anchor="middle" font-size="6.6" font-family="Inter, sans-serif" font-weight="700" fill="currentColor" stroke="none">30</text></svg></button>
+        <button class="rm-skip press" id="r-next" type="button" aria-label="Play next in Up Next"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 5.5v13l9.5-6.5zM16.5 5.5h2.5v13h-2.5z"></path></svg></button>
+        <button class="rm-round press" id="r-stop" type="button" aria-label="Stop"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"></rect></svg></button>
+      </div>
+    </div>
+    <div class="np-kb" id="kb" hidden>
+      <input id="kb-in" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Type on the PC" aria-label="Type on the PC">
+      <div class="kb-keys">
+        <button type="button" data-k="esc">Esc</button><button type="button" data-k="tab">Tab</button>
+        <button type="button" data-k="left" aria-label="Left arrow">←</button><button type="button" data-k="up" aria-label="Up arrow">↑</button><button type="button" data-k="down" aria-label="Down arrow">↓</button><button type="button" data-k="right" aria-label="Right arrow">→</button>
+        <button type="button" data-k="backspace" aria-label="Backspace">⌫</button><button type="button" data-k="enter">Enter</button>
+      </div>
+    </div>
+    <button class="upnext" id="upnext" type="button"></button>
+  </section>
+
+  </div>
+</div>
+
+<div id="sheet" class="rm-sheet-wrap" hidden>
+  <div class="rm-dim" data-close></div>
+  <section class="rm-sheet" id="sheet-card" role="dialog" aria-modal="true"></section>
+</div>
+<div id="toast" class="rm-toast" role="status" hidden></div>
+<script type="module" src="remote.js"></script>
+</body>
+</html>

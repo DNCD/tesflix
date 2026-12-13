@@ -1,0 +1,78 @@
+{
+ "source": "https://sketchfab.com/3d-models/playstation-5-dualsense-878c1f882808477ab81c2fe86d5a3936 (download the GLB, 1k textures, into model/)",
+ "model": "model/playstation_5_dualsense.glb",
+ "split": true,
+ "up": "-z",
+ "front": "-y",
+ "crease": 40,
+ "eps": 0.015,
+ "parts": {
+  "defaultMaterial@1001~13": "l2",
+  "defaultMaterial@1001~14": "r2",
+  "defaultMaterial@1001~23": "l1",
+  "defaultMaterial@1001~24": "r1",
+  "defaultMaterial@1001~3": "up",
+  "defaultMaterial@1001~4": "right",
+  "defaultMaterial@1001~5": "down",
+  "defaultMaterial@1001~6": "left",
+  "defaultMaterial@1001~7": "up",
+  "defaultMaterial@1001~8": "right",
+  "defaultMaterial@1001~9": "down",
+  "defaultMaterial@1001~10": "left",
+  "defaultMaterial@1001~17": "triangle",
+  "defaultMaterial@1001~18": "square",
+  "defaultMaterial@1001~19": "cross",
+  "defaultMaterial@1001~20": "circle",
+  "defaultMaterial@1001~25": "triangle",
+  "defaultMaterial@1001~26": "square",
+  "defaultMaterial@1001~27": "cross",
+  "defaultMaterial@1001~28": "circle",
+  "defaultMaterial@1001~32": "options",
+  "defaultMaterial@1001~33": "create",
+  "defaultMaterial@1001~11": "ps",
+  "defaultMaterial@1001~12": "ps+1",
+  "defaultMaterial@1001~15": "ps+2",
+  "defaultMaterial@1001~16": "ps+3",
+  "defaultMaterial@1001~21": "mic",
+  "defaultMaterial@1011~3": "touchpad",
+  "defaultMaterial@1011~4": "touchpad"
+ },
+ "features": {
+  "wingL": {
+   "meshes": [
+    "defaultMaterial@1011~1"
+   ]
+  },
+  "wingR": {
+   "meshes": [
+    "defaultMaterial@1011~2"
+   ]
+  }
+ },
+ "sticks": {
+  "l": "defaultMaterial@1001~2",
+  "r": "defaultMaterial@1001~1"
+ },
+ "credit": "Based on \"Playstation 5 Dualsense\" by AHarmlessPotato (sketchfab.com/AHarmlessPotato), CC-BY-4.0",
+ "symbols": {
+  "auto": true,
+  "scale": 0.42
+ },
+ "outlineSmooth": [
+  {
+   "from": [
+    0.15,
+    -0.02,
+    -0.06
+   ],
+   "to": [
+    -0.15,
+    -0.02,
+    -0.06
+   ],
+   "fade": 0.06,
+   "sigma": 30,
+   "finish": 10
+  }
+ ]
+}

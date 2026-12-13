@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Watch along · TesFlix</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="remote.css">
+<link rel="stylesheet" href="watch.css">
+</head>
+<body class="rm wa">
+<div class="rm-glow" aria-hidden="true"></div>
+<img class="rm-bg" id="rm-bg" alt="" aria-hidden="true">
+<div class="rm-shade" aria-hidden="true"></div>
+
+<!-- Joining: the code from the vehicle's sheet (in the address when scanned, typed when not). -->
+<main id="join" class="rm-join" hidden>
+  <div class="rm-brand"><img src="favicon.svg" alt="">TesFlix</div>
+  <form id="join-form" class="rm-card rm-join-card">
+    <span class="rm-ico blue" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="2.5" width="17" height="19" rx="2.5"></rect><path d="M10.2 9v6l5-3z" fill="#fff"></path></svg></span>
+    <h1>Watch along</h1>
+    <div class="wa-now" id="join-now" hidden><img id="join-art" alt="" hidden><span id="join-title"></span></div>
+    <div class="wa-from" id="join-from" hidden></div>
+    <div class="wa-me" id="join-me" hidden></div>
+    <div class="rm-field" id="join-field"><label for="join-code">Vehicle code</label><input id="join-code" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+    <button class="rm-primary press" type="submit" id="join-go">Start watching</button>
+    <p class="err" id="join-err" role="alert"></p>
+  </form>
+</main>
+
+<!-- Nothing to show a picture of: nothing playing, or music or a game on the vehicle. -->
+<div id="idle" class="wa-idle" hidden>
+  <div class="rm-card">
+    <h1 id="idle-h">Nothing playing</h1>
+    <div class="wa-from" id="idle-from" hidden></div>
+    <div class="wa-me" id="idle-me" hidden></div>
+    <div class="wa-now" id="idle-now" hidden><img id="idle-art" alt="" hidden><span><b id="idle-title"></b><span id="idle-sub"></span></span></div>
+    <!-- Nothing playing: what the vehicle plays next (its Up Next, titles only). -->
+    <section class="wa-next" id="idle-next" aria-labelledby="idle-next-h" hidden><h2 id="idle-next-h">Up Next</h2><ol id="idle-next-l"></ol></section>
+    <button class="rm-primary press" type="button" id="idle-browse" hidden>Browse</button>
+  </div>
+</div>
+
+<!-- The vehicle's picture: a following screen's view (public/follow.js), its controls by this device's level there (locked at Watch). -->
+<section id="wv" class="player follow locked" hidden>
+  <canvas class="screen" id="wv-screen"></canvas>
+  <div class="captions" id="wv-captions" hidden></div>
+  <div class="dim" id="wv-dim" aria-hidden="true"></div>
+  <div class="spinner" id="wv-spinner" hidden></div>
+  <div class="follow-stats" id="wv-stats" hidden></div>
+  <div class="f-reconn glass" id="wv-reconn" role="status" hidden><span class="spin" aria-hidden="true"></span>Reconnecting</div>
+  <div class="controls" id="wv-controls">
+    <div class="shade" aria-hidden="true"></div>
+    <button class="glass-btn round-60 p-close" data-f="close" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+    <div class="p-tools glass">
+      <!-- At Choose: the vehicle's library, to pick what plays (public/choose.js). -->
+      <button class="cap f-browse" data-f="browse" id="wv-browse" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><span>Browse</span></button>
+      <span class="cap f-who" id="wv-who"><span class="f-who-n" id="wv-main">Vehicle</span><span class="f-who-l" id="wv-lvl"></span></span>
+      <button class="cap" data-f="cc" aria-haspopup="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3.5"></rect><path d="M7 11h3M7 14.5h6M13 11h4M15.5 14.5H17"></path></svg><span id="wv-cc-l">Subtitles</span></button>
+      <button class="cap icon" data-f="fs" id="wv-fs" aria-label="Full screen" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></button>
+    </div>
+    <div class="transport">
+      <button class="t-btn" data-f="rew" aria-label="Back 10 seconds"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"></path><path d="M4.5 3.8v3.6h3.6"></path><text x="12.2" y="15" text-anchor="middle" font-size="6.6" font-family="Inter, sans-serif" font-weight="700" fill="currentColor" stroke="none">10</text></svg></button>
+      <button class="t-btn big" data-f="play" id="wv-play" aria-label="Play or pause"></button>
+      <button class="t-btn" data-f="fwd" aria-label="Forward 30 seconds"><svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.4-5.5"></path><path d="M19.5 3.8v3.6h-3.6"></path><text x="11.8" y="15" text-anchor="middle" font-size="6.6" font-family="Inter, sans-serif" font-weight="700" fill="currentColor" stroke="none">30</text></svg></button>
+    </div>
+    <!-- Its sound, for headphones: on or off, off until tapped. The device's own volume sets the level. Hidden where the browser can't play it. -->
+    <button class="glass-btn round-60 wa-sound" type="button" data-f="sound" id="wv-sound" aria-label="Sound" aria-pressed="false" hidden><svg class="s-off" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 9.5H7L11.5 5.5v13L7 14.5H3.5z"></path><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"></path></svg><svg class="s-on" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path></svg></button>
+    <div class="f-hint glass" id="wv-hint" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"></path><rect x="3" y="14" width="4.5" height="6.5" rx="1.8"></rect><rect x="16.5" y="14" width="4.5" height="6.5" rx="1.8"></rect></svg>Best with headphones</div>
+    <div class="vbright glass" data-f="bright" id="wv-bright" role="slider" aria-label="Picture brightness" aria-valuemin="15" aria-valuemax="100" aria-valuenow="100" tabindex="0"><div class="vfill"></div><svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg></div>
+    <div class="p-bottom">
+      <div class="p-meta-row"><div class="p-meta"><div class="p-sub" id="wv-sub"></div><div class="p-title" id="wv-title"></div></div></div>
+      <div class="seek-wrap f-seek-wrap" data-f="seekbar"><input class="seek f-seek" id="wv-seek" type="range" min="0" max="1000" value="0" aria-label="Position" disabled></div>
+      <div class="p-times f-times"><span id="wv-time">0:00</span><span class="f-dur" id="wv-dur"></span></div>
+    </div>
+  </div>
+  <div class="menu glass f-menu" id="wv-menu" role="menu" hidden></div>
+  <!-- Music on the vehicle: its Now Playing, as a following screen draws it (public/follow.js), its controls by this device's level. -->
+  <div class="np f-np" id="wm" hidden><div class="np-bg" id="wm-bgw"><img id="wm-bg" alt=""></div><div class="np-cover"><img id="wm-cover" alt=""></div>
+    <div class="np-main"><div class="np-t"><h1 id="wm-title"></h1><p id="wm-sub"></p></div>
+      <div class="np-seek" data-f="mseekbar"><input class="seek" id="wm-seek" type="range" min="0" max="1000" value="0" aria-label="Position" disabled><div class="np-times"><span id="wm-time">0:00</span><span id="wm-dur"></span></div></div>
+      <div class="np-ctl"><button type="button" data-f="mprev" aria-label="Previous"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"></path></svg></button><button type="button" class="np-play" data-f="mtoggle" id="wm-play" aria-label="Play or pause"></button><button type="button" data-f="mnext" aria-label="Next"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"></path></svg></button></div>
+      <div class="np-queue glass" id="wm-q" hidden><div class="np-qh">Up next</div><div class="np-ql" id="wm-ql"></div></div></div></div>
+</section>
+
+<div id="toast" class="rm-toast" role="status" hidden></div>
+<script type="module" src="watch.js"></script>
+</body>
+</html>

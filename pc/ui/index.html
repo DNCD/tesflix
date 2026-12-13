@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TesFlix for PC</title>
+<style>
+  :root { color-scheme: dark; --bg: #050506; --fg: #F5F5F7; --fg2: #D1D1D6; --fg3: #9A9AA1; --line: rgba(255,255,255,0.14); --blue: #0A84FF; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 16px 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; overflow: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .shell { display: flex; height: 100%; }
+
+  /* Left: your games' covers, filling in as they're found */
+  .side { position: relative; flex: 0 0 300px; overflow: hidden; background: #0B0B0D; }
+  .wall { position: absolute; inset: -40px -30px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; transform: rotate(-8deg); align-content: start; }
+  .wall span { aspect-ratio: 460/215; border-radius: 8px; background: rgba(255,255,255,0.05) center/cover no-repeat; opacity: 0; }
+  .wall span.in { animation: pop .5s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes pop { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: none; } }
+  .side::after { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 45% at 40% 35%, rgba(10,132,255,0.30), transparent 70%), linear-gradient(90deg, rgba(5,5,6,0.15) 40%, var(--bg) 100%); pointer-events: none; }
+  .count { position: absolute; z-index: 1; left: 22px; bottom: 22px; height: 34px; padding: 0 14px; border-radius: 17px; background: rgba(20,20,22,0.72); backdrop-filter: blur(20px); display: flex; align-items: center; font-size: 14px; font-weight: 600; }
+  .count:empty { display: none; }
+
+  /* Right */
+  main { position: relative; flex: 1; min-width: 0; padding: 30px 40px 30px; display: flex; flex-direction: column; }
+  .dots { margin: 0; padding: 0; list-style: none; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #8E8E93; }
+  .dots li { display: flex; align-items: center; gap: 8px; }
+  .dots .d { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,0.14); color: var(--bg); font-size: 12px; font-weight: 800; }
+  .dots li.now, .dots li.done { color: var(--fg); }
+  .dots li.now .d { background: var(--blue); color: #fff; }
+  .dots li.done .d { background: var(--fg); }
+  .dots li.fail .d { background: #FF6961; }
+  .dots .ln { width: 22px; height: 2px; border-radius: 1px; background: rgba(255,255,255,0.18); }
+  h1 { margin: 0; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+  p { margin: 0; color: var(--fg2); line-height: 1.45; font-size: 17px; }
+  .muted { color: var(--fg3); font-size: 14px; }
+  .head { margin-top: 56px; display: flex; flex-direction: column; gap: 10px; }
+  .grow { flex: 1; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .btn { height: 46px; padding: 0 22px; white-space: nowrap; border-radius: 23px; border: 0; background: var(--fg); color: var(--bg); font-weight: 600; transition: transform .15s, opacity .2s; }
+  .btn.alt { background: rgba(255,255,255,0.10); color: var(--fg); }
+  .btn:active { transform: scale(.97); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,0.18); border-top-color: var(--fg); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tiles { margin-top: 24px; display: flex; align-items: center; gap: 5px; cursor: pointer; width: max-content; border-radius: 14px; }
+  .tiles span { width: 40px; height: 56px; border-radius: 11px; background: rgba(255,255,255,0.09); border: 1px solid var(--line); display: grid; place-items: center; font-size: 26px; font-weight: 700; transition: background-color .2s; }
+  .tiles:active span { background: rgba(255,255,255,0.16); }
+  .tiles i { width: 10px; height: 3px; border-radius: 2px; background: #636366; margin: 0 3px; }
+  .tick { width: 36px; height: 36px; border-radius: 50%; background: #30D158; color: #04260F; display: inline-grid; place-items: center; flex: 0 0 36px; }
+  label { display: block; margin: 20px 0 8px; font-size: 14px; color: var(--fg2); }
+  input { width: 100%; height: 48px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255,255,255,0.07); color: var(--fg); padding: 0 16px; font: 17px 'Segoe UI', system-ui, sans-serif; outline: none; user-select: text; }
+  input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(10,132,255,0.3); }
+  .err { margin-top: 12px; color: #FF6961; font-size: 14px; min-height: 20px; }
+
+  /* The games chooser: whole window */
+  .choose { position: fixed; inset: 0; z-index: 10; background: var(--bg); display: flex; flex-direction: column; padding: 24px 28px 20px; }
+  .ch-top { display: flex; align-items: center; gap: 12px; }
+  .ch-top h1 { font-size: 26px; }
+  .ch-top .muted { font-size: 15px; }
+  .small { height: 34px; padding: 0 14px; border-radius: 17px; border: 0; background: rgba(255,255,255,0.10); font-size: 14px; font-weight: 600; }
+  .grid { margin: 18px -6px 14px 0; padding-right: 6px; flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 12px; overflow-x: hidden; align-content: start; scrollbar-width: thin; }
+  .g { min-width: 0; border: 0; padding: 0; background: none; text-align: left; display: flex; flex-direction: column; gap: 6px; transition: opacity .2s; }
+  .g .art { position: relative; aspect-ratio: 460/215; border-radius: 10px; overflow: hidden; background: linear-gradient(135deg, #1F1F22, #2C2C30) center/cover no-repeat; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: rgba(245,245,247,0.8); padding: 0 8px; text-align: center; }
+  .g .art.desktop { background: radial-gradient(60% 80% at 25% 20%, #3B7BFF 0%, transparent 60%), radial-gradient(55% 70% at 85% 70%, #9B5CF6 0%, transparent 65%), linear-gradient(160deg, #10204A, #1A0F35); }
+  .g .art.bigpicture { background: linear-gradient(135deg, #171A21 0%, #1B2838 50%, #2A475E 100%); letter-spacing: .12em; }
+  .g .nm { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .g .on { position: absolute; right: 6px; top: 6px; width: 22px; height: 22px; border-radius: 50%; background: var(--fg); color: var(--bg); display: grid; place-items: center; }
+  .g.off { opacity: .35; }
+  .g.off .on { background: rgba(0,0,0,0.6); color: var(--fg); }
+  .fade { animation: fade .3s cubic-bezier(.2,.8,.2,1); }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .fade, .wall span.in, .spin { animation: none; } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" aria-hidden="true"><div class="wall" id="wall"></div><span class="count" id="count"></span></aside>
+  <main id="main"></main>
+</div>
+<div id="over"></div>
+<script>
+const TICK = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const TICK_S = TICK.replace('width="20" height="20"', 'width="13" height="13"');
+const EYE_OFF = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3 3.6M6.5 7.6C4.3 9.2 3 12 3 12s4 6 9 6a8.6 8.6 0 0 0 4.2-1.1"/></svg>';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const $ = (id) => document.getElementById(id);
+// The page is laid out for 780 x 520. In a window with less room (a small screen, or a display scale the window didn't follow) it shrinks to fit.
+const fit = () => { document.documentElement.style.zoom = Math.min(1, innerWidth / 780, innerHeight / 520); };
+fit(); addEventListener('resize', fit);
+let last = '', screen = '', artSig = '', copied = 0, lastView = null;
+let choice = null; // the chooser's working copy: key -> shown
+
+// Side panel: 16 tiles. A cover only goes up once it has loaded (a missing
+// one never leaves a grey gap); each takes the next free tile.
+const placed = new Set(), tried = new Set();
+let nextTile = 0, popAt = 0;
+function renderArt(v) {
+  const sig = (v.art || []).join('|');
+  if (sig !== artSig) {
+    const wall = $('wall');
+    if (!wall.children.length) wall.innerHTML = '<span></span>'.repeat(16);
+    for (const u of v.art || []) {
+      if (tried.has(u)) continue;
+      tried.add(u);
+      const img = new Image();
+      img.onload = () => {
+        if (placed.has(u) || nextTile >= wall.children.length || img.naturalWidth < 100) return;
+        placed.add(u);
+        const t = wall.children[nextTile++];
+        t.style.backgroundImage = `url("${u}")`;
+        const now = performance.now();
+        popAt = Math.max(popAt, now);
+        t.style.animationDelay = `${Math.round(popAt - now)}ms`;
+        popAt += 90;
+        t.classList.add('in');
+      };
+      img.src = u;
+    }
+    artSig = sig;
+  }
+  $('count').textContent = v.total ? (v.screen === 'setup' && v.steps[2].state === 'now' ? `${v.total} games found…` : `${v.shown} game${v.shown === 1 ? '' : 's'}`) : '';
+}
+
+const stage = (v) => { const s = v.steps.map(x => x.state); return s[3] !== 'todo' ? 2 : s[2] !== 'todo' ? 1 : 0; };
+function dots(v) {
+  const st = v.steps.map(x => x.state);
+  const groups = [[0, 1], [2], [3]];
+  const names = ['Sunshine', 'Games', 'Link'];
+  return `<ol class="dots" aria-label="Steps">${groups.map((g, i) => {
+    const s = g.map(k => st[k]);
+    const state = s.includes('fail') ? 'fail' : s.every(x => x === 'done') ? 'done' : s.some(x => x !== 'todo') ? 'now' : '';
+    return `<li class="${state}"><span class="d">${state === 'done' ? TICK_S : state === 'fail' ? '!' : i + 1}</span>${names[i]}${i < 2 ? '<span class="ln"></span>' : ''}</li>`;
+  }).join('')}</ol>`;
+}
+const doneDots = (v) => dots({ steps: v.steps.map(() => ({ state: 'done' })) });
+const left = (ms) => { const m = Math.round((ms - Date.now()) / 60000); return m > 1 ? `Works for ${m} more minutes` : m === 1 ? 'Works for 1 more minute' : 'This code ran out'; };
+
+function render(v) {
+  lastView = v;
+  renderArt(v);
+  const sig = JSON.stringify({ ...v, art: 0 });
+  if (sig === last) return;
+  last = sig;
+  const changed = v.screen !== screen;
+  screen = v.screen;
+  if (!changed && (v.screen === 'server' || v.screen === 'login')) {
+    if ($('err')) $('err').textContent = v.error || '';
+    if ($('go')) $('go').disabled = !!v.busy;
+    return;
+  }
+  if (v.screen === 'choose') { if (changed) renderChooser(v); return; }
+  $('over').innerHTML = '';
+  let h = '';
+  if (v.screen === 'server') {
+    h = `<div class="head"><h1>Your TesFlix address</h1><p>The one you open in the vehicle.</p></div>
+      <label for="addr">Address</label><input id="addr" placeholder="tesflix.example.com" spellcheck="false" autofocus>
+      <div class="err" id="err"></div><div class="grow"></div>
+      <div class="row"><button class="btn" id="go">Continue</button></div>`;
+  } else if (v.screen === 'setup') {
+    const t = ['Setting up Sunshine', 'Finding your games', 'Linking to your vehicle'][stage(v)];
+    h = `${dots(v)}<div class="head"><h1>${t}</h1><p>About a minute.</p></div><div class="grow"></div><div class="spin" aria-label="Working"></div>`;
+  } else if (v.screen === 'login') {
+    h = `${dots(v)}<div class="head" style="margin-top:34px"><h1>Sign in to Sunshine</h1><p>It’s already set up on this PC.</p></div>
+      <div class="row" style="gap:12px"><div style="flex:1"><label for="user">Username</label><input id="user" spellcheck="false" autofocus></div>
+      <div style="flex:1"><label for="pass">Password</label><input id="pass" type="password"></div></div>
+      <div class="err" id="err">${esc(v.error)}</div><div class="grow"></div>
+      <div class="row"><button class="btn" id="go"${v.busy ? ' disabled' : ''}>Continue</button></div>`;
+  } else if (v.screen === 'code') {
+    const out = v.expires && v.expires < Date.now();
+    const c = (v.code || '').replace('-', '');
+    h = `${doneDots(v)}<div class="head" style="margin-top:44px"><h1>Type this in your vehicle</h1><p>Games → Gaming PC</p></div>
+      <div class="tiles" id="code" role="button" tabindex="0" title="Copy" aria-label="Code ${esc(v.code)}, click to copy">${[...c.slice(0, 4)].map(x => `<span>${esc(x)}</span>`).join('')}<i></i>${[...c.slice(4)].map(x => `<span>${esc(x)}</span>`).join('')}</div>
+      <p class="muted" style="margin-top:12px" id="hint">${v.expires ? esc(left(v.expires)) : ''} · Click to copy</p>
+      <div class="grow"></div>
+      <div class="row">${out ? '<button class="btn alt" id="new">New code</button>' : ''}<button class="btn" id="done">Done</button></div>`;
+  } else if (v.screen === 'linked') {
+    h = `${doneDots(v)}<div class="head" style="margin-top:60px"><h1 class="row" style="gap:14px"><span class="tick">${TICK}</span>In your vehicle</h1>
+      <p>${v.shown ? `${v.shown} game${v.shown === 1 ? '' : 's'}, ready under Games.` : 'Ready under Games.'}</p><p class="muted">${esc(v.server)}</p></div>
+      <div class="grow"></div>
+      <div class="row"><button class="btn alt" id="choose">Choose games</button><button class="btn alt" id="refresh"${v.busy ? ' disabled' : ''}>${v.busy ? 'Refreshing…' : 'Refresh'}</button><span class="grow"></span><button class="btn" id="done">Done</button></div>`;
+  } else if (v.screen === 'error') {
+    h = `${dots(v)}<div class="head"><h1>That didn’t work</h1><p>${esc(v.error)}</p></div><div class="grow"></div>
+      <div class="row"><button class="btn" id="retry">Try again</button><button class="btn alt" id="done">Close</button></div>`;
+  }
+  const m = $('main');
+  m.innerHTML = h;
+  if (changed) { m.classList.remove('fade'); void m.offsetWidth; m.classList.add('fade'); }
+  wire(v);
+}
+
+// Everything you have; tap a game to show or hide it in the car.
+function renderChooser(v) {
+  choice = {};
+  for (const g of v.list || []) choice[g.key] = g.shown;
+  const card = (g) => {
+    const drawn = g.source === 'desktop' ? 'desktop' : g.source === 'bigpicture' ? 'bigpicture' : '';
+    const label = drawn === 'bigpicture' ? 'BIG PICTURE' : drawn ? '' : (g.art ? '' : esc(g.name));
+    return `<button class="g${choice[g.key] ? '' : ' off'}" data-k="${esc(g.key)}" aria-pressed="${choice[g.key]}">
+      <span class="art ${drawn}" ${g.art ? `style="background-image:url('${esc(g.art)}')"` : ''}>${label}<span class="on">${choice[g.key] ? TICK_S : EYE_OFF}</span></span>
+      <span class="nm">${esc(g.name)}</span></button>`;
+  };
+  $('over').innerHTML = `<div class="choose fade">
+    <div class="ch-top"><h1>Games in your vehicle</h1><span class="muted" id="ch-n"></span><span class="grow"></span>
+      <button class="small" id="all">Show all</button><button class="small" id="none">Hide all</button></div>
+    <div class="grid" id="grid">${(v.list || []).map(card).join('')}</div>
+    <div class="row"><span class="muted">Tap a game to show or hide it.</span><span class="grow"></span><button class="btn alt" id="cancel">Cancel</button><button class="btn" id="save">Save</button></div>
+  </div>`;
+  const count = () => { const ks = Object.keys(choice); $('ch-n').textContent = `${ks.filter(k => choice[k]).length} of ${ks.length} shown`; };
+  const paint = (b) => { const on = choice[b.dataset.k]; b.classList.toggle('off', !on); b.setAttribute('aria-pressed', on); b.querySelector('.on').innerHTML = on ? TICK_S : EYE_OFF; };
+  count();
+  for (const b of document.querySelectorAll('.g')) b.onclick = () => { choice[b.dataset.k] = !choice[b.dataset.k]; paint(b); count(); };
+  const setAll = (on) => { for (const k in choice) choice[k] = on; document.querySelectorAll('.g').forEach(paint); count(); };
+  $('all').onclick = () => setAll(true);
+  $('none').onclick = () => setAll(false);
+  $('cancel').onclick = () => tcCancelChoice();
+  $('save').onclick = () => tcSaveChoice(Object.keys(choice).filter(k => !choice[k]));
+}
+
+function wire(v) {
+  const on = (id, f) => { if ($(id)) $(id).onclick = f; };
+  on('done', () => tcClose());
+  on('retry', () => tcRetry());
+  on('new', () => tcNewCode());
+  on('refresh', () => tcRefresh());
+  on('choose', () => tcChoose());
+  on('code', async () => {
+    try { if (await tcCopy(v.code)) { copied = Date.now(); $('hint').textContent = 'Copied'; } } catch {}
+  });
+  if (v.screen === 'server') {
+    const go = () => { const a = $('addr').value.trim(); if (!a) { $('err').textContent = 'Type your TesFlix address.'; return; } tcSetServer(a); };
+    on('go', go);
+    $('addr').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  }
+  if (v.screen === 'login') {
+    const go = () => { $('err').textContent = ''; tcLogin($('user').value.trim(), $('pass').value); };
+    on('go', go);
+    $('pass').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  }
+}
+
+async function tick() {
+  try { render(await Promise.race([tcView(), new Promise((_, no) => setTimeout(no, 3000))])); } catch {}
+  if (screen === 'code' && $('hint') && lastView && lastView.expires && Date.now() - copied > 1500) $('hint').textContent = `${left(lastView.expires)} · Click to copy`;
+  setTimeout(tick, 400);
+}
+tick();
+</script>
+</body>
+</html>

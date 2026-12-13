@@ -1,0 +1,193 @@
+// The splitter (lib/mirror.js): a stream the server sends a vehicle is kept in pieces as it
+// goes out, and a follower joins it at a keyframe at or before the moment asked for.
+//   node test/mirror-test.mjs   (needs ffmpeg on PATH, with libx264)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+
+process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-mirror-'));
+const config = await import('../lib/config.js');
+config.load();
+const remote = await import('../lib/remote.js');
+const who = await import('../lib/who.js');
+const mirror = await import('../lib/mirror.js');
+const { buildArgs } = await import('../lib/ffmpeg-args.js');
+const { Fmp4Demuxer } = await import('../public/fmp4.js');
+
+let failed = 0;
+const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
+
+const CAR = 'car-mirror-001';
+remote.claimCar(CAR, who.OWNER);
+
+// The vehicle's stream: 20 s of test picture and sound, as the server makes it.
+function stream(car, audioOnly = false, params = undefined) {
+  const args = audioOnly // (a song: sound only, as the server sends one)
+    ? buildArgs({ input: 'sine=frequency=330:sample_rate=48000', inputFormat: 'lavfi', start: 0, duration: 20, audioOnly: true })
+    : buildArgs({ input: 'testsrc2=size=640x360:rate=30', inputFormat: 'lavfi', extraInputs: [{ input: 'sine=frequency=330:sample_rate=48000', inputFormat: 'lavfi' }], start: 0, duration: 20, audioOnly, maxHeight: 360, maxKbps: 1500, encoder: 'libx264' });
+  const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+  const res = Object.assign(new EventEmitter(), { getHeaders: () => ({ 'content-type': 'video/mp4', 'x-duration': '20', 'x-live': '0', 'cache-control': 'no-store' }) });
+  return new Promise((resolve) => {
+    ff.stdout.once('data', (chunk) => { mirror.tap({ query: { car }, params }, res, chunk, ff.stdout); });
+    ff.on('close', () => setTimeout(resolve, 50));
+  });
+}
+
+// A follower's answer, read back with the car's own demuxer.
+function follow(at) {
+  const out = { headers: null, chunks: [], ended: false };
+  const res = Object.assign(new EventEmitter(), {
+    destroyed: false, writableEnded: false,
+    status() { return res; }, set(h) { out.headers = h; return res; },
+    write(b) { out.chunks.push(b); return true; }, end() { res.writableEnded = true; out.ended = true; },
+  });
+  mirror.serve(at, new EventEmitter(), res);
+  const d = new Fmp4Demuxer(), samples = [];
+  let tracks = null;
+  for (const c of out.chunks) { const r = d.push(new Uint8Array(c)); if (r.tracks) tracks = r.tracks; samples.push(...r.samples); }
+  return { ...out, tracks, video: samples.filter(s => s.kind === 'video') };
+}
+
+await who.run(who.OWNER, () => stream(CAR));
+const at = mirror.find(CAR, 10);
+ok(!!at, 'a moment in the stream is found');
+const f = follow(at);
+ok(f.tracks && [...f.tracks.values()].some(t => t.kind === 'video'), 'the follower gets the init segment first');
+ok(f.video.length && f.video[0].key, 'its first picture is a keyframe');
+ok(f.video[0].time <= 10.05 && f.video[0].time > 7, `…at or just before the moment asked for (${f.video[0].time.toFixed(2)} s)`);
+ok(f.video[f.video.length - 1].time > 19.5, 'it goes on to the end of what was sent');
+ok(f.ended, 'the stream had ended, so the answer ends too');
+ok(f.headers && f.headers['x-duration'] === '20' && f.headers['content-type'] === 'video/mp4', 'the stream’s own headers are passed on');
+ok(mirror.find(CAR, 0.0) && mirror.find(CAR, 0.0).seq === 0, 'the very start can be joined');
+ok(!mirror.find(CAR, 60), 'a moment well past the stream isn’t found');
+ok(!mirror.find('car-nobody-001', 5), 'another vehicle has nothing');
+// A still for the picker (GET /api/car/still): one small JPEG from the newest keyframe kept, made once in 3 s.
+{
+  const t0 = Date.now(), jpg = await mirror.still(CAR), ms = Date.now() - t0;
+  const w = jpg && jpg.length > 4 ? (() => { for (let i = 2; i + 9 < jpg.length;) { if (jpg[i] !== 0xFF) { i++; continue; } const m = jpg[i + 1]; if (m >= 0xC0 && m <= 0xC3) return jpg.readUInt16BE(i + 7); i += 2 + jpg.readUInt16BE(i + 2); } return 0; })() : 0;
+  ok(jpg && jpg[0] === 0xFF && jpg[1] === 0xD8 && w === 320, `a still of what the screen plays: a JPEG 320 px wide (${jpg ? jpg.length : 0} bytes, ${ms} ms)`);
+  const t1 = Date.now(), again = await mirror.still(CAR);
+  ok(again === jpg && Date.now() - t1 < 20 && mirror.stillStats.made === 1, '…asked again within 3 s: the same one, nothing made');
+  ok(await mirror.still('car-nobody-001') === null, '…a screen with nothing kept has none');
+}
+
+// Someone else's vehicle id: their stream isn't kept under it.
+const OTHER = 'car-mirror-002';
+remote.claimCar(OTHER, { role: 'friend', uid: 'jamie' });
+await who.run(who.OWNER, () => stream(OTHER));
+ok(!mirror.find(OTHER, 5), 'a stream isn’t kept for a vehicle that belongs to someone else');
+
+// Sound only (music): kept too, for a following screen that turns its sound on; never given to a film's follower.
+const SONG = 'car-mirror-003';
+remote.claimCar(SONG, who.OWNER);
+await who.run(who.OWNER, () => stream(SONG, true, { sk: 'ytmusic', id: 'tr.song1' }));
+ok(!mirror.find(SONG, 5), 'a song isn’t given to a film’s follower');
+{
+  const at = mirror.find(SONG, 10, { audio: true, item: 'ytmusic/tr.song1' });
+  ok(!!at && at.p.audio && at.p.video === false, 'a song is kept, as sound');
+  const f = at && at.p.frags.find(x => x.seq === at.seq);
+  ok(f && f.t0 <= 10 + 0.05 && f.t1 > 10 - 0.05 && f.keyAt === f.t0, `a follower joins at the piece of sound holding the moment asked for (${f && f.t0.toFixed(2)}–${f && f.t1.toFixed(2)} s for 10 s)`);
+  const got = at && follow(at);
+  const snd = got ? [] : null;
+  if (got) { const d = new Fmp4Demuxer(); for (const c of got.chunks) snd.push(...d.push(new Uint8Array(c)).samples.filter(s => s.kind === 'audio')); }
+  ok(snd && snd.length && snd[0].time <= 10.05 && snd[0].time > 9 && snd[snd.length - 1].time > 19.5, `…and is sent the song from there to its end (${snd && snd.length ? `${snd[0].time.toFixed(2)} to ${snd[snd.length - 1].time.toFixed(2)} s` : 'nothing'})`);
+  ok(!mirror.find(SONG, 10, { audio: true, item: 'ytmusic/tr.other' }), 'another song (the next, arriving early for a gapless start) isn’t taken for it');
+  ok(!mirror.find(CAR, 10, { audio: true }), 'a film’s stream isn’t given as a song');
+  ok(await mirror.still(SONG) === null, 'a song has no still');
+}
+
+// A Spotify song (lib/spotify.js stream): the recording's sound made as the server makes it, its own headers (real time,
+// an episode's speed), kept by song; a follower waiting for it gets it as it comes; it is followed at its own seconds.
+// (Made in real time (-re), as a recording is, and read from its first byte, as lib/spotify.js reads it. Read late, a
+// stream that had already ended was lost: Node throws away what an exited child wrote if nobody was reading it yet, which
+// the image's quicker ffmpeg hit, 2026-12-09. Each check below goes on if the one before failed.)
+const SPOT = 'car-mirror-004';
+remote.claimCar(SPOT, who.OWNER);
+{
+  const waiting = mirror.soon(SPOT, 0, { audio: true, item: 'spotify/tr.song2' }, 8000);
+  const t0 = Date.now();
+  const ff = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-re', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', '1.5',
+    '-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-output_ts_offset', '0.000', '-avoid_negative_ts', 'disabled', '-f', 'mp4', '-movflags', '+empty_moov+default_base_moof+frag_discont', '-frag_duration', '100000', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const closed = new Promise(r => { ff.on('close', () => setTimeout(r, 50)); ff.on('error', r); });
+  const res = Object.assign(new EventEmitter(), { getHeaders: () => ({ 'content-type': 'video/mp4', 'x-duration': '200', 'x-video': 'audio', 'x-live': '0', 'x-realtime': '1', 'x-speed': '1.5' }) });
+  ff.stdout.once('data', (chunk) => who.run(who.OWNER, () => mirror.tap({ query: { car: SPOT }, params: { sk: 'spotify', id: 'tr.song2' } }, res, chunk, ff.stdout)));
+  const at = await waiting;
+  ok(!!at && at.p.item === 'spotify/tr.song2', `a follower asking before the song’s stream has come waits for it, and gets it as it comes (${Date.now() - t0} ms)`);
+  await closed;
+  const from = mirror.find(SPOT, 1, { audio: true, item: 'spotify/tr.song2' }), got = from ? follow(from) : null;
+  ok(!!got && !!got.headers && got.headers['x-realtime'] === '1' && got.headers['x-speed'] === '1', 'a live recording is served at its own seconds (x-speed 1: an episode’s speed was Spotify’s, before it was recorded)');
+  const tq = Date.now(), none = await mirror.soon(SPOT, 0, { audio: true, item: 'spotify/tr.never' }, 400);
+  ok(none === null && Date.now() - tq >= 350, '…a song whose stream never comes: nothing, after the wait');
+  const tg = Date.now(), gone = await mirror.soon(SPOT, 0, { audio: true, item: 'spotify/tr.never' }, 5000, () => Date.now() - tg > 150);
+  ok(gone === null && Date.now() - tg < 1000, '…nor once the follower has gone, or may no longer follow');
+}
+
+// ---- Games: the front's game socket, copied to a watcher --------------------------------
+const fakeWs = () => { const w = Object.assign(new EventEmitter(), { readyState: 1, bufferedAmount: 0, got: [], closed: null }); w.send = (d) => { w.got.push(d); }; w.close = (c) => { w.closed = c; w.emit('close'); }; return w; };
+const nal = (type) => Buffer.from([0, 0, 0, 1, type, 0xAA, 0xBB]);
+const vid = (...nals) => Buffer.concat([Buffer.from([1, 0]), ...nals]);
+const GCAR = 'car-game-0001', REAR = 'car-game-rear1';
+remote.claimCar(GCAR, who.OWNER);
+const carWs = fakeWs();
+const asked = [];
+carWs.on('message', (d, bin) => { if (!bin) asked.push(String(d)); });
+who.run(who.OWNER, () => mirror.tapGame(GCAR, carWs));
+carWs.send(JSON.stringify({ t: 'starting', codec: 'h264', height: 1080, fps: 60 }));
+carWs.send(vid(nal(7), nal(8)));           // the console's parameter sets, on their own
+carWs.send(vid(nal(5)));                   // a keyframe
+carWs.send(vid(nal(1)));                   // a picture built on it
+ok(carWs.got.length === 4, 'the front still gets everything');
+const watcher = fakeWs();
+ok(mirror.watchGame(GCAR, watcher), 'a screen can watch the front’s game');
+ok(watcher.got.length === 1 && JSON.parse(watcher.got[0]).t === 'starting', '…it is told how the game is made');
+ok(asked.some(a => a.includes('idr')), '…and a keyframe is asked for on its behalf');
+ok(mirror._games.get(GCAR).lastKey && mirror._games.get(GCAR).lastKey.equals(vid(nal(5))), 'the newest keyframe is kept for a still (by reference: nothing copied)');
+carWs.send(vid(nal(1)));
+ok(watcher.got.length === 1, 'nothing before a keyframe');
+carWs.send(Buffer.concat([Buffer.from([2]), Buffer.from([1, 2, 3])]));
+ok(watcher.got.length === 1, 'no sound (the front has it)');
+carWs.send(vid(nal(5)));
+ok(watcher.got.length === 3 && watcher.got[1].equals(vid(nal(7), nal(8))) && watcher.got[2].equals(vid(nal(5))), 'from a keyframe: the parameter sets first, then the picture');
+carWs.send(vid(nal(1)));
+ok(watcher.got.length === 4, '…and what follows it');
+const before = asked.length;
+watcher.emit('message', Buffer.from(new Uint8Array(17)), true);
+watcher.emit('message', Buffer.from('{"cmd":"stop"}'), false);
+ok(asked.length === before, 'the watcher’s controller and commands never reach the game');
+// The rear's controller, allowed: into the game, the last moved controller in charge.
+const pad = (buttons) => { const b = Buffer.alloc(17); b[0] = 1; b.writeUInt32LE(buttons, 1); return b; };
+const toGame = [];
+carWs.on('message', (d, bin) => { if (bin) toGame.push(Buffer.from(d)); });
+let allowed = false;
+const player2 = fakeWs();
+mirror.watchGame(GCAR, player2, () => allowed);
+player2.emit('message', pad(1), true);
+ok(toGame.length === 0, 'at “watch”, the rear’s controller doesn’t reach the game');
+allowed = true;
+player2.emit('message', pad(1), true);
+ok(toGame.length === 1 && toGame[0].readUInt32LE(1) === 1, 'allowed, it does');
+carWs.emit('message', pad(0), true);
+ok(toGame.length === 1, 'the front’s idle controller doesn’t undo the rear’s button');
+player2.emit('message', pad(0), true);
+ok(toGame.length === 2, 'the rear letting go gets through');
+carWs.emit('message', pad(4), true);
+player2.emit('message', pad(0), true);
+ok(toGame.length === 3 && toGame[2].readUInt32LE(1) === 4, 'the front moving takes the game over, and the rear’s idle state is let go');
+player2.emit('message', Buffer.from([5, 1, 0, 2, 0, 0, 0, 0, 0]), true);
+ok(toGame.length === 4 && toGame[3][0] === 5, 'a PC’s mouse from the rear gets through');
+player2.emit('message', Buffer.from('{"cmd":"quit"}'), false);
+ok(!asked.some(a => a.includes('quit')), '…but never a command to quit');
+
+carWs.send(JSON.stringify({ t: 'quit', error: false }));
+ok(JSON.parse(watcher.got[watcher.got.length - 1]).t === 'quit', 'the game ending is passed on');
+carWs.emit('close');
+ok(watcher.closed === 1000 && !mirror.watchGame(GCAR, fakeWs()), 'the front’s socket closing ends the watching');
+const strangerWs = fakeWs();
+who.run(who.make('friend', 'jamie', null), () => mirror.tapGame(GCAR, strangerWs));
+ok(!mirror._games.has(GCAR), 'another person’s game isn’t kept under this vehicle');
+
+fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true });
+console.log(failed ? `mirror: ${failed} failed` : 'mirror: all good');
+process.exit(failed ? 1 : 0);

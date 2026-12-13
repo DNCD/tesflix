@@ -1,0 +1,1667 @@
+// Unit checks for the IPTV playlist and guide parsers, captions, pairing
+// codes and the live/quality ffmpeg options. Usage: node test/parsers-test.mjs
+import fs from 'node:fs';
+import { parseM3u, xmltvParser, setResume, isStreamList, linkKind, streamName } from '../lib/iptv.js';
+import { parseVtt } from '../public/captions.js';
+import { buildArgs, limitsFor } from '../lib/ffmpeg-args.js';
+import * as pairing from '../lib/pairing.js';
+import * as remote from '../lib/remote.js';
+import { friendAllowed } from '../lib/friends.js';
+import { publicUrl } from '../lib/config.js';
+import { expired, IDLE_MS } from '../lib/auth.js';
+
+let failed = 0;
+const check = (cond, msg) => { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) failed++; };
+
+// M3U
+{
+  const m = parseM3u(`﻿#EXTM3U x-tvg-url="http://g.test/epg.xml.gz"
+#EXTINF:-1 tvg-id="a.us" tvg-logo="http://l.test/a.png" group-title="News",Channel A, HD
+http://p.test/live/u/p/1.ts
+#EXTINF:-1 tvg-id="" group-title="Kids",Channel B
+#EXTGRP:Cartoons
+http://p.test/live/u/p/2.m3u8
+#EXTINF:-1 group-title="Films",Some Film (2020)
+http://p.test/movie/u/p/77.mkv
+http://p.test/bare/stream
+`);
+  check(m.guide === 'http://g.test/epg.xml.gz', 'm3u: guide link from the header');
+  check(m.live.length === 3 && m.vod.length === 1, `m3u: 3 channels + 1 film (${m.live.length} + ${m.vod.length})`);
+  check(m.live[0].name === 'Channel A, HD' && m.live[0].epg === 'a.us' && m.live[0].group === 'News', 'm3u: name after the last comma, tvg-id, group');
+  check(m.live[1].group === 'Cartoons', 'm3u: #EXTGRP overrides group-title');
+  check(m.vod[0].ext === 'mkv', 'm3u: film keeps its extension');
+  check(m.live[0].id !== m.live[1].id && /^[\w-]+$/.test(m.live[0].id), 'm3u: stable url-safe ids');
+  const pub = parseM3u('#EXTM3U\n#EXTINF:-1 group-title="News;Business",2GB (1080p)\nhttp://x.test/a.m3u8\n#EXTINF:-1 group-title="News",Foo [Not 24/7]\nhttp://x.test/b.m3u8\n#EXTINF:-1 group-title="Kids",Bar (576p) [Geo-blocked]\nhttp://x.test/c.m3u8\n');
+  check(pub.live.length === 1 && pub.live[0].name === '2GB' && pub.live[0].groups.join() === 'News,Business', 'm3u: public lists: a channel shows under each of its categories, part-time and geo-blocked ones are left out, "(1080p)" is dropped');
+  const odd = parseM3u('#EXTM3U\n#EXTINF:-1,Local\n/config/tesflix.json\n#EXTINF:-1,File\nfile:///etc/passwd\n#EXTINF:-1,Good\nhttps://x.test/a.m3u8\n');
+  check(odd.live.length === 1 && odd.live[0].name === 'Good', 'm3u: only http and https links become channels');
+  let threw = false; try { parseM3u('<html>nope'); } catch { threw = true; }
+  check(threw, 'm3u: rejects something that isn’t a playlist');
+  {
+    // A channel may ask to be fetched with a Referer or as a named browser, on its own line or the one after.
+    const { headerObj } = await import('../lib/iptv.js');
+    const h = parseM3u('#EXTM3U\n#EXTINF:-1 tvg-id="a" http-referrer="https://site.test" http-user-agent="Mozilla/5.0 (X11)",One\n#EXTVLCOPT:http-referrer=https://other.test\nhttps://x.test/1.m3u8\n'
+      + '#EXTINF:-1,Two\n#EXTVLCOPT:http-user-agent=Player/1.0\n#EXTVLCOPT:network-caching=1000\nhttps://x.test/2.m3u8\n#EXTINF:-1 http-referrer="bad\rvalue",Three\nhttps://x.test/3.m3u8\n');
+    check(h.live[0].name === 'One' && h.live[0].headers === 'Referer: https://site.test\r\nUser-Agent: Mozilla/5.0 (X11)\r\n' && h.live[1].headers === 'User-Agent: Player/1.0\r\n' && !h.live[2].headers,
+      'm3u: a channel’s Referer and browser name are kept (its own line wins over the line after), other options and a value with a line break in it are not');
+    check(headerObj(h.live[0].headers).Referer === 'https://site.test' && headerObj(h.live[0].headers)['User-Agent'] === 'Mozilla/5.0 (X11)' && Object.keys(headerObj('')).length === 0, 'm3u: those headers as our own fetch takes them');
+  }
+  {
+    // Live TV is one list for every provider a person has: joined here.
+    const { joinChannels } = await import('../lib/sources.js');
+    const A = { from: 'Home line', channels: [{ sk: 'a', id: 'live.1', name: 'News 24', at: 100 }, { sk: 'a', id: 'live.2', name: 'Sports One', at: 300 }] };
+    const Bb = { from: 'Free list', channels: [{ sk: 'b', id: 'live.9', name: 'news 24', at: 200 }, { sk: 'b', id: 'live.8', name: 'Kids', at: 0 }] };
+    const all = joinChannels([A, Bb], 'News');
+    check(all.length === 4 && all[0].from === 'Home line' && all[2].from === 'Free list' && !('from' in all[1]) && !('from' in all[3]) && !('at' in all[0]),
+      'live tv: every provider’s channels in one list, and a channel names its provider only where two share a name');
+    check(joinChannels([A, Bb], ':recent').map(c => c.id).join() === 'live.2,live.9,live.1,live.8', 'live tv: Recent across providers is latest first');
+    check(joinChannels([{ from: 'One', channels: [{ sk: 'a', id: 'live.1', name: 'Twice' }, { sk: 'a', id: 'live.2', name: 'Twice' }] }], 'x').every(c => !('from' in c)) && joinChannels([A, Bb], 'News', 3).length === 3,
+      'live tv: two of one provider’s own channels with one name don’t name it, and the list has an end');
+  }
+  // One stream's own link is not a playlist of channels (pasted as one, it used to become channels called "index.m3u8").
+  const sizes = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nhttps://cdn.test/720/index.m3u8\n';
+  const pieces = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg1.ts\n#EXTINF:6.0,\nhttps://cdn.test/seg2.ts\n';
+  const chans = '#EXTM3U\n#EXTINF:-1 group-title="News",One\nhttps://x.test/a.m3u8\n';
+  check(isStreamList(sizes) && isStreamList(pieces) && !isStreamList(chans), 'stream link: a list of picture sizes or of pieces is one stream, a list of channels is not');
+  let code = ''; try { parseM3u(pieces); } catch (e) { code = e.code; }
+  check(code === 'IS_STREAM', 'stream link: the playlist reader hands it back as a stream');
+  const kind = (text, type = '') => linkKind({ type, bytes: Buffer.from(text) });
+  check(kind(sizes) === 'stream' && kind(pieces) === 'stream' && kind(chans) === 'list', 'stream link: what a link gives decides, whichever box it was pasted in');
+  check(kind('<!doctype html><title>Sign in</title>', 'text/html') === null && kind('', 'text/plain') === null && kind('#EXTM3U\n') === null, 'stream link: a web page, nothing, and an empty list are refused');
+  const ts = Buffer.alloc(376); ts[0] = 0x47; ts[188] = 0x47;
+  check(linkKind({ type: 'application/octet-stream', bytes: ts }) === 'stream' && linkKind({ type: '', bytes: Buffer.from([0x1f, 0x8b, 8]) }) === 'list', 'stream link: a channel sent as MPEG-TS is a stream, a zipped file is a playlist');
+  check(streamName('https://www.cam.test/live/index.m3u8?token=abc', '') === 'cam.test' && streamName('https://cam.test/x', '  Harbor  ') === 'Harbor', 'stream link: named as given, else by where it comes from (never by its link, which can carry a password)');
+}
+
+// XMLTV, fed in awkward chunks like a download
+{
+  const now = Date.UTC(2026, 10, 27, 12, 0, 0);
+  const xml = `<?xml version="1.0"?><tv>
+<programme start="20261127113000 +0000" stop="20261127123000 +0000" channel="a.us"><title lang="en">News &amp; Views</title></programme>
+<programme start="20261127073000 -0500" stop="20261127080000 -0500" channel="a.us"><title><![CDATA[Weather]]></title></programme>
+<programme start="20261126080000 +0000" stop="20261126090000 +0000" channel="a.us"><title>Yesterday</title></programme>
+<programme start="20261127113000 +0000" stop="20261127123000 +0000" channel="zz"><title>Not ours</title></programme></tv>`;
+  const p = xmltvParser(new Set(['a.us']), { now });
+  for (let i = 0; i < xml.length; i += 37) p.take(xml.slice(i, i + 37));
+  const list = p.done().get('a.us') || [];
+  check(list.length === 2, `xmltv: keeps the 2 programmes in the window for wanted channels (${list.length})`);
+  check(list[0] && list[0].title === 'News & Views' && list[0].start === Date.UTC(2026, 10, 27, 11, 30), 'xmltv: entities decoded, UTC time');
+  check(list[1] && list[1].title === 'Weather' && list[1].start === Date.UTC(2026, 10, 27, 12, 30), 'xmltv: CDATA and -0500 offset');
+  // A playing channel's programme, from that same guide list (lib/iptv.js guideAt), and from Xtream's short guide.
+  const { guideAt } = await import('../lib/iptv.js');
+  const on = guideAt(list, now), last = guideAt(list, Date.UTC(2026, 10, 27, 12, 45));
+  check(on && on.title === 'News & Views' && on.prog.b === Date.UTC(2026, 10, 27, 11, 30) && on.prog.e === Date.UTC(2026, 10, 27, 12, 30)
+    && on.next && on.next.t === 'Weather' && on.next.b === Date.UTC(2026, 10, 27, 12, 30) && on.next.e === Date.UTC(2026, 10, 27, 13, 0)
+    && last && last.title === 'Weather' && last.next === null && guideAt(list, Date.UTC(2026, 10, 27, 14, 0)) === null && guideAt(null, now) === null && guideAt([], now) === null,
+    'iptv guide: what is on at a moment, its times and what follows; nothing outside the guide');
+  const S = 1796600000000, xt = [{ start: S, stop: S + 1800e3, title: 'Early' }, { start: S + 1800e3, stop: NaN, title: 'Late' }];
+  const x = guideAt(xt, S + 60e3);
+  check(x && x.title === 'Early' && x.next.t === 'Late' && x.next.b === S + 1800e3 && !('e' in x.next) && guideAt([{ start: S, stop: S, title: 'Zero' }], S) === null,
+    'iptv guide: a next programme with no end has none, and a programme with no length is nothing');
+}
+{
+  // A channel with no guide (a person's own stream links) answers nothing, and the player isn't told to ask again.
+  const os = await import('node:os'), path = await import('node:path'), { settings } = await import('../lib/config.js');
+  const iptv = await import('../lib/iptv.js'), was = settings.configDir;
+  settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-guide-'));
+  const src = { id: 'guidetest', kind: 'streams', streams: [{ id: 's1', name: 'Cam', url: 'https://x.test/a.m3u8' }] };
+  check(await iptv.programmeAt(src, 's1', Date.now()) === null && await iptv.programmeAt(src, 'nope', Date.now()) === null, 'iptv guide: a channel without a guide, or not in the lineup, has no programme');
+  iptv.forget(src); fs.rmSync(settings.configDir, { recursive: true, force: true }); settings.configDir = was;
+}
+
+// WebVTT
+{
+  const cues = parseVtt(`WEBVTT
+
+1
+00:00:01.000 --> 00:00:02.500 align:center
+<i>Hello</i> <c.yellow>there</c>
+
+00:01:05.250 --> 00:01:07.000
+Two
+lines
+`);
+  check(cues.length === 2 && cues[0].start === 1 && cues[0].end === 2.5, 'vtt: cue times and settings ignored');
+  check(cues[0].text.includes('\u0001i\u0002Hello') && !cues[0].text.includes('<c'), 'vtt: keeps italics, drops class tags');
+  check(cues[1].start === 65.25 && cues[1].text === 'Two\nlines', 'vtt: minutes and multi-line cues');
+}
+
+// Quality and live ffmpeg options
+{
+  const l = limitsFor(720, { maxHeight: 1080, maxKbps: 6000 });
+  check(l.maxHeight === 720 && l.maxKbps === 3500, 'quality 720: 720p at 3.5 Mb/s');
+  const l2 = limitsFor(1080, { maxHeight: 720, maxKbps: 3000 });
+  check(l2.maxHeight === 720 && l2.maxKbps === 3000, 'quality never exceeds the server’s own limits');
+  check(limitsFor(0, { maxHeight: 1080, maxKbps: 6000 }).maxHeight === 1080, 'no quality asked: server default');
+  const a = buildArgs({ input: 'http://p.test/live/1.ts', live: true, start: 120, deinterlace: true });
+  const s = a.join(' ');
+  check(!s.includes('-ss ') && s.includes('-output_ts_offset 120.000') && s.includes('-avoid_negative_ts disabled') && !s.includes('-copyts'), 'live: no seek, clock offset to the requested time');
+  check(s.includes('-reconnect_streamed 1') && s.includes('yadif'), 'live: reconnects and deinterlaces');
+  // Speed: the sound is stretched and re-timed; never for a live channel, and only the speeds on offer.
+  const af = (o) => { const x = buildArgs({ input: 'http://p.test/a.mp4', copyVideo: true, ...o }); const i = x.indexOf('-af'); return i < 0 ? '' : x[i + 1]; };
+  check(af({ speed: 1.5 }) === 'atempo=1.5,asetpts=STARTPTS+(PTS-STARTPTS)*1.5' && af({}) === '' && af({ speed: 1 }) === '' && af({ speed: 7 }) === '' && af({ speed: '1.5;x' }) === '' && af({ speed: 1.5, live: true }) === '', 'a speed stretches the sound (never live, never a speed not on offer)');
+  // A live stream from further back: so many of its pieces before ffmpeg's own start (three from the end).
+  const lb = (o) => { const x = buildArgs({ input: 'http://p.test/live.m3u8', inputHls: true, live: true, ...o }); const i = x.indexOf('-live_start_index'); return i < 0 ? '' : x[i + 1]; };
+  check(lb({ liveBack: 120 }) === '-123' && lb({}) === '' && lb({ liveBack: 120, live: false }) === '', 'live: a stream can be started so many pieces behind live');
+  let refused = false; try { buildArgs({ input: '/config/tesflix.json' }); } catch (e) { refused = e.status === 400; }
+  check(refused && s.includes('-protocol_whitelist http,https,tcp,tls,crypto,data,httpproxy'), 'ffmpeg: only web links, and only web protocols while reading them');
+  const v = buildArgs({ input: 'http://p.test/movie.mkv', start: 30, copyVideo: true }).join(' ');
+  check(v.includes('-ss 30.000') && v.includes('-copyts') && !v.includes('-reconnect_streamed'), 'film: seeks and keeps absolute timestamps');
+}
+
+// Pairing codes
+{
+  const p = pairing.create();
+  check(/^[A-HJ-NP-Z2-9]{8}$/.test(p.code) && p.pretty === `${p.code.slice(0, 4)}-${p.code.slice(4)}`, `pairing: 8 unambiguous characters (${p.pretty})`);
+  check(pairing.get(p.pretty.toLowerCase()) !== null, 'pairing: code accepted with dash and in lower case');
+  check(pairing.get('AAAA-AAAA') === null, 'pairing: unknown code rejected');
+  for (let i = 0; i < 10; i++) pairing.miss('1.2.3.4');
+  check(pairing.tooManyMisses('1.2.3.4') && !pairing.tooManyMisses('5.6.7.8'), 'pairing: 10 wrong codes lock that address out');
+  pairing.resetMisses();
+  for (let i = 0; i < 10; i++) pairing.miss(`2001:db8:1:2::${i + 1}`);
+  check(pairing.tooManyMisses('2001:db8:1:2:aaaa::9') && !pairing.tooManyMisses('2001:db8:1:3::1') && pairing.networkOf('::ffff:1.2.3.4') === '1.2.3.4', 'pairing: an IPv6 home network counts as one address');
+  pairing.resetMisses();
+  for (let i = 0; i < 30; i++) pairing.miss(`10.9.${i}.1`);
+  check(pairing.tooManyMisses('172.16.0.1'), 'pairing: wrong codes from many addresses slow everyone’s codes down');
+  pairing.resetMisses();
+  check(!pairing.tooManyMisses('172.16.0.1'), 'pairing: and that passes');
+}
+
+// IPTV keeps where a title was left and how long it is, so a part-watched card can show its bar.
+{
+  const src = {};
+  setResume(src, 'vod.7', 600, 5400);
+  check(src.resume['vod.7'] === 600 && src.lengths['vod.7'] === 5400, 'iptv: a part-watched title keeps its place and its length');
+  setResume(src, 'vod.7', 5380, 5400);
+  check(!('vod.7' in src.resume) && !('vod.7' in src.lengths), 'iptv: finished, both are let go');
+  setResume(src, 'vod.8', 900, 0);
+  check(src.resume['vod.8'] === 900 && !('vod.8' in src.lengths), 'iptv: no length known, only the place');
+}
+
+// Remote permissions and commands
+{
+  check(remote.remoteAllowed('GET', '/api/src/abc/section/1') && remote.remoteAllowed('GET', '/api/src/abc/section/1/rows') && remote.remoteAllowed('POST', '/api/src/abc/watched') && remote.remoteAllowed('GET', '/api/src/tv/live/channels'), 'remote: may browse and mark watched');
+  check(!['/api/src/x/imgX', '/api/src/x/homeanything', '/api/src/x/searchXYZ', '/api/src/x/live/groupsZ', '/api/src/x/section/1/2/3', '/api/src/x/children/1/2', '/api/remote/anything', '/api/yt/feed/history', '/api/yt/status', '/api/sources', '/api/src/x/item/1', '/api/src/x/home/', '/API/src/x/home'].some(p => remote.remoteAllowed('GET', p))
+    && !remote.remoteAllowed('POST', '/api/src/abc/live/fav') && !remote.remoteAllowed('HEAD', '/api/src/abc/home') && !remote.remoteAllowed('POST', '/api/src/abc/home'), 'remote: whole paths only (a look-alike, a deeper path, another method, a title’s item, starring from the phone: refused)');
+  check(!remote.remoteAllowed('GET', '/api/stream/abc/1') && !remote.remoteAllowed('POST', '/api/sources/abc/remove') && !remote.remoteAllowed('GET', '/api/diag') && !remote.remoteAllowed('GET', '/api/src/abc/subs/1/2'), 'remote: no streams, settings or source changes');
+  const bad = (b) => { try { remote.command('nobody-here-123', b); return false; } catch (e) { return e.status === 400; } };
+  check(bad({ type: 'bright', pct: 20 }) && bad({ type: 'nav', hash: '#/settings' }) && bad({ type: 'seek', t: -5 }) && bad({ type: 'rm -rf' }), 'remote: brightness, settings and junk commands refused');
+  let offline = false;
+  try { remote.command('nobody-here-123', { type: 'toggle' }); } catch (e) { offline = e.code === 'CAR_OFFLINE'; }
+  check(offline, 'remote: a valid command to a car that isn’t open says so');
+  let chanOk = false; try { remote.command('nobody-here-123', { type: 'chan', d: -1 }); } catch (e) { chanOk = e.code === 'CAR_OFFLINE'; }
+  check(chanOk && bad({ type: 'chan', d: 5 }) && bad({ type: 'chan' }), 'remote: channel up and down is one step either way, nothing else');
+
+  // Up Next: add, refuse duplicates and foreign artwork, reorder, take the next one.
+  const car = 'queue-test-car-1';
+  const add = (id, extra = {}) => remote.queueOp(car, null, { op: 'add', sk: 'plex', id, title: `T${id}`, thumb: `/api/src/plex/img?p=%2F${id}`, ...extra });
+  add('1'); add('2'); add('3');
+  let dup = false; try { add('2'); } catch (e) { dup = e.code === 'QUEUED'; }
+  let foreign = false; try { add('9', { thumb: 'https://evil.example/x.png' }); } catch (e) { foreign = e.status === 400; }
+  check(remote.queueOf(car).map(q => q.id).join() === '1,2,3' && dup && foreign, 'queue: adds in order, refuses duplicates and outside artwork');
+  const q3 = remote.queueOf(car)[2].qid;
+  remote.queueOp(car, null, { op: 'move', qid: q3, to: 0 });
+  const first = remote.queueNext(car);
+  check(first && first.id === '3' && remote.queueOf(car).map(q => q.id).join() === '1,2', 'queue: reorders and plays the first item next');
+  remote.queueOp(car, null, { op: 'clear' });
+  check(remote.queueNext(car) === null, 'queue: empty means nothing next');
+
+  // A car's id belongs to the account that first used it.
+  const mine = 'claim-test-car-1';
+  const owner = { role: 'owner', uid: 'owner', profile: null }, friend = { role: 'friend', uid: '42', profile: null };
+  remote.claimCar(mine, owner);
+  let refused = false; try { remote.claimCar(mine, friend); } catch (e) { refused = e.status === 403 && e.code === 'NOT_YOUR_CAR'; }
+  let again = true; try { remote.claimCar(mine, { ...owner, profile: 'kid' }); } catch { again = false; }
+  check(refused && again && remote.carWhoOf(mine).profile === 'kid', 'car id: another account is refused; the same account (any profile) is not');
+}
+
+// Sign-ins end after 90 days without use, or a year in any case
+{
+  const day = 24 * 3600e3, now = Date.UTC(2027, 0, 1);
+  check(IDLE_MS === 90 * day && !expired({ id: 'a', created: now - 200 * day, seen: now - 89 * day }, now) && expired({ id: 'b', created: now - 200 * day, seen: now - 91 * day }, now), 'sign-in: used within 90 days stays, unused for 91 ends');
+  check(expired({ id: 'c', created: now - 366 * day, seen: now - day }, now) && !expired({ id: 'd', created: now - day }, now), 'sign-in: a year old ends even if used; a new one never used yet stays');
+}
+
+// PUBLIC_URL, however it's typed
+{
+  const same = ['https://tesflix.example.com', 'tesflix.example.com', ' tesflix.example.com/ ', 'https://tesflix.example.com/', 'HTTPS://TesFlix.Example.com/#/settings', 'tesflix.example.com/remote.html?x=1'];
+  check(same.every(v => publicUrl(v) === 'https://tesflix.example.com'), `PUBLIC_URL: https:// is added, and a slash or page after it is dropped (${same.map(publicUrl).filter(v => v !== 'https://tesflix.example.com').join(', ') || 'all the same'})`);
+  check(publicUrl('http://192.168.1.20:8770') === 'http://192.168.1.20:8770' && publicUrl('tesflix.example.com:8443') === 'https://tesflix.example.com:8443', 'PUBLIC_URL: http:// and a port are kept as typed');
+  check(publicUrl('ftp://x.example.com') === '' && publicUrl('not an address') === '' && publicUrl('') === '', 'PUBLIC_URL: anything else is ignored');
+}
+
+// What a friend may call
+{
+  const yes = [['GET', '/api/session'], ['POST', '/api/logout'], ['GET', '/api/sources'], ['GET', '/api/src/plex/home'], ['POST', '/api/src/plex/watched'], ['GET', '/api/stream/plex/101'],
+    ['POST', '/api/yt/signin'], ['GET', '/api/yt/feed/home'], ['POST', '/api/car/state'], ['GET', '/api/remote/session'], ['POST', '/api/profiles/switch'], ['GET', '/api/avatar']];
+  const no = [['GET', '/api/access'], ['POST', '/api/access/allow'], ['GET', '/api/friends'], ['POST', '/api/friends/1'], ['GET', '/api/diag'], ['GET', '/api/diag/encoders'],
+    ['GET', '/api/games'], ['POST', '/api/games/link'], ['POST', '/api/games/pc/window'], ['POST', '/api/sources/plex/remove'], ['POST', '/api/sources/x/libraries'], ['POST', '/api/pair/ABCD2345/xtream'], ['GET', '/api/sources/youtube/libraries'], ['POST', '/api/sources/plex-abc/remove'], ['POST', '/api/sources/spotify/remove'],
+    ['GET', '/api/stream/test'], ['POST', '/api/plex/link'], ['POST', '/api/sources/youtube/remove'], ['DELETE', '/api/src/plex/home'], ['GET', '/api/sessionx'], ['GET', '/api/telemetry']];
+  {
+    const { cutList, pickVariant } = await import('../lib/twitch.js');
+    const list = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI="init-0.mp4"\n#EXTINF:10.000,\n0.mp4\n#EXTINF:10.000,\n1.mp4\n#EXTINF:10.000,\n2.mp4\n#EXT-X-ENDLIST\n';
+    const cut = cutList(list, 'https://x.test/a/list.m3u8', 15);
+    check(cut.start === 10 && cut.text.includes('URI="https://x.test/a/init-0.mp4"') && cut.text.includes('https://x.test/a/1.mp4') && !cut.text.includes('/0.mp4') && cut.text.trim().endsWith('#EXT-X-ENDLIST'), 'twitch: a past broadcast’s list is cut to start at the piece holding the time asked');
+    const vers = '#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS="avc1.64002A,mp4a.40.2"\nhttps://a/1080\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,CODECS="avc1.4D401F,mp4a.40.2"\nhttps://a/720\n#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS="mp4a.40.2"\nhttps://a/audio\n';
+    check(pickVariant(vers, 1080).url === 'https://a/1080' && pickVariant(vers, 720).url === 'https://a/720' && pickVariant(vers, 360).url === 'https://a/720', 'twitch: the tallest version that fits is picked, never the sound-only one');
+  }
+  {
+    const { depacketizer, padReport, rumbleReport } = await import('../lib/games/tc-xcloud.mjs');
+    // H.264 over RTP back into frames: a small unit, a unit split over two packets, and a frame with a packet missing.
+    const got = [];
+    const d = depacketizer((au, lost, stamp) => got.push({ hex: au.toString('hex'), lost, stamp }));
+    d(1, 100, false, Buffer.from([0x67, 1, 2]));
+    d(2, 100, false, Buffer.from([0x7c, 0x85, 9, 9]));      // FU-A start of an IDR slice (type 5)
+    d(3, 100, true, Buffer.from([0x7c, 0x45, 8]));           // …and its end
+    d(4, 200, true, Buffer.from([0x41, 7]));                 // a whole frame in one packet
+    d(6, 300, true, Buffer.from([0x41, 6]));                 // (packet 5 never came)
+    check(got.length === 3 && got[0].hex === '00000001670102' + '0000000165' + '0909' + '08' && !got[0].lost && got[1].hex === '000000014107' && got[2].lost === true, `xbox: H.264 packets become whole frames, and a gap is flagged (${JSON.stringify(got)})`);
+    // The car's pad (PlayStation layout) as the service's report: Cross is A, Options is Menu, sticks' up is positive, triggers 16-bit.
+    const p = Buffer.alloc(16); p.writeUInt32LE(1 | 1 << 12, 0); p[4] = 255; p.writeInt16LE(32767, 6); p.writeInt16LE(-32767, 8);
+    check(padReport(p).toString('hex') === '001400ff7fff7f00000000ffff00000000000001000000' && padReport(p, 2).readUInt16LE(1) === 0x16, 'xbox: the controller report (buttons, sticks, triggers, and the mark that it is a controller)');
+    // A console (Remote Play) is sent the controller as Microsoft's own page sends it: one press of A, byte for byte.
+    const a = Buffer.alloc(16); a.writeUInt32LE(1, 0);
+    check(padReport(a, 0, true).toString('hex') === '0010000000000000000000000000000010000000000000', 'xbox: the controller report a console takes');
+    // Vibration, as a console sent it (a stop), and one with both motors on for 0.3 s twice over.
+    const stop = rumbleReport(Buffer.from('8000000000000000f6090000eb', 'hex')), on = rumbleReport(Buffer.from('8000000064320000' + '2c01' + '0000' + '01', 'hex'));
+    check(stop && stop.l === 0 && stop.r === 0 && on && on.l === 255 && on.r === 128 && on.ms === 600 && rumbleReport(Buffer.from('10003804000080070000', 'hex')) === null && rumbleReport(Buffer.alloc(3)) === null, `xbox: a vibration report is read (${JSON.stringify([stop, on])})`);
+    const { readConsoles, readLogin, consoleState, wakeTaken, readPresence, readConsoleNow } = await import('../lib/games/xbox.js');
+    const there = readPresence({ state: 'Online', devices: [{ type: 'Scarlett', titles: [{ name: 'Home', placement: 'Background', state: 'Active' }, { name: 'A Game', placement: 'Full', state: 'Active' }] }, { type: 'WindowsOneCore', titles: [{ name: 'A PC Game', placement: 'Full', state: 'Active' }] }, { type: 'XboxOne', titles: [{ name: 'Home', placement: 'Full', state: 'Active' }] }] });
+    const nowIs = (power, type) => readConsoleNow({ powerState: power, focusAppAumid: '' }, type, there);
+    check(there.Scarlett === 'A Game' && !there.XboxOne && Object.keys(there).length === 1 && nowIs('On', 'Xbox Series X').state === 'playing' && nowIs('On', 'Xbox Series X').app === 'A Game' && nowIs('On', 'Xbox One').state === 'ready' && nowIs('ConnectedStandby', 'Xbox Series X').state === 'resting' && nowIs('ConnectedStandby', 'Xbox Series X').app === '' && readConsoleNow(null, 'Xbox').state === 'off' && Object.keys(readPresence(null)).length === 0, 'xbox: a console with a game of its own in front is Playing, and says which');
+    check(wakeTaken({ status: { errorCode: 'OK' } }) && !wakeTaken({ errorCode: 'ErrorCallingWNS', errorMessage: 'Send command failed' }) && !wakeTaken(null) && !wakeTaken({}), 'xbox: a wake that reached the console, and one Xbox couldn’t deliver');
+    const { readHistory, pickGame } = await import('../lib/games/xbox.js');
+    const played = readHistory({ titles: [{ name: 'Old One', type: 'Game', devices: ['XboxOne'], titleHistory: { lastTimePlayed: '2026-01-01T00:00:00Z' }, images: [{ type: 'TitledHeroArt', url: 'http://img.test/old-titled' }] }, { name: 'PC Only', type: 'Game', devices: ['PC'], titleHistory: { lastTimePlayed: '2026-03-01T00:00:00Z' }, images: [{ type: 'SuperHeroArt', url: 'http://img.test/pc' }] }, { name: 'New One for Xbox Series X|S', type: 'Game', devices: ['PC', 'XboxSeries'], titleHistory: { lastTimePlayed: '2026-02-01T00:00:00Z' }, images: [{ type: 'Logo', url: 'http://img.test/new-logo' }, { type: 'SuperHeroArt', url: 'http://img.test/new' }] }, { name: 'An App', type: 'Application', devices: ['XboxSeries'], titleHistory: { lastTimePlayed: '2026-04-01T00:00:00Z' }, images: [{ type: 'SuperHeroArt', url: 'http://img.test/app' }] }, { name: 'Bad', type: 'Game', devices: ['XboxSeries'], titleHistory: { lastTimePlayed: '2026-05-01T00:00:00Z' }, images: [{ type: 'SuperHeroArt', url: 'javascript:alert(1)' }] }, null] });
+    const onSeries = pickGame(played, 'Xbox Series X'), onOne = pickGame(played, 'Xbox One'), inFront = pickGame(played, 'Xbox Series X', 'Old One');
+    check(played.length === 4 && played[0].name === 'Bad' && played[0].art === '' && onSeries && onSeries.name === 'New One' && onSeries.art === 'https://img.test/new?w=1280' && onSeries.logo === 'https://img.test/new-logo?w=480' && onOne && onOne.name === 'Old One' && onOne.art === 'https://img.test/old-titled?w=1280' && onOne.logo === '' && inFront && inFront.name === 'Old One' && pickGame(played, 'Xbox Series X', 'Not Listed') === null && pickGame(readHistory(null), 'Xbox One') === null, `xbox: a console’s panel takes the last game played on its kind, or the one in front (${JSON.stringify([onSeries && onSeries.name, onOne && onOne.name])})`);
+    check(consoleState('On') === 'ready' && consoleState('ConnectedStandby') === 'resting' && consoleState('Off') === 'off' && consoleState('') === 'off' && consoleState(undefined) === 'off', 'xbox: a console’s power as Ready, Resting or Off');
+    const list = readConsoles({ status: { errorCode: 'OK' }, result: [{ id: 'F400000000000001', name: 'Living room', consoleType: 'XboxSeriesX', powerState: 'On', consoleStreamingEnabled: true }, { id: 'F400000000000002', name: 'Den', consoleType: 'XboxOne', powerState: 'Off', consoleStreamingEnabled: false }, { id: '../x', name: 'bad' }, null] });
+    check(list.length === 2 && list[0].name === 'Living room' && list[0].type === 'Xbox Series X' && list[0].remote === true && list[1].remote === false && list[1].type === 'Xbox One', `xbox: the account’s consoles, and which have remote features on (${JSON.stringify(list)})`);
+    check(readConsoles({ result: [] }).length === 0 && readConsoles(null).length === 0 && readConsoles({ status: { errorCode: 'Unauthorized' } }).length === 0, 'xbox: no console and a refusal are an empty list');
+    const login = readLogin({ gsToken: 't', durationInSeconds: 3600, offeringSettings: { regions: [{ name: 'A', baseUri: 'https://a.core.gssv-play-prodxhome.xboxlive.com', isDefault: true }, { name: 'B', baseUri: 'https://xboxlive.com.evil.test' }] } }, { id: 'xhome' });
+    check(login && login.regions.length === 1 && login.regions[0].main && readLogin({}, { id: 'xhome' }) === null, 'xbox: a session is asked for only at an address of Xbox’s own');
+  }
+  {
+    const { readPsnGames, readStoreArt, homeNetsIn } = await import('../lib/games/ps.js');
+    const nets = homeNetsIn('{"url":"http://192.168.4.20:32400","b":"https://10-0-7-9.0a1b2c3d.plex.direct:32400","c":"http://8.8.8.8/x","d":"http://192.168.4.99","e":"version 172.16.5.1"}');
+    check(nets.join() === '192.168.4.0/24,10.0.7.0/24' && homeNetsIn('').length === 0 && homeNetsIn(null).length === 0, `playstation: the home networks of the sources the server reaches, for the search for a console (${nets.join(' ')})`);
+    const onIt = readPsnGames({ systemData: { installedTitles: { titles: [{ comment: 'Earlier', conceptId: '10000229', lastAccessDateTime: '2026-11-11T23:44:46.326Z' }, { comment: 'Latest', conceptId: '10000730', lastAccessDateTime: '2026-12-05T17:28:53.894Z' }, { comment: 'No id', conceptId: '../x', lastAccessDateTime: '2026-12-06T00:00:00Z' }, null] } } });
+    const img = (role, n) => `{"role":"${role}","type":"IMAGE","url":"https://image.api.playstation.com/vulcan/${n}.png"}`;
+    const full = readStoreArt(`x${img('BACKGROUND', 'bg')},${img('LOGO', 'logo')},${img('BACKGROUND', 'other')},${img('SIXTEEN_BY_NINE_BANNER', 'wide')}y`), wide = readStoreArt(`${img('LOGO', 'logo')},${img('SIXTEEN_BY_NINE_BANNER', 'wide')}`);
+    check(onIt.length === 2 && onIt[0].name === 'Latest' && onIt[0].concept === '10000730' && readPsnGames(null).length === 0 && full.art.endsWith('/bg.png') && full.logo.endsWith('/logo.png') && wide.art.endsWith('/wide.png') && wide.logo === '' && readStoreArt('{"role":"BACKGROUND","type":"IMAGE","url":"https://elsewhere.test/a.png"}').art === '' && readStoreArt(null).art === '', `playstation: the game last opened on a console, and its pictures from the Store’s page (${JSON.stringify([onIt.map(g => g.name), full])})`);
+    {
+      const psMod = await import('../lib/games/ps.js'), whoMod = await import('../lib/who.js');
+      const asFriend = (fn) => whoMod.run(whoMod.make('friend', '7', null), fn);
+      let refused = false; try { asFriend(() => psMod.mustBeAllowed()); } catch (e) { refused = e.status === 403; }
+      check(typeof psMod.PSN_FRIENDS === 'boolean' && psMod.allowed() === true && asFriend(() => psMod.allowed()) === psMod.PSN_FRIENDS && refused === !psMod.PSN_FRIENDS, `playstation: friends have PlayStation Network as the flag in the code says (PSN_FRIENDS is ${psMod.PSN_FRIENDS}); the owner always`);
+    }
+    const { readPsnConsoles } = await import('../lib/games/ps.js');
+    const got = readPsnConsoles({ clients: [{ duid: '00000007004100AB' + 'cd'.repeat(24), device: { name: 'PS5 Pro', enabledFeatures: ['remotePlay', 'x'] } }, { duid: 'aa'.repeat(32), device: { name: 'Den' } }, { duid: '../x' }, null] });
+    check(got.length === 2 && got[0].name === 'PS5 Pro' && got[0].remotePlay === true && got[0].id === got[0].id.toLowerCase() && got[1].remotePlay === false && readPsnConsoles(null).length === 0 && readPsnConsoles({ clients: [] }).length === 0, `playstation: the account’s consoles as Sony lists them (${JSON.stringify(got.map(x => [x.name, x.remotePlay]))})`);
+  }
+  check(friendAllowed('POST', '/api/twitch/signin') && friendAllowed('GET', '/api/twitch/signin') && friendAllowed('POST', '/api/twitch/signout'), 'friends: they sign in to their own Twitch');
+  check(friendAllowed('GET', '/api/twitch/top') && friendAllowed('GET', '/api/twitch/channel/somebody') && friendAllowed('POST', '/api/twitch/enable') && !friendAllowed('POST', '/api/sources/twitch/remove'), 'friends: they watch Twitch and turn it on or off for themselves, through their own switch only');
+  check(friendAllowed('POST', '/api/pins') && !friendAllowed('POST', '/api/pins/x'), 'friends: they keep their own dock pins');
+  check(yes.every(([m, p]) => friendAllowed(m, p)), `friends: their Plex, YouTube, car remote and profiles (${yes.filter(([m, p]) => !friendAllowed(m, p)).map(x => x.join(' ')).join(', ') || 'all allowed'})`);
+  check(no.every(([m, p]) => !friendAllowed(m, p)), `friends: no settings, sources, games, Access, Friends or Diagnostics (${no.filter(([m, p]) => friendAllowed(m, p)).map(x => x.join(' ')).join(', ') || 'all refused'})`);
+  check(friendAllowed('GET', '/api/session', true) && friendAllowed('POST', '/api/logout', true) && !friendAllowed('GET', '/api/sources', true) && !friendAllowed('GET', '/api/src/plex/home', true), 'friends: someone waiting can only see their session and sign out');
+}
+
+
+// Notifications: a Discord webhook gets a card, ntfy plain text, anything else JSON.
+{
+  const notify = await import('../lib/notify.js');
+  const n = { kind: 'friend', title: 'Someone wants to use TesFlix', message: 'Line one\nline two', link: 'https://t.example/#/settings/friends', fields: [['Who', '@everyone'], false, ['Empty', '']], icon: 'https://t.example/icon-192.png' };
+  const d = JSON.parse(notify.build(new URL('https://discord.com/api/webhooks/1/abc?thread_id=9'), n).body);
+  const e = d.embeds[0];
+  check(d.username === 'TesFlix' && d.avatar_url === n.icon && e.title === n.title && e.description === 'Line one line two' && e.url === n.link && e.color === notify.KINDS.friend.color && e.fields.length === 1 && e.fields[0].value === '@everyone' && !('content' in d), 'notify: Discord gets a card with a title, text, link, color and fields');
+  check(Array.isArray(d.allowed_mentions.parse) && d.allowed_mentions.parse.length === 0, 'notify: a name can’t ping anyone on Discord');
+  check(notify.isDiscord(new URL('https://discordapp.com/api/v10/webhooks/1/abc')) && !notify.isDiscord(new URL('https://discord.com.evil.example/api/webhooks/1/abc')) && !notify.isDiscord(new URL('https://example.com/api/webhooks/1/abc')), 'notify: only Discord’s own address counts as Discord');
+  const t = notify.build(new URL('https://ntfy.sh/topic'), { ...n, kind: 'codes' });
+  check(t.headers.Title === n.title && t.headers.Click === n.link && t.headers.Priority === '4' && t.body === 'Line one line two (Who: @everyone)', 'notify: ntfy gets plain text with a title and link');
+  const j = JSON.parse(notify.build(new URL('https://ha.example/api/webhook/x'), n).body);
+  check(j.title === n.title && j.message.startsWith('Line one') && j.content.endsWith(n.link) && j.text.startsWith(n.title), 'notify: other services get JSON with text, content and message');
+  process.env.NOTIFY_EVENTS = 'friend, Update, nonsense';
+  check(notify.events().join() === 'friend,update' && notify.unknownEvents().join() === 'nonsense', 'notify: NOTIFY_EVENTS picks kinds and unknown ones are named');
+  delete process.env.NOTIFY_EVENTS;
+  check(notify.events().length === 5 && !notify.enabled() && notify.event({ kind: 'car', title: 'x' }) === false, 'notify: every kind by default, nothing sent without NOTIFY_URL');
+  let hit = '';
+  pairing.setOnLimit((w) => { hit += w; });
+  for (let i = 0; i < 12; i++) pairing.miss('9.9.9.9');
+  check(hit === 'network', 'notify: the tenth wrong code from a network is reported once');
+  pairing.setOnLimit(() => {}); pairing.resetMisses();
+  const { signInRefused } = await import('../lib/youtube.js');
+  check(signInRefused('Failed to refresh access token: 400') && signInRefused('Authorization server returned an error') && !signInRefused('fetch failed') && !signInRefused('Failed to refresh access token: 503') && !signInRefused('Failed to get client ID: 500'), 'youtube: only Google refusing the sign-in ends it, not a failure to reach Google');
+}
+// The car app's shared core loads before every other part, so it may import only helpers.
+{
+  const fs = await import('node:fs');
+  const imports = (f) => [...fs.readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8').matchAll(/^import .* from '\.\/([\w.-]+)';/gm)].map(m => m[1]);
+  check(imports('core.js').every(f => f === 'util.js' || f === 'rename.js') && imports('icons.js').length === 0 && imports('rename.js').length === 0, 'car app: core.js, icons.js and rename.js import nothing from the rest of the app');
+  const parts = imports('app.js').filter(f => fs.existsSync(new URL(`../public/${f}`, import.meta.url)));
+  check(parts.length === imports('app.js').length && parts.length > 15, 'car app: every file app.js imports exists');
+}
+
+{
+  const { smartPath } = await import('../lib/plex.js');
+  const want = '/library/sections/11/all?type=10&track.userRating%3E%3E=7';
+  check(smartPath('server://abc/com.plexapp.plugins.library/library/sections/11/all?type=10&track.userRating%3E%3E=7') === want
+    && smartPath('library://abc/directory/%2Flibrary%2Fsections%2F11%2Fall%3Ftype%3D10%26track.userRating%253E%253E%3D7') === want
+    && smartPath('server://abc/com.plexapp.plugins.library/playlists/1') === '' && smartPath('') === '', 'plex: a smart playlist’s library query is read from its content (either way of writing it), and nothing else is');
+}
+{
+  // The page policy allows no inline styles, so none may be written into a page or its scripts.
+  const pub = new URL('../public/', import.meta.url);
+  const inline = fs.readdirSync(pub).filter(f => /\.(js|html)$/.test(f)).filter(f => /style="|<style[\s>]/.test(fs.readFileSync(new URL(f, pub), 'utf8')));
+  check(inline.length === 0, `pages: no inline styles (${inline.join(', ') || 'none'})`);
+  // The tip out of the phone button (public/tip.js, phones.js): its icon is the phone/tablet cue, still until a tip is
+  // alive; the old card at the foot of Home is gone.
+  const read = (f) => fs.readFileSync(new URL(f, pub), 'utf8');
+  const btn = (/<button[^>]*id="remote-btn"[\s\S]*?<\/button>/.exec(read('index.html')) || [''])[0];
+  check(/^<button class="[^"]*\bbt-paused\b/.test(btn) && btn.includes('<span class="bt-ico ico" aria-hidden="true"><span class="bt-o"><i class="bt-cam"></i><i class="bt-home"></i></span></span>') && /\.bt-paused \.bt-o\b/.test(read('style.css')),
+    'tip: the phone button carries the phone/tablet cue, at rest (.bt-paused) until a tip is alive');
+  check(!/remote-tip/.test(read('home.js') + read('phones.js') + read('style.css')) && /buttonTip\(\$\('remote-btn'\)/.test(read('phones.js')), 'tip: the phone button\'s tip replaces the card at the foot of Home');
+  // The info (i) button (public/info.js) in place of the NEW pill, and the tip motion every top-bar button shares (tip.js).
+  check(/<button class="glass-btn ii-btn" id="info-btn" type="button"[^>]* hidden>/.test(read('index.html')) && !/news-pill/.test(read('index.html') + read('news.js') + read('phones.js') + read('style.css')),
+    'info: the (i) is in the bar, hidden until it has something to say; the NEW pill is gone');
+  check(/const g = gearTipVisit\(\); if \(!infoTipVisit\(!g\) && !g\) phoneTipVisit\(\);/.test(read('app.js')),
+    'info: one tip per visit to Home, the settings button\'s first, then the (i)\'s (only white while the gear speaks), then the phone button\'s');
+  const tipJs = read('tip.js');
+  check(/const BLOOM = 200, GROW = 380,/.test(tipJs) && /const ICON_FROM = \.1, ICON_TO = 1\.3, WORDS_FROM = \.6, WORDS_AFTER = 120;/.test(tipJs) && !/\b(d|r):\s*[`'"]|path\(/.test(tipJs) && !/D = 600, EASE/.test(tipJs),
+    'tip: the approved motion and values; no CSS d or r animated (WebKit does not), and the old fold is gone');
+  check(/export function comeGo\(/.test(tipJs) && /comeGo\(btn, true\)/.test(read('info.js')) && /comeGo\(\$\('remote-count'\)/.test(read('phones.js')) && !/ii-arrive|ii-leave/.test(read('style.css')),
+    'tip: the (i) and the phone button\'s count come and go by one animation that turns round where it is');
+  check(/new MutationObserver\(placeSoon\)\.observe\(\$\('bar'\)/.test(read('info.js')) && /new ResizeObserver\(placeSoon\)\.observe\(\$\('bar'\)\)/.test(read('info.js')) && /if \(btn\.style\.left !== left\)/.test(read('info.js')),
+    'info: the (i) keeps beside the next button when the bar changes (a button comes or goes, the scroll bar), and writes only a change');
+  { // About's Version: the version opens the code's page, the hash its commit; a build with no hash is plain text.
+    const src = /function versionLinks\(v, repo\) \{[\s\S]*?\n\}/.exec(read('settings.js'));
+    const fn = src && new Function('esc', `${src[0]}; return versionLinks;`)(x => String(x).replace(/[&<>"]/g, ''));
+    const linked = fn ? fn('0.5.0 (abc1234)', 'https://example.org/code') : '', dev = fn ? fn('0.5.0 (dev)', 'https://example.org/code') : '';
+    check(/href="https:\/\/example\.org\/code"[^>]*>TesFlix 0\.5\.0<\/a> \(<a[^>]*href="https:\/\/example\.org\/code\/commit\/abc1234"[^>]*>abc1234<\/a>\)/.test(linked) && /\(dev\)$/.test(dev) && fn('0.5.0 (abc1234)', '') === 'TesFlix 0.5.0 (abc1234)'
+      && /repo: admin\.REPO/.test(fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8')),
+    'settings: About links the version to the code and the build to its commit (where the server says), and stays text without one');
+  }
+  check(/pill\.hidden = false; stayBy\(true\)/.test(tipJs) && /pill\.hidden = true; stayBy\(false\)/.test(tipJs) && /if \(pill\.style\.left !== l\) pill\.style\.left = l;/.test(tipJs),
+    'tip: an open tip\'s pill keeps to its button when the bar changes, writes only a change, and keeps no watch once in');
+  const policy = /Content-Security-Policy', `([^`]+)`/.exec(fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8'));
+  check(policy && /style-src 'self';/.test(policy[1]) && !/unsafe-inline/.test(policy[1]), 'pages: the policy allows only our own stylesheets');
+}
+{
+  const { slowWatch } = await import('../lib/games/relay.js');
+  const { autoGameLevel } = await import('../public/util.js');
+  const run = (skips) => { const w = slowWatch(0); let t = 0; return skips.map(s => (w(s, t += 2000) ? 'S' : '.')).join(''); };
+  check(run([1, 1, 1, 1, 1, 1, 1, 1]) === '....S...' && run([0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0]) === '............' && run([0, 0, 0, 0, 0, 1, 1, 0, 1, 0]) === '........S.',
+    'games: the car is told the connection is slow after 3 of 5 windows drop frames, not while a stream settles, and not for one blip');
+  check(autoGameLevel(null) === 'high' && autoGameLevel({ level: 'balanced', dropped: true }) === 'balanced' && autoGameLevel({ level: 'balanced', good: true }) === 'high' && autoGameLevel({ level: 'data', good: true, dropped: true }) === 'data' && autoGameLevel({ level: 'x' }) === 'high',
+    'games: Auto quality starts where the last game settled and tries a step better after a good one');
+}
+{
+  const { psButtonsToMoonlight, ML, ML_TOUCHPAD } = await import('../lib/games/pcpad.js');
+  const { isPsPad } = await import('../public/util.js');
+  const TOUCHPAD = 1 << 14; // chiaki's touchpad bit, as the car sends it
+  const xbox = psButtonsToMoonlight(TOUCHPAD), ps = psButtonsToMoonlight(TOUCHPAD, true);
+  check(xbox === ML.back && ps === ML_TOUCHPAD, 'games: a touchpad click is View on an Xbox-style pad and its own button on a PlayStation one');
+  check(psButtonsToMoonlight(1, true) === ML.a && psButtonsToMoonlight(1) === ML.a, 'games: the other buttons are the same either way');
+  check(isPsPad('DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)') && isPsPad('Wireless Controller') && !isPsPad('Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)') && !isPsPad(''), 'games: a PlayStation controller is recognised by its name');
+}
+{
+  const { pinch } = await import('../public/pcinput.js');
+  const near = (a, b) => Math.abs(a - b) < 0.01;
+  const twice = pinch({ z: 1, x: 0, y: 0 }, 500, 300, 2, 500, 300, 1000, 600);
+  check(near(twice.z, 2) && near(twice.x, -500) && near(twice.y, -300), 'touch mouse: pinching to twice the size keeps what is under the fingers under them');
+  const back = pinch(twice, 500, 300, 0.25, 500, 300, 1000, 600), far = pinch({ z: 1, x: 0, y: 0 }, 0, 0, 9, 900, 500, 1000, 600);
+  check(back.z === 1 && back.x === 0 && back.y === 0 && far.z === 4 && far.x === 0 && far.y === 0, 'touch mouse: zoom stays between 1× and 4× and the picture never leaves a gap at an edge');
+}
+// Jellyfin music, shaped like the Plex side's (what the car's music pages read)
+{
+  const { item } = await import('../lib/jellyfin.js');
+  const by = [{ Name: 'Band', Id: 'ar' }];
+  const t = item('jf1', { Id: 't', Type: 'Audio', Name: 'Song', IndexNumber: 2, RunTimeTicks: 1830000000, Album: 'LP', AlbumId: 'al', AlbumPrimaryImageTag: 'x', AlbumArtist: 'Band', AlbumArtists: by, Artists: ['Band', 'Guest'], ParentBackdropItemId: 'ar' });
+  check(t.type === 'track' && t.duration === 183 && t.index === 2 && t.artist === 'Band, Guest' && t.album === 'LP' && t.artistId === 'ar' && t.albumId === 'al', 'jellyfin music: a song has its artists, album, their ids and its length in seconds');
+  check(t.cover === '/api/src/jf1/img?id=al&t=Primary' && t.thumb === t.cover && t.hero === '/api/src/jf1/img?id=ar&t=Backdrop', 'jellyfin music: a song wears its album’s cover and its artist’s background');
+  const al = item('jf1', { Id: 'al', Type: 'MusicAlbum', Name: 'LP', ProductionYear: 1999, AlbumArtist: 'Band', AlbumArtists: by, ImageTags: { Primary: 'x' } });
+  check(al.type === 'album' && al.artist === 'Band' && al.artistId === 'ar' && al.year === 1999 && al.cover === '/api/src/jf1/img?id=al&t=Primary' && al.hero === null && al.album === undefined, 'jellyfin music: an album has its artist, year and cover');
+  const ar = item('jf1', { Id: 'ar', Type: 'MusicArtist', Name: 'Band', ImageTags: {}, BackdropImageTags: ['y'] });
+  check(ar.type === 'artist' && ar.artist === 'Band' && ar.artistId === 'ar' && ar.cover === null && ar.hero === '/api/src/jf1/img?id=ar&t=Backdrop', 'jellyfin music: an artist with no picture still has a background');
+  const pl = item('jf1', { Id: 'pl', Type: 'Playlist', Name: 'Mix', MediaType: 'Audio', ChildCount: 12 });
+  check(pl.type === 'mplaylist' && pl.count === 12 && pl.cover === null && pl.artist === undefined, 'jellyfin music: a playlist says how many songs it holds');
+  check(item('jf1', { Id: 'm', Type: 'Movie', Name: 'Film' }).cover === undefined, 'jellyfin music: a film gets no music fields');
+}
+{
+  const { newest } = await import('../lib/iptv.js');
+  const got = newest([{ id: 'a', added: 5 }, { id: 'b', added: 0 }, { id: 'c', added: 9 }, { id: 'd', added: 7 }], 2).map(x => x.id).join('');
+  check(got === 'cd' && newest([{ id: 'x', added: 0 }]).length === 0, 'iptv: Recently Added is the newest titles first, and nothing when the provider gives no dates');
+}
+{
+  const sp = await import('../lib/spotify.js');
+  const id = '5Z01UMMf7V1o0MzF86s6WJ';
+  check(sp.uriOf(`tr.${id}`) === `spotify:track:${id}` && sp.uriOf(`al.${id}`) === `spotify:album:${id}` && sp.uriOf('liked', 'someone') === 'spotify:user:someone:collection'
+    && sp.uriOf('tr.short') === '' && sp.uriOf(`xx.${id}`) === '' && sp.uriOf(`tr.${id}/../x`) === '', 'spotify: an id becomes a Spotify address, and anything else becomes nothing');
+  // Podcasts: an episode off Spotify's page, and the small protobuf reader for the followed shows.
+  const ep = sp.episodeOf({ entity: { _uri: `spotify:episode:${id}`, data: { name: 'An Episode', duration: { totalMilliseconds: 3600000 }, playedState: { playPositionMilliseconds: 600000, state: 'IN_PROGRESS' }, mediaTypes: ['AUDIO', 'VIDEO'], releaseDate: { isoString: '2026-11-27T08:00:00Z' } } } }, { id: `sh.${id}`, title: 'A Show' });
+  const seen = sp.episodeOf({ entity: { _uri: `spotify:episode:${id}`, data: { name: 'Heard', duration: { totalMilliseconds: 60000 }, playedState: { playPositionMilliseconds: 59000, state: 'COMPLETED' } } } });
+  check(ep.id === `ep.${id}` && ep.type === 'track' && ep.episode && ep.duration === 3600 && ep.resume === 600 && !ep.played && ep.video && ep.date === '2026-11-27' && ep.artist === 'A Show' && ep.albumId === `sh.${id}`
+    && seen.played && seen.resume === 0 && !seen.video && sp.episodeOf({ entity: { _uri: 'spotify:track:x', data: { name: 'x' } } }) === null && sp.uriOf(`ep.${id}`) === `spotify:episode:${id}` && sp.uriOf(`sh.${id}`) === `spotify:show:${id}`,
+    'spotify: an episode carries where it was left, whether it was finished and whether it has video');
+  const pb = sp.pbFields(Buffer.from([0x0a, 0x05, 0x0a, 0x03, 0x61, 0x62, 0x63, 0x12, 0x01, 0x7a, 0x20, 0xac, 0x02]));
+  check(pb.length === 3 && pb[0][0] === 1 && String(sp.pbFields(pb[0][1])[0][1]) === 'abc' && String(pb[1][1]) === 'z' && pb[2][0] === 4 && pb[2][1] === 300 && sp.pbFields(Buffer.from([0x0a, 0x7f])).length === 1,
+    'spotify: the collection reader takes strings, numbers and nested messages, and a cut-off message without failing');
+  const song = sp.shape('track', { uri: `spotify:track:${id}`, name: 'A Song', artist_names: ['One', 'Two'], artist_uris: [`spotify:artist:${id}`], album_name: 'An Album', album_uri: `spotify:album:${id}`, album_cover_url: 'https://i.scdn.co/image/abc', duration: 201500, track_number: 3 });
+  check(song.type === 'track' && song.sk === 'spotify' && song.id === `tr.${id}` && song.artist === 'One, Two' && song.albumId === `al.${id}` && song.artistId === `ar.${id}` && song.duration === 202 && /^\/api\/src\/spotify\/img\?u=https%3A/.test(song.cover),
+    'spotify: a song is shaped like every other music source’s');
+  const quiet = Buffer.alloc(400), loud = Buffer.alloc(400);
+  loud.writeInt16LE(900, 202);
+  check(sp.soundAt(quiet) === -1 && sp.soundAt(loud) === 200, 'spotify: the recording starts at the first frame with sound in it');
+  let refused = 0;
+  for (const u of ['http://i.scdn.co/x', 'https://example.com/x', 'https://scdn.co.example.com/x', 'file:///etc/passwd', '']) { try { sp.image({ u }); } catch { refused++; } }
+  check(refused === 5, 'spotify: covers are fetched from Spotify’s picture servers only');
+  check(friendAllowed('POST', '/api/spotify/pair') && friendAllowed('POST', '/api/spotify/signout') , 'friends: may sign in to their own Spotify');
+  // Live TV is each person's own: a friend may ask for a pairing code (server.js gives a friend one for Live TV only) and manage
+  // the Live TV they added (an id of eight hex digits; lib/sources.js checks whose it is). Never the owner's sources.
+  check(friendAllowed('POST', '/api/pair') && friendAllowed('POST', '/api/sources/0a1b2c3d') && friendAllowed('POST', '/api/sources/0a1b2c3d/refresh') && friendAllowed('POST', '/api/sources/0a1b2c3d/remove')
+    && friendAllowed('POST', '/api/sources/0a1b2c3d/streams/remove') && friendAllowed('GET', '/api/sources/0a1b2c3d/libraries')
+    && !friendAllowed('POST', '/api/sources/plex') && !friendAllowed('POST', '/api/sources/youtube/remove') && !friendAllowed('POST', '/api/sources/0a1b2c3d/anything'),
+    'friends: they add and manage their own Live TV, and no other source');
+  check(friendAllowed('GET', '/api/sources/plex/libraries') && friendAllowed('POST', '/api/sources/plex/libraries') && friendAllowed('POST', '/api/sources/plex-abc123/libraries') && friendAllowed('POST', '/api/sources/plex-abc123')
+    && !friendAllowed('POST', '/api/sources/plex') && !friendAllowed('POST', '/api/sources/plex/remove') && !friendAllowed('POST', '/api/sources/plex-abc123/remove') && !friendAllowed('POST', '/api/sources/plex-abc123/refresh'),
+    'friends: which libraries of their Plex servers show, and a name for their own; never removing one, never the owner’s name');
+  {
+    const ng = await import('../lib/netguard.js');
+    const gr = await import('../lib/guardrelay.js');
+    const { lanOk } = await import('../lib/iptv.js');
+    check(lanOk({}) && lanOk({ uid: 'owner' }) && !lanOk({ uid: '12345' }) && !lanOk(null), 'live tv: the owner’s addresses may be at home, a friend’s may not, and no source at all is treated as a friend’s');
+    check(['127.0.0.1', '10.1.2.3', '192.168.0.1', '172.20.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '[::1]', 'fd00::1', 'fe80::1', 'febf::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', 'router', 'nas.lan', 'localhost'].every(h => ng.isLocalHost(h))
+      && ['8.8.8.8', '172.32.0.1', '100.128.0.1', 'tv.example.com', '2606:4700::1111'].every(h => !ng.isLocalHost(h)), 'addresses: home-network numbers and names are told from the internet’s');
+    check(ng.webUrl('http://2130706433/x') === null && ng.webUrl('http://0x7f.1/x') === null && ng.webUrl('http://[::ffff:7f00:1]/x') === null && ng.webUrl('file:///config/tesflix.json') === null
+      && ng.webUrl('http://u:p@tv.example.com/get.php') === null && ng.webUrl('http://u:p@tv.example.com/get.php', { login: true }) === 'http://u:p@tv.example.com/get.php',
+      'addresses: a home address written as one number is still one, a file is refused, and a provider’s link may carry its login');
+    const look = (list) => (h, o, cb) => cb(null, list);
+    const asked = (list, opts = {}) => new Promise(done => ng.publicLookup('tv.example.com', opts, (err, a, f) => done(err ? err.code : (Array.isArray(a) ? a.map(x => x.address).join() : a + '/' + f)), look(list)));
+    check(await asked([{ address: '93.184.216.34', family: 4 }]) === '93.184.216.34/4' && await asked([{ address: '93.184.216.34', family: 4 }], { all: true }) === '93.184.216.34'
+      && await asked([{ address: '192.168.1.1', family: 4 }]) === 'LOCAL_ADDRESS' && await asked([{ address: '93.184.216.34', family: 4 }, { address: '::1', family: 6 }]) === 'LOCAL_ADDRESS' && await asked([]) === 'LOCAL_ADDRESS',
+      'addresses: a name that stands for a home-network number is refused when connecting, even beside a real one');
+    let code = ''; try { await ng.guardedFetch('http://192.168.1.1/admin'); } catch (e) { code = e.code; }
+    let code2 = ''; try { await ng.guardedFetch('file:///etc/passwd'); } catch (e) { code2 = e.code; }
+    check(code === 'LOCAL_ADDRESS' && code2 === 'LOCAL_ADDRESS', 'addresses: a friend’s fetch of a home address or a file is refused before anything is sent');
+    gr.setPort(8080);
+    const list = '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\n#EXT-X-MAP:URI="https://cdn.test/init.mp4"\n#EXTINF:6,\nseg1.ts\n#EXTINF:6,\nhttp://192.168.1.1/cam.ts\n#EXTINF:6,\nfile:///config/tesflix.json\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://other.test/v/index.m3u8?t=1\n';
+    const out = gr.rewriteList(list, 'https://cdn.test/live/master.m3u8').split('\n');
+    const mine = /^http:\/\/127\.0\.0\.1:8080\/_guard\/[\w-]{28}/;
+    check(mine.test(out[4]) && out[4].endsWith('.ts') && out[6].endsWith('/_guard/none') && out[8].endsWith('/_guard/none') && mine.test(out[10]) && out[10].endsWith('.m3u8')
+      && /URI="http:\/\/127\.0\.0\.1:8080\/_guard\/[\w-]{28}\.bin"/.test(out[1]) && /URI="http:\/\/127[^"]+\.mp4"/.test(out[2]) && !out.join('').includes('cdn.test') && !out.join('').includes('192.168'),
+      'guard relay: every address in a stream’s list comes back through the relay, and a home address or a file goes nowhere');
+    check(gr.rewriteList('seg1.ts', 'https://cdn.test/a/') === gr.rewriteList('seg1.ts', 'https://cdn.test/a/') && gr.rewriteList('seg1.ts', 'https://cdn.test/a/') !== gr.rewriteList('seg2.ts', 'https://cdn.test/a/'), 'guard relay: the same address always gets the same stand-in');
+    // Found by the review of 2026-12-05: ways an address could get past the list rewriting, and address forms the test let through.
+    const hidden = gr.rewriteList([
+      '#EXTM3U',
+      '#EXT-X-KEY:METHOD=AES-128,URI=http://192.168.1.1/key',                 // no quotes: ffmpeg takes it all the same
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI=https://cdn.test/a.m3u8',
+      '#EXTINF:4,\rhttp://192.168.1.1/cr.ts',                                   // a lone carriage return ends a line for ffmpeg
+      '#EXTINF:4,\0http://192.168.1.1/nul.ts',                                  // and it stops reading a line at a zero byte
+      '#EXT-X-SOMETHING:OTHER=http://192.168.1.1/x,KEEP=1',                     // an address in a tag this code doesn't know
+    ].join('\n'), 'https://cdn.test/live/master.m3u8');
+    check(!hidden.includes('192.168') && !hidden.includes('cdn.test') && (hidden.match(/\/_guard\/none/g) || []).length === 2 && !hidden.includes('\0') && !hidden.includes('\r') && /URI="http:\/\/127\.0\.0\.1:8080\/_guard\/[\w-]{28}\.m3u8"/.test(hidden) && hidden.includes('KEEP=1'),
+      'guard relay: an address without quotes, after a lone carriage return or a zero byte, or in an unknown tag never reaches ffmpeg as it was');
+    check(['[::7f00:1]', '::127.0.0.1', '2002:c0a8:101::1', 'fec0::1', 'ff02::1', '2001:0:1::1', '198.18.0.1', '192.0.0.1', '255.255.255.255', 'localhost.', 'router.lan.', 'x.home.arpa', 'x.localdomain'].every(h => ng.isLocalHost(h))
+      && ['2002:808:808::1', '64:ff9b::808:808', '::ffff:8.8.8.8', 'tv.example.com.', '198.20.0.1'].every(h => !ng.isLocalHost(h)),
+      'addresses: an IPv4 home address inside an IPv6 one, old and special ranges, and a name with a dot after it are all told from the internet’s');
+    let big = ''; try { await ng.readCapped(new Response('x'.repeat(5000)), 1000); } catch (e) { big = e.code; }
+    check(big === 'TOO_LARGE' && (await ng.readCapped(new Response('abc'), 1000)).toString() === 'abc', 'addresses: an answer is read up to a limit and refused past it');
+    // A friend's own Plex server: only its address on the internet is tried, never one on a home network.
+    const { candidatesOf } = await import('../lib/plex.js');
+    const srv = { connections: [{ uri: 'https://192-168-1-10.abc.plex.direct:32400', local: true, address: '192.168.1.10', port: 32400 }, { uri: 'https://203-0-113-7.abc.plex.direct:32400', local: false }, { uri: 'http://10.0.0.9:32400', local: false }, { uri: 'https://relay.plex.direct:8443', relay: true }] };
+    check(candidatesOf(srv).join() === 'https://192-168-1-10.abc.plex.direct:32400,http://192.168.1.10:32400,https://203-0-113-7.abc.plex.direct:32400,http://10.0.0.9:32400',
+      'plex: the owner’s own server is tried at home first, as before');
+    check(candidatesOf(srv, true).join() === 'https://192-168-1-10.abc.plex.direct:32400,https://203-0-113-7.abc.plex.direct:32400' && candidatesOf({ connections: [{ uri: 'http://192.168.1.10:32400', local: true, address: '192.168.1.10', port: 32400 }] }, true).length === 0,
+      'plex: a friend’s own server is tried only at addresses that are written as on the internet (a name that stands for a home number is refused when connecting)');
+    // The advertisement tab (a Chrome on the server) is kept to the player's own page.
+    const { mayShow } = await import('../lib/games/gfn-adview.js');
+    const adPage = 'https://tv.example.com/gfn-ads';
+    check(mayShow(adPage, adPage, true) && mayShow(adPage + '?x=1', adPage, true) && mayShow('about:blank', adPage, true)
+      && !mayShow('https://evil.test/gfn-ads', adPage, true) && !mayShow('https://tv.example.com/other', adPage, true) && !mayShow('http://192.168.1.1/', adPage, true) && !mayShow('file:///config/tesflix.json', adPage, true),
+      'advertisement tab: as the page itself it shows only the player’s own page');
+    check(mayShow('https://imasdk.googleapis.com/js/core/bridge.html', adPage, false) && mayShow('https://ad.doubleclick.net/x', adPage, false) && mayShow('data:text/html,x', adPage, false)
+      && !mayShow('http://192.168.1.1/', adPage, false) && !mayShow('http://localhost:8080/', adPage, false) && !mayShow('http://[::1]/', adPage, false) && !mayShow('file:///etc/passwd', adPage, false)
+      && mayShow('http://127.0.0.1:8080/gfn-ads.js', 'http://127.0.0.1:8080/gfn-ads', false),
+      'advertisement tab: a frame inside it may come from the internet, never from a home network (the player’s own address excepted)');
+    // The second review's smaller ones.
+    const fr = await import('../lib/friends.js');
+    check(!friendAllowed('GET', '/api/stream/test') && !friendAllowed('GET', '/api/stream/Test') && !friendAllowed('GET', '/api/stream/TEST/x') && friendAllowed('GET', '/api/stream/plex/101') && friendAllowed('GET', '/api/stream/testing123/1'),
+      'friends: the test stream is kept from them however its name is written');
+    check(friendAllowed('GET', '/api/profiles') && friendAllowed('POST', '/api/profiles/switch') && friendAllowed('POST', '/api/profiles/ask') && !friendAllowed('GET', '/api/profilesX') && !friendAllowed('POST', '/api/profiles/other'),
+      'friends: their profiles, and nothing that only starts the same');
+    // (everybody together: 4; one friend: 2)
+    check(fr.roomFor(0, 0, true, 4, 2) && fr.roomFor(1, 1, true, 4, 2) && !fr.roomFor(2, 2, true, 4, 2) && fr.roomFor(3, 1, true, 4, 2) && !fr.roomFor(4, 0, true, 4, 2)
+      && fr.roomFor(3, 3, false, 4, 2) && !fr.roomFor(4, 4, false, 4, 2) && !fr.roomFor(1, 1, true, 1, 2),
+      'streams: a friend has their share of them (a front and a rear screen), the owner all that are free, and nobody more than there are');
+    check(fr.roomFor(500, 500, false, Infinity, 2) && fr.roomFor(500, 1, true, Infinity, 2) && !fr.roomFor(500, 2, true, Infinity, 2) && fr.roomFor(500, 60, true, Infinity, Infinity),
+      'streams: with no number set there is no limit for everybody together, and a friend still has theirs unless that is lifted too');
+    {
+      const pc = pairing.create();
+      const before = pairing.get(pc.code).created;
+      pairing.set(pc.code, { created: before + 1000 });
+      const topped = pairing.get(pc.code).created === before + 1000;
+      pairing.get(pc.code).first = Date.now() - 31 * 60e3; // (as if made half an hour ago and kept alive since)
+      pairing.set(pc.code, { created: Date.now() + 5000, state: 'working' });
+      check(topped && pairing.get(pc.code).created === before + 1000 && pairing.get(pc.code).state === 'working', 'pairing: a sign-in keeps its code alive while it goes on, but not past half an hour');
+    }
+    {
+      const okQ = (b) => { try { remote.queueOp('test-car-zz', null, b); return true; } catch { return false; } };
+      const item = { op: 'add', sk: 'plex', id: '101', title: 'A film' };
+      const good = okQ({ ...item, thumb: '/api/src/plex/img?p=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1&w=300' });
+      check(good && !okQ({ ...item, thumb: '/api/src/x/img?"><meta http-equiv=refresh content=0;url=//evil.test>' }) && !okQ({ ...item, thumb: '/api/src/x/img?a=<b>' }) && !okQ({ ...item, thumb: 'https://evil.test/a.png' })
+        && !okQ({ ...item, sk: 'x"><i' }) && !okQ({ ...item, sk: '../x' }),
+        'up next: a queued item’s picture is one of our own picture addresses, whole, and its source an id; nothing that could be markup');
+    }
+    // A friend switched off: which keys are theirs.
+    const theirs = (await import('../lib/who.js')).keyOf('77');
+    check(theirs('f:77') && theirs('f:77:profile-1') && theirs('f:77|search|x') && !theirs('f:771') && !theirs('f:7') && !theirs('owner') && !theirs('f:770:p'), 'friends: a friend’s keys are told from another’s whose number starts the same');
+    // Stremio: what ffmpeg is given for a friend goes through the relay; the owner's is the add-on's own address.
+    const stm = await import('../lib/stremio.js');
+    const whoM = await import('../lib/who.js');
+    const web = { how: 'url', url: 'https://cdn.test/film.mkv', headers: 'Referer: https://site.test/\r\n' };
+    const asOwner = stm.addressOf(web, '');
+    const asFriend = whoM.run(whoM.make('friend', '77', null), () => stm.addressOf(web, ''));
+    check(asOwner.url === 'https://cdn.test/film.mkv' && asOwner.headers === web.headers && mine.test(asFriend.url) && asFriend.url.endsWith('.mkv') && asFriend.headers === '',
+      'stremio: a friend’s stream is handed to ffmpeg through the relay, with its headers kept there; the owner’s is as the add-on gave it');
+    // A torrent plays from the owner's streaming server, so the owner's home connection joins it: the owner's own do,
+    // a friend's only if the owner has switched that on (off here).
+    const torrent = { how: 'torrent', infoHash: 'ab'.repeat(20), fileIdx: 0, trackers: [] };
+    let torRefused = ''; try { whoM.run(whoM.make('friend', '77', null), () => stm.addressOf(torrent, 'http://192.168.1.5:11470')); } catch (e) { torRefused = e.message; }
+    check(stm.addressOf(torrent, 'http://192.168.1.5:11470').url.startsWith('http://192.168.1.5:11470/') && (stm.friendTorrents() || /friends/.test(torRefused)), 'stremio: the owner’s torrents play from the streaming server; a friend’s only when the owner has switched that on');
+    const onServer = { how: 'url', url: 'http://127.0.0.1:11470/proxy/anything', headers: '' };
+    let refused = ''; try { whoM.run(whoM.make('friend', '77', null), () => stm.addressOf(onServer, 'http://192.168.1.5:11470')); } catch (e) { refused = e.message; }
+    check(stm.addressOf(onServer, 'http://192.168.1.5:11470').url === 'http://192.168.1.5:11470/proxy/anything' && /can’t be used/.test(refused), 'stremio: only the owner’s add-ons may name a path on the owner’s streaming server');
+    check(gr.rewriteList('seg1.ts', 'https://cdn.test/a/', 'Referer: https://site.test/\r\n') !== gr.rewriteList('seg1.ts', 'https://cdn.test/a/'), 'guard relay: the same address with other headers is another stand-in');
+    const subUrl = whoM.run(whoM.make('friend', '77', null), () => stm.forFfmpeg('https://subs.test/a.srt').url);
+    check(mine.test(subUrl) && stm.forFfmpeg('https://subs.test/a.srt').url === 'https://subs.test/a.srt', 'stremio: a friend’s add-on subtitles go through the relay too');
+  }
+}
+{
+  const ym = await import('../lib/ytmusic.js');
+  {
+    const realFetch = globalThis.fetch; const asked = [];
+    globalThis.fetch = async (u) => { asked.push(String(u)); return new Response(''); };
+    const refused = (u) => { try { ym.image({ u }, 300); return false; } catch { return true; } };
+    await ym.image({ u: 'https://www.gstatic.com/youtube/media/ytm/images/pbg/liked-songs-delhi-576.png' }, 300);
+    check(asked[0] === 'https://www.gstatic.com/youtube/media/ytm/images/pbg/liked-songs-delhi-576.png', 'youtube music: Liked Music’s cover (YouTube Music’s own picture on www.gstatic.com) is fetched');
+    check(refused('https://www.gstatic.com/recaptcha/x.png') && refused('https://evil.gstatic.com/youtube/media/ytm/x.png') && refused('https://example.com/youtube/media/ytm/x.png') && refused('http://www.gstatic.com/youtube/media/ytm/x.png'), 'youtube music: other gstatic paths, other hosts and plain http are still refused');
+    globalThis.fetch = realFetch;
+  }
+  const col = (runs) => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs } } });
+  const to = (browseId, type) => ({ navigationEndpoint: { browseEndpoint: { browseId, browseEndpointContextSupportedConfigs: { browseEndpointContextMusicConfig: { pageType: `MUSIC_PAGE_TYPE_${type}` } } } } });
+  const pic = { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: 'https://lh3.googleusercontent.com/a=w60-h60-l90-rj', width: 60 }, { url: 'https://lh3.googleusercontent.com/a=w120-h120-l90-rj', width: 120 }] } } };
+  const song = ym.fromListItem({ thumbnail: pic, playlistItemData: { videoId: 'khnokW3Mw24' }, flexColumns: [
+    col([{ text: 'Instant Crush', navigationEndpoint: { watchEndpoint: { videoId: 'khnokW3Mw24' } } }]),
+    col([{ text: 'Daft Punk', ...to('UCRr1xG_2WIDs18a6cIiCxeA', 'ARTIST') }, { text: ' & ' }, { text: 'Julian Casablancas' }, { text: ' • ' }, { text: 'Random Access Memories', ...to('MPREb_K8qWMWVqXGi', 'ALBUM') }, { text: ' • ' }, { text: '5:38' }]),
+    col([{ text: '1.2B plays' }])] });
+  check(song.sk === 'ytmusic' && song.id === 'tr.khnokW3Mw24' && song.type === 'track' && song.artist === 'Daft Punk & Julian Casablancas' && song.artistId === 'ar.UCRr1xG_2WIDs18a6cIiCxeA'
+    && song.album === 'Random Access Memories' && song.albumId === 'al.MPREb_K8qWMWVqXGi' && song.duration === 338 && /w120-h120/.test(decodeURIComponent(song.cover)), 'youtube music: a song is shaped like every other music source’s (who by, the album, how long, the biggest cover)');
+  const inAlbum = ym.fromListItem({ index: { runs: [{ text: '3' }] }, playlistItemData: { videoId: 'zhl-Cs1-sG4' }, flexColumns: [col([{ text: 'Giorgio by Moroder' }]), col([]), col([{ text: '9M plays' }])],
+    fixedColumns: [{ musicResponsiveListItemFixedColumnRenderer: { text: { runs: [{ text: '9:05' }] } } }] }, { artist: 'Daft Punk', album: 'RAM', albumId: 'al.MPREb_x' });
+  check(inAlbum.index === 3 && inAlbum.duration === 545 && inAlbum.artist === 'Daft Punk' && inAlbum.albumId === 'al.MPREb_x', 'youtube music: a song on an album page takes the album’s artist, and its length from the side column');
+  const alb = ym.fromListItem({ thumbnail: pic, ...to('MPREb_7ltM34kr0mH', 'ALBUM'), flexColumns: [col([{ text: 'Discovery' }]), col([{ text: 'Album' }, { text: ' • ' }, { text: 'Daft Punk', ...to('UCRr1xG_2WIDs18a6cIiCxeA', 'ARTIST') }, { text: ' • ' }, { text: '2001' }])] });
+  const pl = ym.fromTwoRow({ title: { runs: [{ text: 'Road trip', ...to('VLPLabc_123', 'PLAYLIST') }] }, subtitle: { runs: [{ text: 'Playlist' }, { text: ' • ' }, { text: 'Someone' }, { text: ' • ' }, { text: '35 songs' }] }, thumbnailRenderer: pic });
+  check(alb.type === 'album' && alb.id === 'al.MPREb_7ltM34kr0mH' && alb.artist === 'Daft Punk' && alb.year === 2001 && pl.type === 'mplaylist' && pl.id === 'pl.PLabc_123' && pl.count === 35
+    && ym.fromListItem({ flexColumns: [col([{ text: 'An episode', ...to('MPEDx', 'NON_MUSIC_AUDIO_TRACK_PAGE') }])], playlistItemData: { videoId: 'xVLqjsnaLqY' } }) === null
+    && ym.fromTwoRow({ title: { runs: [{ text: 'A video' }] }, navigationEndpoint: { watchEndpoint: { videoId: 'a5uQMwRMHcs' } } }) === null, 'youtube music: albums and playlists are read off search results and rows; podcast episodes and videos are left out');
+  // The person's library comes as the TV app's tiles.
+  const line = (...texts) => ({ lineRenderer: { items: texts.map(x => ({ lineItemRenderer: { text: { simpleText: x } } })) } });
+  const head = { tileHeaderRenderer: { thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com/vi/pO09PJJUAyE/a.jpg', width: 400 }, { url: 'https://i.ytimg.com/vi/pO09PJJUAyE/b.jpg', width: 800 }] }, thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { text: { simpleText: '3:39' } } }] } };
+  const tLiked = ym.fromTile({ header: head, metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Liked Music', ...to('VLLM', 'PLAYLIST') }] }, lines: [line('Auto playlist • Someone • 410 songs')] } } });
+  const tList = ym.fromTile({ header: head, metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Road songs', ...to('VLPLabc_123', 'PLAYLIST') }] }, lines: [line('Playlist • 56 views • 7 tracks')] } } });
+  const tAlbum = ym.fromTile({ header: head, onSelectCommand: { browseEndpoint: { browseId: 'VLOLAK5uy_x' } }, metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Therapy Session', ...to('MPREb_2NANQP0emaF', 'ALBUM') }] }, lines: [line('NF'), line('Album • 2016')] } } });
+  const tSong = ym.fromTile({ header: head, onSelectCommand: { watchEndpoint: { videoId: 'pO09PJJUAyE', playlistId: 'LM' } }, metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Bangarang' }] }, lines: [line('Skrillex - Topic'), line('179K views', '•', '1mo ago')] } } });
+  check(tLiked.id === 'pl.LM' && tLiked.count === 410 && tList.id === 'pl.PLabc_123' && tList.count === 7 && tAlbum.type === 'album' && tAlbum.id === 'al.MPREb_2NANQP0emaF' && tAlbum.artist === 'NF' && tAlbum.year === 2016
+    && tSong.id === 'tr.pO09PJJUAyE' && tSong.artist === 'Skrillex' && tSong.duration === 219 && /b\.jpg/.test(decodeURIComponent(tSong.cover)) && ym.fromTile({ metadata: { tileMetadataRenderer: { title: { simpleText: 'A shelf of nothing' } } } }) === null,
+    'youtube music: a person’s playlists, albums and songs are read off the TV app’s tiles');
+  // Who a song is by: the artist alone, never its view count or age (2026-12-10: "Artist • 1.2M views • 3 years ago").
+  const tOneLine = ym.fromTile({ header: head, onSelectCommand: { watchEndpoint: { videoId: 'pO09PJJUAyE' } }, metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Bangarang' }] }, lines: [line('Skrillex - Topic', '•', '179K views', '•', '1mo ago')] } } });
+  const tNoArtist = ym.fromTile({ header: head, onSelectCommand: { watchEndpoint: { videoId: 'pO09PJJUAyE' } }, metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Bangarang' }] }, lines: [line('1.2M views • 3 years ago')] } } });
+  const oneRun = ym.fromListItem({ playlistItemData: { videoId: 'khnokW3Mw24' }, flexColumns: [col([{ text: 'Instant Crush' }]), col([{ text: 'Daft Punk • 1.2M views • 3 years ago' }])] });
+  const video = ym.fromListItem({ playlistItemData: { videoId: 'khnokW3Mw24' }, flexColumns: [col([{ text: 'Instant Crush' }]),
+    col([{ text: 'Video' }, { text: ' • ' }, { text: 'Daft Punk', ...to('UCRr1xG_2WIDs18a6cIiCxeA', 'ARTIST') }, { text: ' • ' }, { text: '12M views' }, { text: ' • ' }, { text: '5:38' }]), col([{ text: 'Premiered 3 years ago' }])] });
+  const withAlbum = ym.fromListItem({ playlistItemData: { videoId: 'khnokW3Mw24' }, flexColumns: [col([{ text: 'Instant Crush' }]), col([{ text: '1.2M plays' }, { text: ' • ' }, { text: 'Daft Punk', ...to('UCRr1xG_2WIDs18a6cIiCxeA', 'ARTIST') }, { text: ' • ' }, { text: 'Random Access Memories', ...to('MPREb_K8qWMWVqXGi', 'ALBUM') }])] });
+  check(tOneLine.artist === 'Skrillex' && tNoArtist.artist === '' && oneRun.artist === 'Daft Punk' && video.artist === 'Daft Punk' && video.artistId === 'ar.UCRr1xG_2WIDs18a6cIiCxeA' && video.duration === 338
+    && withAlbum.artist === 'Daft Punk' && withAlbum.album === 'Random Access Memories',
+    `youtube music: a song’s artist line is its artist (and album), never its views or age (${[tOneLine.artist, tNoArtist.artist, oneRun.artist, video.artist, withAlbum.artist].join(' | ')})`);
+  const tvSong = (id, name) => ({ tileRenderer: { header: head, onSelectCommand: { watchEndpoint: { videoId: id } }, metadata: { tileMetadataRenderer: { title: { simpleText: name }, lines: [line('Someone')] } } } });
+  const shelves = ym.tvShelves({ contents: [
+    { shelfRenderer: { headerRenderer: { shelfHeaderRenderer: { title: { runs: [{ text: 'Mixed for you' }] } } }, content: { horizontalListRenderer: { items: [tvSong('aaaaaaaaaaa', 'One'), tvSong('bbbbbbbbbbb', 'Two'), tvSong('ccccccccccc', 'Three')] } } } },
+    { shelfRenderer: { headerRenderer: { shelfHeaderRenderer: { avatarLockup: { avatarLockupRenderer: { title: { simpleText: 'More from Someone' } } } } }, content: { horizontalListRenderer: { items: [tvSong('ddddddddddd', 'Four'), tvSong('eeeeeeeeeee', 'Five'), tvSong('fffffffffff', 'Six')] } } } },
+    { shelfRenderer: { headerRenderer: { shelfHeaderRenderer: { title: { simpleText: 'Too short' } } }, content: { horizontalListRenderer: { items: [tvSong('ggggggggggg', 'Seven')] } } } }] });
+  check(shelves.length === 2 && shelves[0].title === 'Mixed for you' && shelves[0].items.length === 3 && shelves[0].items[0].id === 'tr.aaaaaaaaaaa' && shelves[0].items[0].duration === 219 && shelves[1].title === 'More from Someone',
+    'youtube music: the shelves picked for a person are read with their titles, and a shelf of one or two is left out');
+  let refused = 0;
+  for (const q of [{ u: 'http://lh3.googleusercontent.com/x' }, { u: 'https://example.com/x' }, { u: 'https://googleusercontent.com.example.com/x' }, { u: 'file:///etc/passwd' }, { u: '' }, { v: '../../etc' }]) { try { ym.image(q); } catch { refused++; } }
+  check(refused === 6, 'youtube music: covers are fetched from Google’s picture servers only');
+  check(friendAllowed('GET', '/api/netflix/home') && friendAllowed('GET', '/api/netflix/more') && !friendAllowed('POST', '/api/netflix/more') && friendAllowed('POST', '/api/netflix/open') && friendAllowed('POST', '/api/netflix/profile') && friendAllowed('GET', '/api/netflix/title/81758875') && friendAllowed('GET', '/api/stream/netflix/film')
+    && !friendAllowed('GET', '/api/netflix/title/x') && !friendAllowed('POST', '/api/netflix/anything-else'),
+    'friends: a friend may use Netflix with their own account, and nothing else under its name');
+  check(friendAllowed('POST', '/api/news/seen') && friendAllowed('POST', '/api/tips/seen') && friendAllowed('GET', '/api/xbox/status') && friendAllowed('POST', '/api/xbox/signin') && friendAllowed('GET', '/api/xbox/games') && friendAllowed('GET', '/api/xbox/consoles') && friendAllowed('POST', '/api/xbox/consoles/F400000000000001/wake') && friendAllowed('GET', '/api/xbox/consoles/F400000000000001/status') && friendAllowed('POST', '/api/xbox/signout') && friendAllowed('POST', '/api/twitch/enable')
+    && !friendAllowed('GET', '/api/games') && !friendAllowed('POST', '/api/games/link'), 'friends: may dismiss their own "what’s new" and sign in to their own Xbox (its consoles too), and still can’t reach the owner’s PCs and consoles');
+  check(friendAllowed('POST', '/api/yt/music') && friendAllowed('POST', '/api/yt/music-warm') && friendAllowed('POST', '/api/yt/enable') && !friendAllowed('POST', '/api/sources/youtube/remove'), 'friends: may turn their own YouTube and YouTube Music on and off, through their own switches only');
+}
+{
+  const svc = await import('../public/services.js');
+  check(svc.problems().length === 0, `services: every entry of public/services.js is whole (${svc.problems().join('; ') || 'ok'})`);
+  { const unsaid = svc.SERVICES.filter(v => !svc.SHELVES.includes(v.shelf)).map(v => v.id), libs = svc.SERVICES.filter(v => v.shelf === 'libraries').map(v => v.id).sort().join(',');
+    check(!unsaid.length && libs === 'jellyfin,plex' && svc.isLibraryKind('plex') && svc.isLibraryKind('jellyfin') && !svc.isLibraryKind('xtream') && !svc.isLibraryKind('spotify'), `services: each says which shelf group it is in (Your libraries: a Plex or Jellyfin server's; everything else Streaming services)${unsaid.length ? ': missing ' + unsaid.join(', ') : ''}`); }
+  { const { LOGOS } = await import('../public/icons.js'); const bad = Object.entries(LOGOS).filter(([, l]) => !(l.f > 0 && l.mid >= 0 && l.mid <= 1 && /^<svg class="mark" [^>]*viewBox="[-\d. ]+"/.test(l.svg)) || /<script|\son[a-z]+=|href=|<image|foreignObject/i.test(l.svg)).map(([k]) => k);
+    const none = svc.SERVICES.filter(v => v.type !== 'games' && v.shelf === 'services' && v.id !== 'iptv' && !LOGOS[v.id]).map(v => v.id);
+    check(!bad.length && !none.length, `services: every streaming service has its logo in icons.js LOGOS, plain shapes with its f and mid${bad.length || none.length ? ': ' + [...bad, ...none].join(', ') : ''}`); }
+  check(['plex', 'jellyfin', 'xtream', 'm3u', 'streams', 'youtube', 'ytmusic', 'spotify', 'twitch', 'stremio'].every(k => svc.serviceOfKind(k)) && svc.serviceOfKind('ytmusic').type === 'music' && svc.inType(svc.serviceOf('plex'), 'music') && !svc.inType(svc.serviceOf('gfn'), 'watch'), 'services: every kind of source belongs to a service, and each has its type');
+  { const { CHECKS } = await import('../lib/servicecheck.js'); const none = svc.SERVICES.filter(v => v.flag && !(CHECKS[v.id] && CHECKS[v.id].on && CHECKS[v.id].check)).map(v => v.id), loose = svc.SERVICES.filter(v => !v.flag && !v.kinds && !v.device).map(v => v.id);
+    check(!none.length && !loose.length, `services: every one is asked “is it working?” in Diagnostics (a source, a device, or a check in lib/servicecheck.js)${none.length || loose.length ? `: missing ${[...none, ...loose].join(', ')}` : ''}`); }
+    { const bare = (await import('../public/services.js')).SERVICES.filter(v => v.flag && !(v.manage && /^[/]api[/][a-z/]+[/]signout$/.test(v.signout || ''))).map(v => v.id); check(!bare.length, 'services: every one that is a sign-in has the same page in Settings, to open it or sign out' + (bare.length ? ' (missing: ' + bare.join(', ') + ')' : '')); }
+  check(svc.problems([{ id: 'New1', name: 'N', what: 'w', type: 'video', kinds: ['x'], flag: 'y', add: {} }]).length >= 4, 'services: a bad entry is told what is wrong with it');
+  { // (a serial number that starts with a zero byte it doesn't need: one in 256 of the random ones)
+    const crypto = (await import('node:crypto')).default, x509 = await import('../lib/games/x509.js'), was = crypto.randomBytes;
+    crypto.randomBytes = (n) => (n === 8 ? Buffer.from([0x80, 1, 2, 3, 4, 5, 6, 7]) : was(n));
+    let ok = false;
+    try { const made = x509.makeClientCert(); new crypto.X509Certificate(Object.values(made).find(v => String(v).includes('CERTIFICATE'))); ok = true; } catch {} finally { crypto.randomBytes = was; }
+    check(ok, 'pc: the certificate made for pairing is one a strict reader takes, whatever its random serial number');
+  }
+  const nf = await import('../lib/netflix.js');
+  check(nf.rowsFit('home', { cat: '' }) && nf.rowsFit('shows', { cat: 'genre-83' }) && nf.rowsFit('movies', { cat: 'genre-34399' }) && !nf.rowsFit('shows', { cat: '' }) && !nf.rowsFit('movies', { cat: 'genre-83' }) && !nf.rowsFit('new', { cat: '' }) && !nf.rowsFit('mine', { cat: '' }) && !nf.rowsFit('home', null) && !nf.rowsFit('home', { cat: 'genre-83' }), 'netflix: Home’s rows sent with another page are not taken for that page (Shows, Movies, New and My Netflix each read their own)');
+  const at = (p, h = 'www.netflix.com', m = '') => nf.signedInAt({ p, h, m });
+  check(at('/browse') === true && at('/watch/80100172') === true && at('/login') === false && at('/gb/login') === false && at('/somewhere-new') === null && at('/browse', 'example.com') === null && nf.pageOf({ p: '/x', h: 'evilnetflix.com' }) === '',
+    'netflix: signed in or not is read from which of Netflix’s own pages is showing (not known anywhere else)');
+  check(at('/') === null && at('/gb/') === null && at('/', 'www.netflix.com', 'CURRENT_MEMBER') === null && at('/', 'www.netflix.com', 'ANONYMOUS') === false && at('/gb/', 'www.netflix.com', 'ANONYMOUS') === false,
+    'netflix: its front page is signed out only when Netflix’s own page data says the visitor is anonymous (a member passes through it to /browse)');
+  const fm = nf.formOf({ head: 'Enter your info to sign in', notes: ['a', 'b', 'c', 'd'], fields: [{ i: 1, label: 'Email or mobile number', kind: 'email', max: 0 }, { i: 'x', label: 'bad' }, { i: 2, label: 'L'.repeat(90), kind: 'weird', max: 6 }], buttons: [{ i: 3, text: 'Continue', main: 1 }, { i: 4 }, { i: 0, text: 'no' }] });
+  check(fm.head === 'Enter your info to sign in' && fm.notes.length === 3 && fm.fields.length === 2 && fm.fields[0].kind === 'email' && fm.fields[1].kind === 'text' && fm.fields[1].label.length === 60 && fm.fields[1].max === 6 && fm.buttons.length === 1 && fm.buttons[0].main === true && nf.formOf({}).fields.length === 0,
+    'netflix: what its sign-in page asks for is checked and cut to size before a phone is shown it');
+  { // An error the page shows is told apart, and which box it is about (2026-12-12).
+    const fe = nf.formOf({ head: 'x', notes: [{ t: 'Incorrect password.', e: true, f: 2 }, { t: 'About your account', e: false, f: 2 }, { t: 'Something went wrong.', e: 1, f: 9 }, 'Plain words'],
+      fields: [{ i: 1, kind: 'email' }, { i: 2, kind: 'password' }, { i: 3, kind: 'code', max: 6 }, { i: 4, kind: 'code', num: false }], buttons: [] });
+    check(fe.notes.length === 3 && fe.notes[0].error === true && fe.notes[0].near === 2 && fe.notes[1].error === false && fe.notes[1].near === 0 && fe.notes[2].error === true && fe.notes[2].near === 0
+      && nf.formOf({ notes: ['Plain words'] }).notes[0].error === false && nf.formOf({ notes: [{ t: '' }, null, 5] }).notes.length === 0 && nf.formOf({ notes: [{ t: 'Not flagged' }] }).notes[0].error === false,
+      'sign-in form: a line is an error only when the page marked it so (plain words, or no flag, are not), and is put by a box of the form or none');
+    check(fe.fields[2].num === true && fe.fields[3].num === false && !('num' in fe.fields[0]),
+      'sign-in form: a code box takes digits alone unless the page’s box said it takes letters');
+    let parses = true; try { new Function('return ' + nf.SCRIPTS.READ_FORM); } catch { parses = false; }
+    check(parses, 'netflix: its sign-in reader, with the error lines, is sound JavaScript');
+  }
+  { // TesFlix's own sign-in form (public/signin-form.js), and which screens show it in the card (util.js teslaBrowser).
+    const sf = await import('../public/signin-form.js'), ut = await import('../public/util.js');
+    check(/type="password"/.test(sf.kindAttrs('password')) && /autocomplete="current-password"/.test(sf.kindAttrs('password')) && /autocomplete="username"/.test(sf.kindAttrs('email')) && /inputmode="email"/.test(sf.kindAttrs('email'))
+      && /inputmode="numeric"/.test(sf.kindAttrs('code')) && /autocomplete="one-time-code"/.test(sf.kindAttrs('code')) && sf.kindAttrs('weird') === sf.kindAttrs('text') && /autocomplete="off"/.test(sf.kindAttrs('text')),
+      'sign-in form: each kind of box gets its own keyboard and fills (a saved address and password, a code from a message)');
+    const bx = (k) => Object.values(sf.boxOf(k)).join(' ');
+    check(bx('password') === 'password text current-password' && bx('email') === 'email email username' && bx('number') === 'text numeric one-time-code' && bx('search') === 'search search off' && bx('text') === 'text text off' && bx('<b>') === 'text text off' && bx(undefined) === 'text text off',
+      'sign-in form: the live picture’s see-through box takes the type, keyboard and fill of the box touched (email, password, number, search, text)');
+    check(sf.signinUrl('netflix', 'AB CD') === '/api/netflix/signin/AB%20CD' && sf.signinUrl('appletv', 'ABCD2345') === '/api/appletv/signin/ABCD2345' && sf.signinUrl('disney', 'ABCD2345') === '/api/web/disney/signin/ABCD2345',
+      'sign-in form: each service’s code goes to its own route');
+    const T = ut.teslaBrowser;
+    check(T('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36 Tesla/2025.20') && T('Mozilla/5.0 (X11; GNU/Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/79.0.3945.130 Chrome/79.0.3945.130 Safari/537.36 Tesla/2020.16.2.1-e99c70fff409') && T('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140 Safari/537.36')
+      && !T('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1') && !T('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/140 Mobile Safari/537.36') && !T('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)')
+      && !T('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15') && !T('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36') && !T(''),
+      'sign-in form: the vehicle (and desktop Linux, which it can look like) gets the QR code; a phone, a tablet and a computer get the form in the card');
+    // The form's improvements (2026-12-12): codes cleaned, Next and Go, the step line, the QR code renewed.
+    check(sf.cleanCode('123 456', true, 6) === '123456' && sf.cleanCode('123-456', true, 6) === '123456' && sf.cleanCode(' 12 34 56 78', true, 6) === '123456' && sf.cleanCode('G-12345', true, 0) === '12345'
+      && sf.cleanCode('ab 12-cd', false, 6) === 'ab12cd' && sf.cleanCode('AB12.CD', false, 0) === 'AB12CD' && sf.cleanCode('', true, 6) === '' && sf.cleanCode(null, true, 6) === '' && sf.cleanCode('9876543210', true, 0) === '9876543210'
+      && /inputmode="text"/.test(sf.kindAttrs('code', false)) && /autocomplete="one-time-code"/.test(sf.kindAttrs('code', false)),
+      'sign-in form: a code typed, pasted or filled as “123 456” becomes 123456 before its length is applied; a box that takes letters keeps them, with a keyboard that has them');
+    check(sf.enterKey(0, 1) === 'go' && sf.enterKey(0, 2) === 'next' && sf.enterKey(1, 2) === 'go' && sf.enterKey(1, 3) === 'next' && sf.enterKey(2, 3) === 'go',
+      'sign-in form: Enter is Next in every box but the last, and Go in the last');
+    check(sf.stepLine('Sign in', 'Sign in to Netflix') === '' && sf.stepLine('Sign In', 'Sign in to Disney+') === '' && sf.stepLine('Log in', 'Sign in to Hulu') === '' && sf.stepLine('Sign in to Netflix', 'Sign in to Netflix') === ''
+      && sf.stepLine('', 'Sign in to Netflix') === '' && sf.stepLine('Enter your password', 'Sign in to Disney+') === 'Enter your password' && sf.stepLine('Continue with\u00a0Email', 'Sign in to Apple TV') === 'Continue with\u00a0Email'
+      && sf.stepLine('Check your email', '') === 'Check your email',
+      'sign-in form: the line under the heading is left out when it only says the heading again');
+    check(sf.renewIn(600) === 540000 && sf.renewIn(60) === 30000 && sf.renewIn(0) === 540000 && sf.renewIn('x') === 540000 && sf.renewIn(undefined) === 540000,
+      'sign-in form: the vehicle’s QR code is made again a minute before its ten minutes run out (half a minute at least)');
+    check(sf.newDevice('Hulu') === 'Hulu will see a new device and may ask if it’s you.', 'sign-in form: one line under the form');
+  }
+  check(JSON.stringify(nf.boxesOf([{ x: 10.4, y: 20, w: 300, h: 50, k: 'email' }, { x: 1, y: 1, w: 2, h: 2, k: 'text' }, null, { x: 5, y: 5, w: 99999, h: 40, k: '<b>' }])) === JSON.stringify([{ x: 10, y: 20, w: 300, h: 50, k: 'email' }, { x: 5, y: 5, w: 1280, h: 40, k: 'text' }]) && nf.boxesOf('x').length === 0,
+    'netflix: where its text boxes are is checked and kept inside the screen before a viewer is told');
+  check(nf.mayOpen('https://www.netflix.com/browse', true) && nf.mayOpen('https://help.netflix.com/en', true) && nf.mayOpen('about:blank', true)
+    && !nf.mayOpen('https://example.com/', true) && !nf.mayOpen('http://www.netflix.com/', true) && !nf.mayOpen('https://netflix.com.evil.example/', true) && !nf.mayOpen('http://192.168.1.1/', true) && !nf.mayOpen('file:///etc/passwd', true)
+    && nf.mayOpen('https://www.google.com/recaptcha/x', false) && !nf.mayOpen('http://192.168.1.1/', false) && !nf.mayOpen('http://localhost:8080/', false) && !nf.mayOpen('http://tower/', false) && !nf.mayOpen('http://[::1]/', false) && !nf.mayOpen('http://10.0.0.5/x', false) && !nf.mayOpen('file:///etc/passwd', false),
+    'netflix: its tab may show only Netflix’s own pages, and nothing inside them from the server’s own network');
+  check(nf.labelOf(' someone@example.com ') === 'someone@example.com' && nf.labelOf('<b>x</b>') === 'bx/b' && nf.labelOf('a') === '' && nf.labelOf('x'.repeat(81)) === '' && nf.labelOf(5) === '',
+    'netflix: the account name shown in Settings is plain text of a sensible length, or nothing');
+  check(JSON.stringify(nf.fitOf({ w: 1600, h: 800, px: 1820 })) === JSON.stringify({ w: 1600, h: 800, scale: 1.14 }) && nf.fitOf({ w: 99999, h: 800 }) === null && nf.fitOf({ w: 1200, h: 100 }) === null && nf.fitOf({ w: 'x' }) === null && nf.fitOf(null) === null
+    && nf.inputOf({ t: 'down', x: 1590, y: 790 }, { w: 1600, h: 800 })[0][1].x === 1590,
+    'netflix: the page takes the shape a viewer asks for only when it is a sensible one, and taps are counted in it');
+  {
+    const nh = await import('../lib/netflix-home.js');
+    let parses = true; try { new Function('return ' + nh.HOME_JS); } catch { parses = false; }
+    const h = nh.homeOf({ profile: 'Sam', hero: { id: 5, title: 'Hero', kind: 'show', play: 6, art: 'https://occ-0-1.1.nflxso.net/a.webp', logo: 'https://evil.example/x.png', text: 'x'.repeat(900), notes: ['one', 2, 'two', 'three'] },
+      rows: [{ title: 'Whatever Netflix calls it this week', cw: true, items: [{ id: 81758875, title: 'Tires', kind: 'show', play: 82096764, at: 1025, len: 1642, art: 'https://occ-0-1.1.nflxso.net/t.jpg' }, { id: 'x', title: 'bad' }, { id: 7, title: '' }] }, { title: 'Empty', items: [] }, null], more: 1 });
+    check(parses && h.rows.length === 1 && h.rows[0].cw === true && h.rows[0].items.length === 1 && h.rows[0].items[0].play === '82096764' && h.rows[0].items[0].at === 1025
+      && h.hero.logo === '' && h.hero.art.startsWith('https://occ-0-1.1.nflxso.net/') && h.hero.text.length === 400 && h.hero.notes.length === 2 && h.more === true && nh.homeOf({}) === null && nh.homeOf(null) === null,
+      'netflix: its front page, as read off its own page, is checked before a page of ours is told it (rows as they come, pictures only from Netflix’s own servers)');
+  }
+  {
+    const nh = await import('../lib/netflix-home.js');
+    let ok = true; for (const js of [nh.DOM_JS, nh.TITLE_JS(81758875), nh.TITLE_JS('x; alert(1)')]) { try { new Function('return ' + js); } catch { ok = false; } }
+    const t = nh.titlePageOf({ id: 81758875, title: 'Tires', kind: 'show', text: 'About', rating: 'TV-MA', art: 'https://occ-0-1.1.nflxso.net/s.jpg', current: 82096764,
+      seasons: [{ n: 1, title: 'Season 1', episodes: [{ id: 81760299, n: 1, title: 'The Initiative', len: 1438, at: 1268, art: 'https://evil.example/a.jpg' }, { id: 'bad', title: 'x' }] }, { n: 2, episodes: [] }] });
+    check(ok && !nh.TITLE_JS('x; alert(1)').includes('alert') && t.current === '82096764' && t.seasons.length === 1 && t.seasons[0].episodes.length === 1 && t.seasons[0].episodes[0].art === '' && t.seasons[0].episodes[0].at === 1268 && nh.titlePageOf({ id: 1 }) === null,
+      'netflix: a title’s own page (seasons and episodes) is checked the same way, and only a number is ever put in what Netflix is asked');
+  }
+  {
+    const nh = await import('../lib/netflix-home.js');
+    const row = (title, id) => ({ title, items: [{ id, title: `T${id}`, kind: 'show', play: id }] });
+    const seen = new Set(['Continue Watching for Sam', 'Trending Now']);
+    const got = nh.newRows([row('Trending Now', 1), row('New on Netflix', 2), row('New on Netflix', 3), { title: 'Bad', items: [{ id: 'x', title: 'x' }] }, row('Comedies', 4), row('Dramas', 5)], seen, 2);
+    check(got.length === 2 && got[0].title === 'New on Netflix' && got[0].items[0].id === '2' && got[1].title === 'Comedies' && seen.has('Comedies') && !seen.has('Dramas')
+      && nh.newRows('x', new Set(), 5).length === 0 && nh.newRows([row('A', 1)], new Set(), 0).length === 0,
+      'netflix: a further part of a page gives only rows not given already (Netflix repeats some), checked, and no more than the cap leaves room for');
+    const kept = (parts, next, count) => ({ parts: Array.from({ length: parts }, () => []), next, count });
+    check(nh.further(kept(0, true, 8), 1) && !nh.further(kept(0, false, 8), 1) && nh.further(kept(2, false, 24), 2) && !nh.further(kept(2, false, 24), 3)
+      && !nh.further(kept(2, true, nh.MAX_ROWS), 3) && !nh.further(kept(nh.MAX_PARTS - 1, true, 50), nh.MAX_PARTS) && nh.MAX_ROWS === 200
+      && nh.rowsOf(Array.from({ length: 250 }, (_, i) => row(`R${i}`, i + 1))).length === nh.MAX_ROWS,
+      'netflix: a page grows a part at a time while Netflix has more, parts read already are given again, and it stops at 200 rows (or 30 parts) whatever Netflix says');
+  }
+  const bad = Object.entries(nf.SCRIPTS).filter(([, src]) => { try { new Function(src); return false; } catch { return true; } }).map(([n]) => n);
+  check(bad.length === 0, `netflix: everything it runs inside Netflix's page is sound JavaScript${bad.length ? ' (not: ' + bad.join(', ') + ')' : ''}`);
+  {
+    // Amazon Prime Video reads its catalogue from each page's embedded data and its own next parts (lib/prime-home.js).
+    const ph = await import('../lib/prime-home.js'), pp = await import('../lib/primeplay.js');
+    const AMZ = 'https://images-na.ssl-images-amazon.com/images/S/pv-target-images/abc', SON = 'https://m.media-amazon.com/images/S/sonata-images-prod/X/def';
+    const pe = (over = {}) => ({ title: 'A Title', displayTitle: 'A Title', titleID: 'B0GJ2T2CJL', entityType: 'Movie', releaseYear: 2026, runtime: '1 h 47 min', maturityRatingBadge: { displayText: 'PG' },
+      images: { cover: { url: `${AMZ}._UR1920,1080_CLs%7C1920,1080%7C/G/bundle/BottomRightCardGradient16x9.png,/G/01/logos/channels-logo-white.png%7C0,0,1920,1080+1578,847,263,156_kvf21_.jpg` }, poster2x3: { url: `${AMZ}._UR1000,1500_.jpg` } },
+      playbackAction: {}, entitlementCues: { entitlementType: 'Entitled', titleMetadataBadge: { message: 'NEW SEASON' }, highValueMessage: { message: '#4 in the US' } }, ...over });
+    check(ph.picOf(pe().images.cover.url, 640) === `${AMZ}._SX640_.jpg` && ph.picOf(`${SON}._UR3840,1440_.jpeg`, 2400) === `${SON}._SX2400_.jpeg` && ph.picOf(`${AMZ}.png`, 480) === `${AMZ}._SX480_.png`
+      && ph.logoOf(`${SON}.png`) === `${SON}._SX900_FMpng_.png` && ph.picOf('https://evil.example/x._UR1_.jpg', 640) === '' && ph.picOf('http://m.media-amazon.com/x.jpg', 640) === '' && ph.logoOf('') === '',
+      'prime video: a picture is Amazon’s own, cut at its first "._" (Prime Video’s logo and corner shade go) and asked for at the size shown; a logo as a PNG');
+    check(ph.sentence('NEW SEASON') === 'New season' && ph.sentence('TOP 10') === 'Top 10' && ph.sentence('') === '' && ph.minutes('1 h 47 min') === 107 && ph.minutes('58 min') === 58 && ph.minutes('2 h') === 120 && ph.minutes('') === 0
+      && ph.partOf('The Lord of the Rings: The Rings of Power - Season 3', 'The Lord of the Rings: The Rings of Power') === 'Season 3' && ph.partOf('Shelter', 'Shelter') === '',
+      'prime video: badges in sentence case, running times in minutes, a season out of the full name');
+    const rental = pe({ titleID: 'B0RENTAL01', entitlementCues: { entitlementType: 'Unentitled', titleMetadataBadge: { message: 'RENT OR BUY' } }, playbackAction: undefined });
+    const noPlay = pe({ titleID: 'B0NOPLAY01', playbackAction: undefined }), live = pe({ titleID: 'B0EVENT001', entityType: 'EVENT', images: { hero: { url: `${SON}._UR3840,1440_.jpeg` } } });
+    const show = pe({ titleID: 'B0SHOW0001', entityType: 'TV Show', title: 'Rings - Season 3', displayTitle: 'Rings', runtime: undefined, categorizedGenres: { primaryGenre: 'Fantasy', secondaryGenres: ['Adventure', 'Drama'] } });
+    const hero = (e) => ({ ...e, images: { hero: { url: `${SON}._UR3840,1440_.jpeg` }, titleLogo: { url: `${SON}.png` } } });
+    const cwShow = pe({ titleID: 'B0SHOW0001', entityType: 'TV Show', title: 'Rings - Season 3', displayTitle: 'Rings', progress: { percentage: 0 } }), cwFilm = pe({ titleID: 'B0FILM0001', progress: { percentage: 3.3188 } });
+    const raw = { next: '/storefront?serviceToken=v0_Cl0K%3D&startIndex=7&targetId=V2=4AE-_x==', containers: [
+      { containerType: 'StandardHero', text: 'Carousel Title', entities: [hero(show), hero(rental), hero(live), hero(pe())] },
+      { containerType: 'StandardCarousel', title: '', text: 'Featured Originals and Exclusives', seeMore: { link: { url: '/browse?serviceToken=v0_abc&jic=48%7CCg' } }, entities: [pe(), rental, noPlay, pe()] },
+      { containerType: 'StandardCarousel', title: 'Rentals', entities: [rental] },
+      { containerType: 'Charts', title: 'Top 10 in the US', entities: [rental, show, pe()] },
+      { containerType: 'SuperCarousel', title: 'New since your last visit', entities: [show] },
+      { containerType: 'BeardSupportedCarousel', title: 'On now', entities: [pe()] },
+      { containerType: 'StandardCarousel', title: 'Continue watching', isContinueWatching: true, entities: [cwShow, cwFilm] },
+      { containerType: 'StandardCarousel', title: 'Featured Originals and Exclusives', entities: [show] },
+      { containerType: 'LinkWidget', title: 'Links', entities: [] }] };
+    const pg = ph.pageOf(JSON.stringify(raw));
+    const kinds = pg.rows.map(r => `${r.kind}:${r.title}`).join(' | ');
+    check(pg.featured.length === 2 && pg.featured[0].id === 'B0SHOW0001' && pg.featured[0].name === 'Rings' && pg.featured[0].genres.join('/') === 'Fantasy/Adventure' && pg.featured[0].runtime === '' && pg.featured[0].badge === 'New season' && pg.featured[0].line === '#4 in the US'
+      && pg.featured[0].hero === `${SON}._SX2400_.jpeg` && pg.featured[0].logo === `${SON}._SX900_FMpng_.png` && pg.featured[1].runtime === '1 h 47 min' && pg.featured[1].rating === 'PG' && pg.featured[1].year === 2026,
+      'prime video: the billboard is the included films and shows only (no rental, no live event), its genres found in the other rows by title id');
+    { // (a featured season whose row carries another season of the show, with an id of its own; a film is never matched by name)
+      const s4 = hero(pe({ titleID: 'B0SHOW0004', entityType: 'TV Show', title: 'Rings - Season 4', displayTitle: 'Rings', runtime: undefined })), film = hero(pe({ titleID: 'B0FILM0009', displayTitle: 'Rings' }));
+      const f = ph.featuredOf([{ containerType: 'StandardHero', entities: [s4, film] }, { containerType: 'SuperCarousel', entities: [show] }]);
+      check(f[0].genres.join('/') === 'Fantasy/Adventure' && f[1].genres.length === 0 && ph.genresFor(ph.genresOf([{ entities: [show] }]), { id: 'B0OTHER001', name: 'rings', kind: 'TV Show' }).join() === 'Fantasy,Adventure',
+        'prime video: a featured season takes the genres of another season of the show when its own aren’t given; a film with the same name doesn’t');
+    }
+    check(kinds === 'cw:Continue watching | wide:Featured Originals and Exclusives | chart:Top 10 in the US | poster:New since your last visit' && pg.next === raw.next,
+      `prime video: rows by kind (Continue watching first, wide, Top 10, posters), a row named only in "text" kept, live channels, links, rentals-only and repeated rows left out (${kinds})`);
+    const feat = pg.rows[1], chart = pg.rows[2], cw = pg.rows[0], poster = pg.rows[3];
+    check(feat.items.length === 1 && feat.items[0].pic === `${AMZ}._SX640_.jpg` && feat.items[0].badge === 'New season' && feat.more === '/browse?serviceToken=v0_abc&jic=48%7CCg' && !JSON.stringify(pg).includes('RENTAL') && !/rent|buy|\$/i.test(JSON.stringify(pg.rows))
+      && chart.items.map(i => i.rank).join(',') === '2,3' && poster.items[0].pic === `${AMZ}._SX480_.jpg` && !chart.more && !cw.more,
+      'prime video: only titles included with the membership, never an offer; wide pictures at 640, posters at 480; Top 10 keeps Prime Video’s own places; See more kept where a row has it');
+    check(cw.items[0].part === 'Season 3' && !cw.items[0].left && !cw.items[0].pct && cw.items[1].pct === 3.3 && cw.items[1].left === 103,
+      'prime video: Continue watching says a show’s season, and a film’s minutes left from its running time and how far along it is');
+    check(ph.pageOf('nope') === null && ph.pageOf({}) === null && ph.pageOf({ containers: [] }).rows.length === 0 && ph.pathOf('//evil.example/x') === '' && ph.pathOf('https://evil.example/') === '' && ph.pathOf('/x?a="b') === '' && ph.pathOf('/storefront?a=1') === '/storefront?a=1',
+      'prime video: only Prime Video’s own relative addresses are kept for its next parts');
+    const g = ph.gridOf({ title: 'Featured', entities: [pe(), rental, pe({ titleID: 'B0OTHER001' })], next: { pageType: 'browse', pageId: 'default', target: 'V2=4AE-_x=', token: 'v0_abc/+=', start: 54, dynamicFeatures: ['A_B', '<x>'], jic: '48|Cg', variant: 'desktopLinux' } });
+    const gm = ph.gridMoreOf({ entities: [pe(), pe({ titleID: 'B0NEW00001' })], next: null }, new Set(g.items.map(i => i.id)));
+    check(g.kind === 'wide' && g.items.length === 2 && g.next && g.next.start === 54 && g.next.dynamicFeatures.join() === 'A_B' && gm.items.length === 1 && gm.items[0].id === 'B0NEW00001' && gm.next === null
+      && ph.gridNextOf({ pageType: 'browse', pageId: 'default', target: 'x', token: 'y', start: -1 }) === null && ph.gridNextOf({ pageType: 'a b', pageId: 'default', target: 'x', token: 'y', start: 1 }) === null,
+      'prime video: a row’s own page as a grid of included titles, its next parts without repeats, its paging values checked');
+    check(friendAllowed('GET', '/api/prime/home') && friendAllowed('GET', '/api/prime/more') && friendAllowed('GET', '/api/prime/row') && friendAllowed('GET', '/api/prime/search') && friendAllowed('POST', '/api/prime/open') && !friendAllowed('POST', '/api/prime/more'),
+      'friends: a friend may browse their own Prime Video page, its further rows and a row’s own page');
+    const pbad = [['HOME_JS', ph.HOME_JS], ['moreJs', ph.moreJs('/storefront?a=1')], ['gridJs', ph.gridJs('/browse?a=1')], ['gridMoreJs', ph.gridMoreJs(g.next)], ...Object.entries(pp.SCRIPTS)].filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    check(!pbad.length, `prime video: everything run inside Prime Video’s page is sound JavaScript${pbad.length ? ' (not: ' + pbad.join(', ') + ')' : ''}`);
+    // Its live pages (lib/prime-live.js): Sports, News and Live TV with its guide; only free channels and included events.
+    const pl = await import('../lib/prime-live.js');
+    const NOW = Date.UTC(2026, 11, 8, 1, 20), H = 3600e3, GTI = 'amzn1.dv.gti.a79a7d84-1390-4331-88be-33622326de60';
+    const LOGO = 'https://m.media-amazon.com/images/G/01/LCXO_Station_Logos/abc._SL500_FMpng_.png', ST_ART = 'https://m.media-amazon.com/images/X/lsmP/M/alsm._UX3840_CR0,0,3840,1440_.png';
+    const st = (over = {}, sOver = {}) => ({ widgetType: 'LinearStationCard', title: 'ABC News Live', playbackAction: { videoMaterialType: 'Live' }, entitlementCues: { entitlementType: 'Entitled' },
+      station: { id: GTI, name: 'ABC News Live', logo: LOGO, heroImage: ST_ART, schedule: [
+        { start: NOW - 3 * H, end: NOW - H, title: 'Over', image: { url: `${SON}.jpg` } },
+        { start: NOW + H, end: NOW + 2 * H, title: 'Later', image: { url: `${SON}._UR1920,1080_FMpng_.jpg` } },
+        { start: NOW - 0.5 * H, end: NOW + H, title: 'On now', image: { url: `${SON}._UR1920,1080_FMpng_.jpg` } }, { start: 'x', end: NOW, title: 'Bad' }], ...sOver }, ...over });
+    const paid = st({ entitlementCues: { entitlementType: 'Unentitled' }, playbackAction: undefined }, { id: 'amzn1.dv.gti.00000000-1111-2222-3333-444444444444', name: 'Paid' });
+    const ev = (status, badge, over = {}) => ({ entityType: 'EVENT', title: 'Celtics vs. Hawks', displayTitle: 'Celtics vs. Hawks', titleID: 'B0HTGWLL8X', linkId: '0NUPL9LSYVAU4GT93BS4PVNDLO', liveInfo: { status, timeBadge: badge },
+      playbackAction: { videoMaterialType: status === 'LIVE' ? 'Live' : 'Feature' }, entitlementCues: { entitlementType: 'Entitled', focusMessage: { message: 'Included with Prime' } },
+      images: { cover: { url: `${AMZ}._UR1920,1080_.jpg` }, hero: { url: `${SON}._UR3840,1440_.jpeg` }, titleLogo: { url: `${SON}.png` } }, ...over });
+    check(pl.whenOf('Live at 11:30 PM UTC', NOW) === Date.UTC(2026, 11, 8, 23, 30) && pl.whenOf('Tomorrow 2:30 AM UTC', NOW) === Date.UTC(2026, 11, 9, 2, 30) && pl.whenOf('Thu, Dec 10 12:00 AM UTC', NOW) === Date.UTC(2026, 11, 10, 0, 0)
+      && pl.whenOf('12:00 AM UTC', NOW) === Date.UTC(2026, 11, 8, 0, 0) && pl.whenOf('Live at 8 PM UTC', NOW) === Date.UTC(2026, 11, 8, 20, 0) && pl.whenOf('Sat, Jan 2 1 PM UTC', NOW) === Date.UTC(2027, 0, 2, 13, 0)
+      && pl.whenOf('Live at 8 PM EST', NOW) === 0 && pl.whenOf('', NOW) === 0 && pl.whenOf('13:00 PM UTC', NOW) === 0,
+      'prime video live: when an event starts, from its words (UTC, as the hidden browser reads them): today, tomorrow, a date (next year’s in January), anything else unknown');
+    const s1 = pl.stationOf(st(), NOW);
+    check(s1 && s1.id === 'st-a79a7d84-1390-4331-88be-33622326de60' && pl.stationGti(s1.id) === GTI && pl.stationUrl(s1.id) === `https://www.primevideo.com/station/${GTI}` && s1.airs.map(a => a.t).join() === 'On now,Later'
+      && s1.airs[0].pic === `${SON}._SX640_.jpg` && s1.logo === 'https://m.media-amazon.com/images/G/01/LCXO_Station_Logos/abc._SX240_FMpng_.png' && s1.art === 'https://m.media-amazon.com/images/X/lsmP/M/alsm._SX2400_.png'
+      && pl.stationOf(paid, NOW) === null && pl.stationOf(st({}, { id: 'amzn1.dv.gti.nope' }), NOW) === null && pl.stationUrl('B0HTGWLL8X') === '' && pl.stationUrl('st-../../x') === '' && pl.stationGti('st-A79A7D84-1390-4331-88be-33622326de60') === '',
+      'prime video live: a free channel with its programmes still to end, in order (pictures at 640, its logo a PNG); a paid add-on’s channel left out; only a real channel id becomes a /station/ address');
+    const e1 = pl.eventOf(ev('LIVE', '12:00 AM UTC'), NOW), e2 = pl.eventOf(ev('UPCOMING', 'Live at 11:30 PM UTC'), NOW), e3 = pl.eventOf(ev('ENDED', ''), NOW);
+    check(e1.state === 'live' && e1.id === '0NUPL9LSYVAU4GT93BS4PVNDLO' && e1.at === Date.UTC(2026, 11, 8) && e1.pic === `${AMZ}._SX640_.jpg` && e1.hero === `${SON}._SX2400_.jpeg` && e1.logo === `${SON}._SX900_FMpng_.png` && e1.line === 'Included with Prime'
+      && e2.state === 'soon' && e2.at === Date.UTC(2026, 11, 8, 23, 30) && e3 === null
+      && pl.eventOf(ev('LIVE', '1 AM UTC', { entitlementCues: { entitlementType: 'Unentitled', focusMessage: { message: 'Free trial' } }, playbackAction: undefined }), NOW) === null
+      && pl.eventOf(ev('LIVE', '1 AM UTC', { entitlementCues: { focusMessage: { message: '' } } }), NOW) === null && pl.eventOf(ev('LIVE', '', { linkId: '../x' }), NOW) === null && pl.eventOf(ev('LIVE', '', { entityType: 'Movie' }), NOW) === null,
+      'prime video live: an included event, live or upcoming (with when), by its own page’s id; one that has ended, one behind an add-on, one with no entitlement said, or with an odd id, left out');
+    const lraw = { next: '/livetv?startIndex=11&serviceToken=v0_abc', chips: [{ id: 'amzn1-pv-linear-live_tab-filter-all', text: 'All', href: '/livetv?serviceToken=v0_a', on: true }, { id: 'amzn1-pv-linear-live_tab-filter-news', text: 'News', href: '/livetv?serviceToken=v0_n' },
+      { id: 'amzn1-pv-linear-live_tab-filter-subscribe', text: 'Subscribe', href: '/livetv?serviceToken=v0_s' }, { id: 'amzn1-pv-linear-live_tab-filter-x', text: 'Evil', href: 'https://evil.example/' }], containers: [
+      { containerType: 'StandardHero', entities: [st(), hero(pe()), ev('UPCOMING', 'Tomorrow 2:30 AM UTC', { images: { hero: { url: `${SON}._UR3840,1440_.jpeg` } } }), hero(rental), paid] },
+      { containerType: 'BeardSupportedCarousel', title: 'Your live and upcoming events', entities: [ev('LIVE', '12:00 AM UTC'), ev('UPCOMING', 'Live at 11:30 PM UTC', { linkId: '0SECONDEVENT0001' }), ev('LIVE', '1 AM UTC', { linkId: '0PAIDEVENT000001', entitlementCues: { entitlementType: 'Unentitled' }, playbackAction: undefined })] },
+      { containerType: 'EpgGroup', title: 'Your stations', entitled: 'Entitled', paging: { pageType: 'home', pageId: 'live', target: 'V2=4AE-_x=', token: 'v0_abc/+=', start: 20, jic: '28|CgVQ' }, entities: [st(), st({}, { id: 'amzn1.dv.gti.11111111-2222-3333-4444-555555555555', name: 'Family Feud' })] },
+      { containerType: 'EpgGroup', title: 'AMC+', entitled: 'NotEntitled', paging: { pageType: 'home', pageId: 'live', target: 'other', token: 'other', start: 6 }, entities: [paid, st()] },
+      { containerType: 'BeardSupportedCarousel', title: 'National news', entities: [st(), paid, st()] },
+      { containerType: 'BeardSupportedCarousel', title: 'More live news with subscription', entities: [paid] },
+      { containerType: 'BeardSupportedCarousel', title: 'Game recaps', entities: [{ entityType: 'Short', title: 'Highlights', entitlementCues: {} }] },
+      { containerType: 'SuperCarousel', title: 'Sports documentaries', entities: [show, rental] }] };
+    const lp = pl.liveOf(JSON.stringify(lraw), NOW);
+    const lkinds = lp.rows.map(r => `${r.kind}:${r.title}:${r.items.length}`).join(' | ');
+    check(lp.featured.map(f => f.kind).join() === 'Station,Movie,Event' && lp.featured[0].hero === s1.art && lp.featured[2].state === 'soon' && lkinds === 'event:Your live and upcoming events:2 | station:National news:1 | poster:Sports documentaries:1'
+      && lp.stations.map(s => s.name).join() === 'ABC News Live,Family Feud' && lp.paging && lp.paging.target === 'V2=4AE-_x=' && lp.paging.start === 20 && lp.next === lraw.next
+      && lp.chips.map(c => c.id + (c.on ? '*' : '')).join() === 'all*,news' && lp.chips[1].href === '/livetv?serviceToken=v0_n' && !/Paid|PAID|RENTAL|Subscribe|Free trial/.test(JSON.stringify(lp)),
+      `prime video live: the billboard (free channel, included title, included event), rows of events, channels and titles, the guide’s free channels once each with the free group’s paging values, the chips without the paid one; nothing paid (${lkinds})`);
+    const sm = pl.stationsMoreOf({ entities: [st(), paid, st({}, { id: 'amzn1.dv.gti.99999999-2222-3333-4444-555555555555', name: 'New one' })], next: { pageType: 'home', pageId: 'live', target: 't', token: 'k', start: 30 } }, new Set([s1.id]), NOW);
+    check(sm.stations.map(s => s.name).join() === 'New one' && sm.next.start === 30 && pl.stationsMoreOf('nope').stations.length === 0 && pl.liveOf('nope') === null && pl.liveOf({ containers: [] }).rows.length === 0,
+      'prime video live: the guide’s next channels without repeats or paid ones, its paging values checked');
+    check(friendAllowed('GET', '/api/prime/guide') && !friendAllowed('POST', '/api/prime/guide'), 'friends: a friend may read their own Prime Video guide');
+    // What is on a channel at a moment, from its programmes as read (a channel seen twice gives its programmes twice).
+    const airs = [...s1.airs, { b: NOW + 2 * H, e: NOW + 3 * H, t: 'Last' }, ...s1.airs, { b: NaN, e: NOW, t: 'Bad' }];
+    const on1 = pl.programmeAt(airs, NOW), on2 = pl.programmeAt(airs, NOW + 1.5 * H), on3 = pl.programmeAt(airs, NOW + 2.5 * H);
+    check(on1.title === 'On now' && on1.prog.b === NOW - 0.5 * H && on1.prog.e === NOW + H && on1.next.t === 'Later' && on1.next.b === NOW + H
+      && on2.title === 'Later' && on2.next.t === 'Last' && on3.title === 'Last' && on3.next === null
+      && pl.programmeAt(airs, NOW + 5 * H) === null && pl.programmeAt(null, NOW) === null && pl.programmeAt([{ b: NOW, e: NOW - 1, t: 'x' }], NOW) === null,
+      'prime video live: what is on a channel at a moment, and what follows it, from its programmes in any order; nothing when none is on');
+    // Prime Video's own bar in its player (lib/primeplay.js BAR), as read on a real channel (2026-12-08).
+    const bar = (o) => JSON.stringify({ title: 'LiveNOW from FOX', next: 'LiveNOW from FOX', val: 42.53, max: 100, spans: [[17.74, 24.79]], times: ['1:42:05', '2:17:55'], mark: null, x: 89.6, y: 632, w: 1100.8, back: 'on', fwd: 'off', live: '', ...o });
+    const atLive = pp.barOf(bar()), behindB = pp.barOf(bar({ val: 38.83, spans: [[18.43, 20.4]], times: ['1:33:12', '2:26:48'], mark: 43.22, fwd: 'on', live: 'on' })), noBack = pp.barOf(bar({ spans: [], mark: 42.53, back: 'off' }));
+    const near = (a, b) => Math.abs(a - b) < 1;
+    check(atLive.bar && atLive.len === 14400 && atLive.into === 6125 && atLive.behind === 0 && near(atLive.back, 3569.8) && atLive.can.back && !atLive.can.live
+      && near(behindB.behind, 632.2) && near(behindB.back, 3569.8) && behindB.can.live && noBack.bar && noBack.back === 0 && noBack.behind === 0 && !noBack.can.back
+      && pp.barOf(bar({ times: ['LIVE'] })).bar === false && pp.barOf(bar({ times: ['0:00', '0:10'] })).bar === false && pp.barOf(bar({ spans: [[90, 50]] })).back === 0 && pp.barOf('') === null && pp.barOf('[1]').bar === false,
+      'prime video live: its own bar read for the programme’s length, how far into it and behind live the picture is, and how far back it allows (nothing drawn: none)');
+    const lbad = [['LIVE_JS', pl.LIVE_JS], ['liveMoreJs', pl.liveMoreJs('/livetv?a=1')], ['stationsMoreJs', pl.stationsMoreJs(lp.paging)]].filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    check(!lbad.length && pl.liveMoreJs('//evil.example/') === 'null' && pl.stationsMoreJs({}) === 'null', `prime video live: what it runs inside Prime Video’s page is sound JavaScript, and only for its own addresses${lbad.length ? ' (not: ' + lbad.join(', ') + ')' : ''}`);
+  }
+  {
+    // Apple TV, a proof (lib/appletv.js): its tab is kept to Apple's own pages, and what it runs in the page is sound.
+    const atv = await import('../lib/appletv.js');
+    check(atv.mayOpen('https://tv.apple.com/', true) && atv.mayOpen('https://idmsa.apple.com/appleauth/auth/signin', true) && atv.mayOpen('https://appleid.apple.com/', true) && atv.mayOpen('about:blank', true)
+      && !atv.mayOpen('https://example.com/', true) && !atv.mayOpen('http://tv.apple.com/', true) && !atv.mayOpen('https://apple.com.evil.example/', true) && !atv.mayOpen('https://notapple.com/', true) && !atv.mayOpen('http://192.168.1.1/', true) && !atv.mayOpen('file:///etc/passwd', true)
+      && atv.mayOpen('https://is1-ssl.mzstatic.com/x.jpg', false) && !atv.mayOpen('http://192.168.1.10/admin', false) && !atv.mayOpen('http://localhost:8080/', false) && !atv.mayOpen('http://10.0.0.5/x', false) && !atv.mayOpen('http://[::1]/', false),
+      'apple tv: its tab may show only Apple’s own pages over https, and nothing inside them from the server’s own network');
+    check(atv.titleUrl('https://tv.apple.com/us/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx?ctx=1') === 'https://tv.apple.com/us/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx'
+      && atv.titleUrl('/us/movie/a-film/umc.cmc.abc123') === 'https://tv.apple.com/us/movie/a-film/umc.cmc.abc123' && atv.titleUrl('movie/umc.cmc.abc123') === 'https://tv.apple.com/movie/umc.cmc.abc123'
+      && atv.titleUrl('https://evil.example/us/show/x/umc.cmc.abc123') === '' && atv.titleUrl('http://tv.apple.com/us/show/x/umc.cmc.abc123') === '' && atv.titleUrl('https://idmsa.apple.com/us/show/x/umc.cmc.abc123') === ''
+      && atv.titleUrl('https://tv.apple.com/us/channel/tvs.sbd.4000') === '' && atv.titleUrl('javascript:alert(1)') === '' && atv.titleUrl('') === ''
+      && atv.umcOf('https://tv.apple.com/us/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx') === 'umc.cmc.1srk2goyh2q2zdxcx605w8vtx' && atv.umcOf('https://tv.apple.com/') === '',
+      'apple tv: a title is opened only by its own tv.apple.com address or path, and is known by Apple’s id for it');
+    const sg = atv.signedOf(JSON.stringify({ h: 'tv.apple.com', p: '/us', s: false, hint: 'sign-in button shown' }));
+    check(sg.signedIn === false && sg.page === '/us' && sg.hint === 'sign-in button shown' && atv.signedOf(JSON.stringify({ h: 'tv.apple.com', s: true, hint: 'Signed in as Jamie' })).hint === 'page didn’t answer'
+      && atv.signedOf(JSON.stringify({ h: 'evil.example', p: '/x', s: 'yes' })).page === '' && atv.signedOf(JSON.stringify({ h: 'evil.example', s: 'yes' })).signedIn === null && atv.signedOf('').signedIn === null,
+      'apple tv: signed in or not is said in fixed words only, never anything the page shows');
+    const aw = atv.watchOf(JSON.stringify({ has: true, playing: true, t: '3.5', w: 1920, h: 1080 }));
+    check(aw.has && aw.playing && aw.t === 3.5 && aw.w === 1920 && aw.h === 1080 && atv.watchOf('').has === false && atv.watchOf(JSON.stringify({ w: -5 })).w === 0, 'apple tv: what its player says, checked');
+    const abad = Object.entries(atv.SCRIPTS).filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    const atvInfo = atv.infoOf(JSON.stringify({ ep: 'S1, E1 · The Floating-Human-Body-Parts Capital of America', show: 'Bad Monkey', art: 'https://is1-ssl.mzstatic.com/a.jpg' }), 'Bad');
+    check(atvInfo.type === 'episode' && atvInfo.title === 'The Floating-Human-Body-Parts Capital of America' && atvInfo.grandparent === 'Bad Monkey' && atvInfo.parentIndex === 1 && atvInfo.index === 1 && atvInfo.thumb === 'https://is1-ssl.mzstatic.com/a.jpg'
+      && atv.infoOf('', 'Severance').title === 'Severance' && !atv.infoOf('', '').title && !atv.infoOf(JSON.stringify({ art: 'http://192.168.1.1/x' }), 'X').thumb && atv.infoOf(JSON.stringify({ mt: 'F1' }), 'Card').title === 'F1',
+      'apple tv: what is playing is read as Apple’s player shows it (episode, show, season and number), else as the card named it; only Apple’s own pictures');
+    check(!abad.length && Object.keys(atv.SCRIPTS).length === 15, `apple tv: everything run inside tv.apple.com’s page is sound JavaScript${abad.length ? ' (not: ' + abad.join(', ') + ')' : ''}`);
+    // Its sign-in on TesFlix's own form (2026-12-12): Apple's dialog read across its frames, as FORM read it there.
+    const outer = { h: 'tv.apple.com', head: 'Continue with Email', notes: ['Enter your email to sign in with an existing account or create a new one.'], fields: [{ i: 1, label: 'Email', kind: 'email', max: 0, filled: false }], buttons: [{ i: 2, text: 'See how your data is managed...' }, { i: 3, text: 'Continue' }, { i: 4, text: 'Close' }], n: 4 };
+    const f1 = atv.appleFormOf([outer]);
+    check(f1.head === 'Continue with Email' && f1.fields.length === 1 && f1.fields[0].kind === 'email' && f1.fields[0].i === 1 && f1.buttons.length === 1 && f1.buttons[0].text === 'Continue' && f1.buttons[0].main === true && f1.notes.length === 1,
+      'apple tv: its email step, as seen in its dialog, is one Email box and Continue (Close and the data link left out)');
+    const f2 = atv.appleFormOf([{ ...outer, fields: [{ ...outer.fields[0], filled: true }] }, { h: 'idmsa.apple.com', head: '', notes: ['Your Apple Account or password was incorrect.'], fields: [{ i: 21, label: 'Email', kind: 'email', filled: true }, { i: 22, label: '', kind: 'password' }], buttons: [{ i: 23, text: 'Continue' }, { i: 24, text: 'Forgot password?' }, { i: 25, text: 'Close' }] }]);
+    check(f2.fields.length === 1 && f2.fields[0].i === 22 && f2.fields[0].label === 'Password' && f2.buttons.length === 1 && f2.buttons[0].i === 23 && f2.buttons[0].main && f2.head === 'Continue with Email' && f2.notes.some(n => n.text === 'Your Apple Account or password was incorrect.'),
+      'apple tv: a password step in Apple’s inner frame asks for the password alone (the address typed already isn’t asked again), its Continue the inner frame’s, Apple’s error said');
+    const f3 = atv.appleFormOf([{ h: 'idmsa.apple.com', head: 'Two-Factor Authentication', notes: [], fields: [{ i: 41, label: '', kind: 'code', max: 6 }], buttons: [{ i: 42, text: 'Didn’t get a verification code?' }, { i: 43, text: 'Use passkey' }] }, null, 'x']);
+    check(f3.fields.length === 1 && f3.fields[0].kind === 'code' && f3.fields[0].max === 6 && f3.fields[0].label === 'Code' && f3.buttons.length === 1 && !f3.buttons[0].main && atv.appleFormOf(null).fields.length === 0 && atv.appleFormOf([{ fields: [{ i: 200, kind: 'text' }] }]).fields.length === 0,
+      'apple tv: a code in one-digit boxes is one Code box (sent as its last digit is typed, with no main button of Apple’s), and what isn’t a form reads as none');
+    const f4 = atv.appleFormOf([{ ...outer, notes: [{ t: 'Check the address.', e: false }] }, { h: 'idmsa.apple.com', head: '', notes: [{ t: 'Check the address.', e: true, f: 21 }, 'Plain'], fields: [{ i: 21, label: 'Email', kind: 'email' }], buttons: [] }]);
+    check(f4.notes.filter(n => n.text === 'Check the address.').length === 1 && f4.notes.find(n => n.text === 'Check the address.').error === true && f4.notes.find(n => n.text === 'Check the address.').near === 21 && f4.notes.find(n => n.text === 'Plain').error === false,
+      'apple tv: a line said in two frames is said once, an error if either frame marked it, by its box');
+    // Two Email boxes (seen on a phone 2026-12-12): Apple's own page and its sign-in frame each have one.
+    const inner = (filled) => ({ h: 'idmsa.apple.com', head: '', notes: [], fields: [{ i: 21, label: 'Email', kind: 'email', filled }], buttons: [{ i: 22, text: 'Continue' }, { i: 23, text: 'Close' }] });
+    const outerF = (filled) => ({ ...outer, fields: [{ ...outer.fields[0], filled }] });
+    const e1 = atv.appleFormOf([outerF(false), inner(false)]), e2 = atv.appleFormOf([outerF(true), inner(false)]), e3 = atv.appleFormOf([outerF(true), inner(true)]);
+    check(e1.fields.length === 1 && e1.fields[0].i === 1 && e1.buttons[0].text === 'Continue' && e1.buttons[0].i === outer.buttons.find(b => b.text === 'Continue').i && e1.buttons.filter(b => b.text === 'Continue').length === 1,
+      'apple tv: two empty Email boxes are asked for as one, the outer frame’s, with that frame’s Continue');
+    check(e2.fields.length === 1 && e2.fields[0].i === 21 && e2.buttons[0].i === 22 && e2.buttons[0].main,
+      'apple tv: an address already in the outer box leaves the inner frame’s Email, with its Continue');
+    check(e3.fields.length === 0 && e3.buttons.length === 1 && e3.buttons[0].i === 22,
+      'apple tv: an address already in both boxes isn’t asked again: the inner frame’s Continue alone');
+    // The code step (seen on a phone 2026-12-12): the outer frame's email line and a "Loading" were said under it.
+    const c1 = atv.appleFormOf([{ ...outer, fields: [] }, { h: 'idmsa.apple.com', head: 'Two-Factor Authentication', notes: ['Loading', { t: 'Incorrect verification code.', e: true, f: 21 }], fields: [{ i: 21, label: '', kind: 'code', max: 6 }], buttons: [{ i: 22, text: 'Didn’t get a verification code?' }] }]);
+    check(c1.head === 'Two-Factor Authentication' && c1.fields.length === 1 && c1.fields[0].max === 6 && c1.notes.length === 1 && c1.notes[0].error && c1.notes[0].near === 21,
+      'apple tv: under its code step only that frame’s lines are said (not the outer frame’s email line, not “Loading”)');
+    check(/data-tc-d/.test(atv.SCRIPTS.FORM) && /digit/.test(atv.SCRIPTS.FORM), 'apple tv: a row of boxes named “Digit 1” to 6 is read as one code, whatever length each says it takes');
+    // After a real address (seen 2026-12-12): Apple's choice of how to sign in, then its password box with no button of its own.
+    const outer2 = { h: 'tv.apple.com', head: 'Enter Your Password', notes: [{ t: 'You have an Apple Account associated with this email.', e: false, f: 0 }], fields: [], buttons: [{ i: 1, text: 'Forgot Password?' }, { i: 2, text: 'Close' }] };
+    const p1 = atv.appleFormOf([outer2, { h: 'idmsa.apple.com', head: '', notes: [], fields: [{ i: 21, label: 'Sign In to your Apple Account', kind: 'email', filled: true }], buttons: [{ i: 22, text: 'Continue with Password' }, { i: 23, text: 'Sign in with iPhone' }] }]);
+    check(p1.head === 'Enter Your Password' && p1.fields.length === 0 && p1.buttons.length === 1 && p1.buttons[0].i === 22 && p1.buttons[0].main,
+      'apple tv: its choice after the address is Continue with Password alone (the address isn’t asked again, an iPhone can’t be used from here)');
+    const p2 = atv.appleFormOf([outer2, { h: 'idmsa.apple.com', head: '', notes: [], fields: [{ i: 21, label: 'Email', kind: 'email', filled: true }, { i: 22, label: 'Password', kind: 'password', filled: false }], buttons: [] }]);
+    check(p2.head === 'Enter Your Password' && p2.fields.length === 1 && p2.fields[0].kind === 'password' && p2.fields[0].i === 22 && p2.buttons.length === 0,
+      'apple tv: its password step, as seen, is one Password box under “Enter Your Password”');
+    // Opening a title (2026-12-12): its size once it stops growing, Play only on the title's own page, an offer only once it stays.
+    check(atv.settled([432, 432, 432]) && atv.settled([240, 360, 432, 432, 432]) && !atv.settled([432, 432]) && !atv.settled([240, 360, 432]) && !atv.settled([432, 432, 0])
+      && !atv.settled([0, 0, 0]) && !atv.settled([432, 480, 432]) && !atv.settled(null),
+      'apple tv: a picture’s size is taken once its height is the same on three looks, not when it reaches 1080 lines (Chrome on Linux never gets them)');
+    const T = 'https://tv.apple.com/us/show/severance/umc.cmc.1srk2goyh2q2zdxcx605w8vtx', at = (href, left = false) => JSON.stringify({ href, left });
+    check(atv.onTitle(at(`${T}?ctx=1`), T, 600) && !atv.onTitle(at(T, true), T, 9000) && !atv.onTitle(at('https://tv.apple.com/us/show/x/umc.cmc.other123'), T, 600)
+      && atv.onTitle(at('https://tv.apple.com/us/show/x/umc.cmc.other123'), 'https://tv.apple.com/us/episode/y/umc.cmc.ep123456', 4500)
+      && !atv.onTitle(at('https://tv.apple.com/robots.txt'), T, 9000) && !atv.onTitle(at('https://tv.apple.com/'), T, 9000) && !atv.onTitle(at(T.replace('https://tv.', 'https://idmsa.')), T, 9000)
+      && !atv.onTitle('', T, 9000) && !atv.onTitle(JSON.stringify({ href: T }), T, 9000) && !atv.onTitle(at(T), '', 600)
+      && atv.newPage(at(T)) && !atv.newPage(at(T, true)) && !atv.newPage('nope'),
+      'apple tv: Play is looked for only on a page loaded since the title was asked for, at the title’s own address (another title’s page only after 4 s, as Apple may show an episode on its show’s)');
+    check(!atv.heldFor(0, 10000, 3000) && !atv.heldFor(8000, 10000, 3000) && atv.heldFor(7000, 10000, 3000) && atv.heldFor(1000, 10000, 3000),
+      'apple tv: an offer where Play would be says “no subscription” only once it has been seen on every look for 3 s');
+    check(atv.on() === (process.platform === 'linux' && process.env.APPLETV !== '0') && atv.listed() === atv.on() && atv.quality() === 'SD',
+      'apple tv: on and offered to everyone unless the server switches it off, and said to play in SD');
+    {
+      // A service's stage from its setting (lib/stage.js): listed unless 0; a feature still being tried (its own `unset`, 'off') is on only with 1.
+      const { stage } = await import('../lib/stage.js'), pv = await import('../lib/prime.js');
+      const put = (k, v) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+      const was = { T: process.env.TC_STAGE_TEST, P: process.env.PRIMEVIDEO, A: process.env.APPLETV };
+      const seen = [undefined, '', '1', '0', 'yes'].map(v => { put('TC_STAGE_TEST', v); return `${stage('TC_STAGE_TEST')}/${stage('TC_STAGE_TEST', 'off')}`; });
+      check(seen.join(' ') === 'listed/off listed/off listed/listed off/off listed/off',
+        `stage: a service is listed unless its setting is 0; a feature that is off by default is on only with 1 (${seen.join(' ')})`);
+      const linux = process.platform === 'linux', svc = [undefined, '1', '0'].map(v => { put('PRIMEVIDEO', v); put('APPLETV', v);
+        return pv.on() === (linux && v !== '0') && pv.listed() === pv.on() && atv.on() === (linux && v !== '0') && atv.listed() === atv.on(); });
+      put('TC_STAGE_TEST', was.T); put('PRIMEVIDEO', was.P); put('APPLETV', was.A);
+      check(svc.every(Boolean), `prime video and apple tv: listed when their setting is unset or 1, off with 0 (${svc.join(' ')})`);
+    }
+    check(friendAllowed('GET', '/api/appletv/status') && friendAllowed('GET', '/api/appletv/check') && friendAllowed('GET', '/api/appletv/home') && friendAllowed('GET', '/api/appletv/row') && friendAllowed('GET', '/api/appletv/room') && friendAllowed('GET', '/api/appletv/search') && friendAllowed('POST', '/api/appletv/signin') && friendAllowed('POST', '/api/appletv/signout') && friendAllowed('POST', '/api/appletv/open') && friendAllowed('POST', '/api/appletv/leave') && friendAllowed('GET', '/api/stream/appletv/umc.cmc.abc123')
+      && !friendAllowed('GET', '/api/appletv/first') && !friendAllowed('POST', '/api/appletv/home') && !friendAllowed('POST', '/api/appletv/anything-else'),
+      'friends: a friend may use Apple TV with their own Apple Account, and nothing else under its name');
+    // Apple TV's catalogue, as its page's own service answers it (lib/appletv-home.js).
+    const ah = await import('../lib/appletv-home.js');
+    const MZ = 'https://is1-ssl.mzstatic.com/image/thumb';
+    const im = (w, h, host = 'is1-ssl.mzstatic.com', c = '') => ({ url: `https://${host}/image/thumb/Abc/{w}x{h}${c}.{f}`, width: w, height: h });
+    const ai = (type, title, url, images, more = {}) => ({ type, title, id: 'umc.cmc.x', url, images, ...more });
+    const show = (n, images, more) => ai('Show', `Show ${n}`, `https://tv.apple.com/us/show/show-${n}/umc.cmc.abc${n}def?ctx_brand=tvs.sbd.4000`, images, more);
+    const araw = { data: { canvas: { nextToken: '20', shelves: [
+      { displayType: 'epicStageWithUpsell', header: { title: 'Featured' }, items: [ai('Brand', 'Get a bundle', 'https://tv.apple.com/us/channel/x/tvs.sbd.1000608', { shelfImageBackground: im(3840, 2160) }),
+        show(1, { contentLogo: im(4566, 684), shelfImageBackground: im(4320, 3240, undefined, '{c}'), shelfItemOverlayImage: im(1210, 880), shelfImageBackgroundTall: im(1680, 3636) },
+          { badge: 'New Season', localizedType: 'TV Show', explainabilityLine: '#1 Show on Apple TV', rating: { displayName: 'TV-MA' }, genres: [{ name: 'Comedy' }, { name: 'Drama' }, { name: 'Crime' }] })] },
+      { displayType: 'upNextLockup', header: { title: 'Continue Watching' }, items: [] },
+      { displayType: 'epicShowcase', header: { title: 'Award Nominees' }, items: [show(7, { shelfItemImage: im(1680, 3636, undefined, 'EST.TVAESD01'), contentLogo: im(900, 300) }, { longNote: 'Spies, back.', localizedType: 'TV Show', genres: [{ name: 'Thriller' }] })] },
+      { displayType: 'chart', header: { title: 'Top 10 TV Shows' }, items: [show(2, { posterArt: im(2000, 3000, undefined, 'CA.TVA23C01'), shelfItemImage: im(1680, 3636, undefined, 'nr'), transitionImage: im(4320, 3240, undefined, 'sr'), contentLogo: im(900, 300) }, { genres: [{ name: 'Comedy' }] }),
+        ai('Movie', 'A Film', 'https://tv.apple.com/us/movie/a-film/umc.cmc.film1234', { posterArt: im(2000, 3000) }),
+        ai('Movie', 'Elsewhere', 'https://evil.example/us/movie/a-film/umc.cmc.film1234', { posterArt: im(2000, 3000) }),
+        ai('Show', 'Foreign picture', 'https://tv.apple.com/us/show/x/umc.cmc.foreign1', { posterArt: im(2000, 3000, 'evil.example') }),
+        ai('Episode', 'An Episode', 'https://tv.apple.com/us/episode/x/umc.cmc.ep123456', { posterArt: im(2000, 3000) })] },
+      { displayType: 'channelUpsell', header: { title: 'Subscribe' }, items: [show(3, { posterArt: im(2000, 3000) })] },
+      { displayType: 'brick', title: 'Great Movies', items: [ai('Movie', 'Wide\u0007One', 'https://tv.apple.com/us/movie/wide-one/umc.cmc.wide1234', { shelfImageBackground: im(8640, 4860), shelfItemImage: im(1680, 3636, undefined, 'BDT.TVA23D01'), contentLogo: im(4000, 300, undefined, 'bb') }, { genres: [{ name: 'Sci-Fi' }] })] },
+      { displayType: 'lockup', id: 'uts.col.tv-plus-newest-releases', nextToken: '1:0:20', header: { title: 'New Releases' }, items: [show(4, { shelfImageBackground: im(3840, 2160), shelfItemImage: im(2000, 3000, undefined, 'CA.TVA23C01') })] },
+      { displayType: 'lockup', id: 'uts.col.bad id', nextToken: '1:0:20', header: { title: 'Odd id' }, items: [show(5, { shelfItemImage: im(2000, 3000) })] },
+      { displayType: 'lockup', header: { title: 'Only brands' }, items: [ai('Brand', 'MLS', 'https://tv.apple.com/us/channel/mls/tvs.sbd.7000', {})] }] } } };
+    const ahm = ah.homeOf(JSON.stringify(araw));
+    const kinds = ahm && ahm.rows.map(r => `${r.kind}:${r.title}:${(r.items || []).length}`).join('|');
+    check(ahm && ahm.featured.length === 1 && ahm.featured[0].id === '/us/show/show-1/umc.cmc.abc1def' && ahm.featured[0].bg === `${MZ}/Abc/2400x1350sr.jpg` && ahm.featured[0].bgSmall === `${MZ}/Abc/640x360sr.jpg`
+      && ahm.featured[0].logo === `${MZ}/Abc/1100x165.png` && ahm.featured[0].over === `${MZ}/Abc/726x528.png` && ahm.featured[0].badge === 'New Season' && ahm.featured[0].type === 'TV Show'
+      && ahm.featured[0].genres.join() === 'Comedy,Drama' && ahm.featured[0].rating === 'TV-MA' && ahm.featured[0].line === '#1 Show on Apple TV' && ahm.next === '20'
+      && kinds === 'upnext:Continue Watching:0|showcase:Award Nominees:1|chart:Top 10 TV Shows:2|brick:Great Movies:1|lockup:New Releases:1|lockup:Odd id:1',
+      `apple tv: its page reads as the billboard's titles (the offer dropped) and rows in Apple's own kinds, Continue Watching's place kept (brands, offers, episodes and empty shelves dropped) (${kinds})`);
+    const [, sc, ch, br, nr, odd] = ahm.rows;
+    check(sc.items[0].pic === `${MZ}/Abc/680x850EST.TVAESD01.webp` && sc.items[0].note === 'Spies, back.' && sc.items[0].type === 'TV Show' && sc.items[0].genre === 'Thriller'
+      && ch.items[0].pic === `${MZ}/Abc/366x549CA.TVA23C01.webp` && ch.items[0].genre === 'Comedy' && ch.items[1].kind === 'movie' && ch.items[1].id === '/us/movie/a-film/umc.cmc.film1234'
+      && br.items[0].title === 'Wide One' && br.items[0].pic === `${MZ}/Abc/366x549BDT.TVA23D01.webp` && br.items[0].logo === `${MZ}/Abc/300x23bb.png` && br.items[0].genre === 'Sci-Fi'
+      && nr.items[0].pic === `${MZ}/Abc/366x549CA.TVA23C01.webp` && nr.shelf === 'uts.col.tv-plus-newest-releases' && nr.next === '1:0:20' && !odd.shelf && !odd.next,
+      'apple tv: each row kind takes the picture Apple made for its shape (showcase 4:5, chart and brick and lockup posters, a brick’s logo), each template’s own crop code kept; a row says how to ask for more of it only by Apple’s own id and token');
+    // (The pictures Apple's answer carries, one of each template seen 2026-12-07: every card's address is whole, with the template's own crop code.)
+    const tpl = ['CA.TVA23C01', 'EST.TVAESD01', 'BDT.TVA23D01', 'BDT.TVAES01', 'nr', 'sr', ''];
+    const filled = tpl.map(c => ah.picOf({ url: `${MZ}/Xyz/{w}x{h}${c}.{f}?color=170231`, width: 1680, height: 3636 }, 366, 549, 'webp'));
+    check(filled.every((u, i) => u === `${MZ}/Xyz/366x549${tpl[i]}.webp?color=170231`) && ah.picOf(im(4320, 3240, undefined, '{c}'), 2400, 1350, 'jpg', 'sr') === `${MZ}/Abc/2400x1350sr.jpg` && ah.picOf(im(4320, 3240, undefined, '{c}'), 640) === `${MZ}/Abc/640x480.jpg`
+      && ah.picOf(im(2000, 3000), 400) === `${MZ}/Abc/400x600.jpg` && ah.picOf(im(100, 100), 50, 50, 'gif') === '' && ah.picOf(im(100, 100, undefined, '{c}'), 50, 50, 'jpg', 'a/b') === '' && ah.picOf(im(100, 100), 99999) === ''
+      && ah.logoOf(im(1000, 1000), 300, 120) === `${MZ}/Abc/120x120.png` && ah.logoOf({}, 300, 120) === '',
+      'apple tv: a picture is asked for at the size its card draws, keeping the crop code its template carries (or the one asked for where the template leaves it open)');
+    check(!JSON.stringify(ahm).includes('evil.example') && ah.picOf(im(100, 100, 'mzstatic.com.evil.example'), 50) === '' && ah.picOf({ url: 'http://is1-ssl.mzstatic.com/a/{w}x{h}.{f}', width: 1, height: 1 }, 50) === '' && ah.picOf({ url: 'https://is1-ssl.mzstatic.com/a/{w}x{h}.{x}', width: 1, height: 1 }, 50) === ''
+      && ah.linkOf('https://tv.apple.com/us/show/x/umc.cmc.abc123', 'show') === '/us/show/x/umc.cmc.abc123' && ah.linkOf('https://tv.apple.com/us/show/x/umc.cmc.abc123', 'movie') === '' && ah.linkOf('https://tv.apple.com.evil.example/us/show/x/umc.cmc.abc123') === '' && ah.linkOf('http://tv.apple.com/us/show/x/umc.cmc.abc123') === '' && ah.linkOf('https://tv.apple.com/us/channel/x/tvs.sbd.4000') === ''
+      && atv.titleUrl(ch.items[0].id) === 'https://tv.apple.com/us/show/show-2/umc.cmc.abc2def' && ah.homeOf({}) === null && ah.homeOf('not json') === null && ah.homeOf(null) === null && ah.homeOf({ data: { canvas: { shelves: [] } } }).rows.length === 0,
+      'apple tv: pictures only from Apple’s own picture servers over https, and a title only by its own tv.apple.com address (what opens it)');
+    // The rest of Apple's page, and of its rows: the channel's next part joined on, a row's further titles, Apple's collections.
+    const part2 = ah.homeOf({ data: { canvas: { shelves: [
+      { displayType: 'brick', title: 'Browse All Apple Originals', items: [ai('Room', 'C﻿o﻿ming to Apple TV', 'https://tv.apple.com/us/room/coming-to-appletv/edt.item.62e4314e-8707', { shelfItemImage: im(2000, 3000, undefined, 'sr') }, { id: 'edt.item.62e4314e-8707' }),
+        ai('Room', 'Kids & Family', 'https://tv.apple.com/us/room/kids--family/uts.room.kids-tv-plus', { shelfItemImage: im(2000, 3000, undefined, 'sr') }, { id: 'uts.room.kids-tv-plus' }),
+        ai('Room', 'Elsewhere', 'https://tv.apple.com/us/room/x/uts.room.other', { shelfItemImage: im(2000, 3000) }, { id: 'uts.room.kids-tv-plus' })] },
+      { displayType: 'lockup', id: 'uts.col.tv-plus-must-see-hits', nextToken: '1:0:20', header: { title: 'Must-See Hits' }, items: [show(6, { shelfItemImage: im(2000, 3000, undefined, 'CA.TVA23C01') })] }] } } });
+    const both = ah.joinHome(ahm, part2), rooms = both.rows.find(r => r.kind === 'rooms');
+    check(both.rows.length === 8 && both.next === '' && rooms.title === 'Browse All Apple Originals' && rooms.items.length === 2 && rooms.items[0].title === 'Coming to Apple TV' && rooms.items[0].room === 'edt.item.62e4314e-8707' && rooms.items[1].room === 'uts.room.kids-tv-plus'
+      && rooms.items[0].pic === `${MZ}/Abc/366x549sr.webp` && !rooms.next && both.rows[7].shelf === 'uts.col.tv-plus-must-see-hits'
+      && ah.roomIdOf('uts.room.kids-tv-plus') && !ah.roomIdOf('../x') && !ah.roomIdOf('edt.item.a/b') && ah.shelfIdOf('uts.col.a-b') && !ah.shelfIdOf('uts.col.a b') && ah.tokenOf('1:0:20') === '1:0:20' && ah.tokenOf('a&b') === '' && ah.tokenOf(10) === '10',
+      'apple tv: the page’s second part joins on after the first, its collections drawn as tiles (by Apple’s own id for each, invisible joiners taken out of names)');
+    const more = ah.shelfOf({ data: { shelf: { displayType: 'lockup', id: 'uts.col.tv-plus-newest-releases', items: [show(8, { shelfItemImage: im(2000, 3000, undefined, 'CA.TVA23C01') }), ai('Brand', 'x', 'https://tv.apple.com/us/channel/x/tvs.sbd.1', {})] } } });
+    const room = ah.roomOf({ data: { canvas: { title: 'Sci-Fi on Apple TV', shelves: [{ displayType: 'epicStage', items: [show(9, { shelfImageBackground: im(4320, 3240, undefined, '{c}') })] },
+      { displayType: 'lockup', items: [show(9, { shelfItemImage: im(2000, 3000) }), show(10, { shelfItemImage: im(2000, 3000) })] }, { displayType: 'trailerLockup', items: [ai('Extra', 'Trailer', 'https://tv.apple.com/us/clip/x/umc.cmc.clip1234', {})] }, { displayType: 'lockup', items: [show(10, { shelfItemImage: im(2000, 3000) })] }] } } });
+    check(more && more.kind === 'lockup' && more.items.length === 1 && more.items[0].title === 'Show 8' && more.next === '' && ah.shelfOf({}) === null
+      && room && room.title === 'Sci-Fi' && room.items.map(i => i.title).join() === 'Show 9,Show 10' && ah.roomOf('x') === null,
+      'apple tv: a row’s further titles read as its first ones; a collection reads as one grid, each title once and nothing but titles');
+    // Continue Watching, as Apple's front page draws it (UPNEXT_JS).
+    const cwRaw = { drawn: true, cards: [
+      { href: 'https://tv.apple.com/us/episode/the-floating-human-body-parts-capital-of-america/umc.cmc.6x8cru5l4mqdm2bif6k2ewa7r?showId=umc.cmc.2qoep59s6qukjonprttysfs8x', label: 'Bad Monkey, The Floating-Human-Body-Parts Capital of America, S1, E1, 59 min left', pic: `${MZ}/eq7/580x386KF.TVALC03.webp?color=810E15&style=s`, frac: null },
+      { href: 'https://tv.apple.com/us/episode/a-quiet-life/umc.cmc.7ejiafs0ka6559me3pe42nxzo', label: 'Dark Matter, A Quiet Life, S2, E1, 53 min left', pic: `${MZ}/x/580x386.webp`, frac: 0.25 },
+      { href: 'https://tv.apple.com/us/show/x/umc.cmc.abc123', label: 'A show, not an episode', pic: `${MZ}/x/1.webp` },
+      { href: 'https://evil.example/us/episode/x/umc.cmc.abc123', label: 'Elsewhere, x, S1, E1', pic: `${MZ}/x/1.webp` },
+      { href: 'https://tv.apple.com/us/episode/y/umc.cmc.yyy123', label: 'Foreign picture, y, S1, E2', pic: 'https://evil.example/x.webp' },
+      { href: 'https://tv.apple.com/us/episode/z/umc.cmc.zzz123', label: 'No numbers here', pic: `${MZ}/z/1.webp`, frac: 7 },
+      ...Array.from({ length: 14 }, (_, i) => ({ href: `https://tv.apple.com/us/episode/e/umc.cmc.many${i}00`, label: `Show, Ep, S1, E${i + 1}`, pic: `${MZ}/m/1.webp` }))] };
+    const cw = ah.upNextOf(JSON.stringify(cwRaw));
+    check(cw && cw.drawn && cw.items.length === 12 && cw.items[0].id === '/us/episode/the-floating-human-body-parts-capital-of-america/umc.cmc.6x8cru5l4mqdm2bif6k2ewa7r' && cw.items[0].show === 'Bad Monkey' && cw.items[0].title === 'The Floating-Human-Body-Parts Capital of America'
+      && cw.items[0].code === 'S1, E1' && cw.items[0].left === '59 min left' && cw.items[0].frac === null && cw.items[0].pic.endsWith('580x386KF.TVALC03.webp?color=810E15&style=s') && cw.items[1].frac === 0.25
+      && cw.items[2].title === 'No numbers here' && cw.items[2].frac === null && !JSON.stringify(cw).includes('evil.example') && !cw.items.some(i => i.id.includes('/show/'))
+      && atv.titleUrl(cw.items[0].id) === 'https://tv.apple.com/us/episode/the-floating-human-body-parts-capital-of-america/umc.cmc.6x8cru5l4mqdm2bif6k2ewa7r' && ah.upNextOf('x') === null && ah.upNextOf({ drawn: false, cards: [] }).items.length === 0,
+      'apple tv: Continue Watching is episodes of tv.apple.com only (what opens them), with Apple’s own pictures, its words cut to the show, the episode, its number and the time left, at most 12');
+    const ahbad = [['CANVAS_JS', ah.CANVAS_JS], ['canvasJs next', ah.canvasJs('10')], ['SEARCH_JS', ah.SEARCH_JS('severance')], ['SEARCH_JS quoted', ah.SEARCH_JS('a"); alert(1); ("')], ['SHELF_JS', ah.SHELF_JS('uts.col.tv-plus-newest-releases', '1:0:20')], ['ROOM_JS', ah.ROOM_JS('uts.room.kids-tv-plus')], ['UPNEXT_JS', ah.UPNEXT_JS]]
+      .filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    check(!ahbad.length && !/\balert\(1\); \(/.test(ah.SEARCH_JS('a"); alert(1); ("').replace(/"(?:[^"\\]|\\.)*"/g, '""')) && ah.SHELF_JS('uts.col.x"); alert(1); ("', '1') === 'null' && ah.SHELF_JS('uts.col.x', 'a"b') === 'null' && ah.ROOM_JS('edt.item.x"); alert(1)') === 'null' && ah.canvasJs('a"b') === ah.CANVAS_JS,
+      `apple tv: what it runs in tv.apple.com’s page to read its catalogue is sound JavaScript, and words, ids and tokens stay what they are${ahbad.length ? ' (not: ' + ahbad.join(', ') + ')' : ''}`);
+    // The parameters Apple's page asks its service with, kept for a page that is behind another service's and asks nothing (2026-12-08).
+    const asked = '?caller=web&locale=en-US&pfm=web&sf=143441&utscf=OjAAAAEAAAAAAAIAEAAAACMAKwAtAA~~&utsk=6e3013c6d6fae3c2::::::9318c17fb39d6b01&v=90&nextToken=10&searchTerm=x';
+    const kept = ah.paramsOf(asked), keptP = new URLSearchParams(kept);
+    let withOk = true; try { new Function('return ' + ah.withAsk(ah.CANVAS_JS, kept)); new Function('return ' + ah.withAsk(ah.SEARCH_JS('x'), kept)); } catch { withOk = false; }
+    check([...keptP.keys()].join() === 'caller,locale,pfm,sf,utscf,utsk,v' && keptP.get('utsk') === '6e3013c6d6fae3c2::::::9318c17fb39d6b01' && keptP.get('utscf').endsWith('~~') && ah.paramsOf(kept) === kept
+      && ah.paramsOf('?caller=web&v=90') === '' && ah.paramsOf('?utsk=a"b') === '' && ah.paramsOf('?utsk=a&caller=we b') === 'utsk=a' && ah.paramsOf(null) === '' && ah.paramsOf('x'.repeat(3000)) === ''
+      && ah.withAsk('js', '') === 'js' && ah.withAsk('js', '?caller=web') === 'js' && withOk && !ah.withAsk('js', '?utsk=a";alert(1);"').includes('alert'),
+      'apple tv: the parameters its page asked its service with are kept as Apple’s own short words only, a key among them, and handed to the page’s scripts as data');
+    const why = ah.whyOf(JSON.stringify({ why: 'asked nothing', n: 49, own: 0, hid: true, extra: 'x' })), why2 = ah.whyOf({ why: 'answered', s: 401, own: 2, os: 200, n: -4 });
+    check(why && why.why === 'asked nothing' && why.n === 49 && why.hid === true && !('extra' in why) && why2.s === 401 && why2.os === 200 && why2.n === 0 && why2.hid === false
+      && ah.whyOf({ why: 'your name here' }) === null && ah.whyOf('nope') === null && ah.homeOf(JSON.stringify({ why: 'asked nothing' })) === null && ah.shelfOf({ why: 'no key' }) === null,
+      'apple tv: a read that gave nothing says why in fixed words and numbers, and is never taken for a catalogue');
+    const facts = atv.factsOf({ b: { at: Date.now() - 14000 }, parked: false, lastRead: { why: 'asked nothing', n: 49, hid: true, kept: false, ms: 11200 } }, { page: '/us/search', hint: 'player says signed in' });
+    const facts2 = atv.factsOf({ b: { at: Date.now() - 900000 }, parked: false, lastRead: { why: 'answered', s: 403, own: 0, kept: true, ms: 800 } }, { page: '/', hint: 'account menu shown' });
+    check(facts === 'browser up 14 s; tab on /us/search, behind another service’s; Apple’s page asked its service: no (49 requests in all); parameters kept: no; tried for 11 s; sign-in: player says signed in'
+      && facts2.includes('asked with the kept parameters: 403') && facts2.includes('parameters kept: yes') && atv.factsOf({ parked: true }, { hint: 'tab put away' }).includes('; tab put away;') && !/\n|https?:/.test(facts + facts2),
+      'apple tv: the Admin page’s line for a catalogue that came back empty: how new the browser was, where the tab was, whether Apple’s page asked its service, and the sign-in');
+    const prp = await import('../lib/primeplay.js');
+    const pf = prp.factsOf({ b: { at: Date.now() - 31000 } }, 'home', { h: 'www.primevideo.com', p: '/region/na/storefront', data: false, signIn: false, shown: false });
+    check(pf === 'browser up 31 s; page home; tab on /region/na/storefront, behind another service’s; its rows’ data: not there; sign-in: no Sign In shown'
+      && prp.factsOf({}, 'live', { h: 'www.amazon.com', p: '/ap/signin', data: false, signIn: true, shown: true }).includes('tab on not Prime Video’s;') && prp.factsOf({}, 'tv', {}).includes('browser up not known'),
+      'prime video: the Admin page’s line for a catalogue that came back empty, in the same words as Apple TV’s');
+    const bw = await import('../lib/browser.js');
+    bw.onUsing('test-busy', () => true); bw.onUsing('test-idle', () => false);
+    check(bw.mayTake({ front: '' }, 'appletv') && bw.mayTake({ front: 'appletv' }, 'appletv') && bw.mayTake({ front: 'test-idle' }, 'appletv') && !bw.mayTake({ front: 'test-busy' }, 'appletv')
+      && !bw.mayTake({ front: 'spotify' }, 'prime') && !bw.mayTake(null, 'prime') && bw.mayTake({ front: 'appletv', uid: 'nobody' }, 'prime'),
+      'browser: a service’s read brings its tab up only over one that is idle; never over one being seen or heard, or one that hasn’t said (Spotify’s music)');
+  }
+  {
+    // Disney+'s pages, asked for at once as its own app asks for them (lib/disney-home.js).
+    const dh = await import('../lib/disney-home.js');
+    const vm = await import('node:vm');
+    const id = (n) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`.slice(-36);
+    const im = (n, k) => `${k}0000000-0000-0000-0000-00000000000${n}`;
+    const item = (n, title, page = `entity-${id(n)}`) => ({ visuals: { title, description: { medium: `About ${title}.` }, artwork: { standard: {
+      tile: { '1.78': { imageId: im(n, 'a') }, '0.71': { imageId: im(n, 'b') } }, background: { '1.78': { imageId: im(n, 'c') } }, title_treatment: { '3.32': { imageId: im(n, 'd') } } } } },
+      actions: [{ pageId: page }] });
+    const page = { data: { page: { containers: [
+      { type: 'set', visuals: { name: 'Home' }, style: { name: 'hero_immersive' }, items: [item(1, 'A Series')] },
+      { type: 'set', id: 'set-1', visuals: { name: 'Recommended ' }, style: { name: 'poster_vertical' }, pagination: { totalCount: 4 }, items: [item(2, 'A Film'), item(2, 'A Film'), item(3, 'A Collection', 'page-xyz')] },
+      { type: 'set', visuals: { name: 'Continue Watching' }, style: { name: 'continue_watching' }, items: [item(1, 'A Series')] },
+      { type: 'nestingGroup', visuals: { name: 'Brands' }, items: [] }] } } };
+    const run = async (pathname, headers = { authorization: 'Bearer x', 'x-bamsdk-version': '1' }, cat = '', ref = '', src = '') => {
+      const asked = [];
+      const fetch = async (u, o) => { asked.push([u, o && o.headers && o.headers.authorization]); const j = /deeplink\?refId=home&/.test(u) ? { data: { deeplink: { actions: [{ pageId: 'page-abc' }] } } } : /\/page\/page-abc\?/.test(u) ? JSON.parse(JSON.stringify(page)) : /\/set\/set-1\?limit=100&offset=3$/.test(u) ? { data: { set: { items: [item(4, 'Later Film')] } } }
+        : /\/search\?query=a%20film$/.test(u) ? { data: { page: { containers: [{ type: 'set', items: [item(2, 'A Film'), item(3, 'A Collection', 'page-xyz'), item(2, 'A Film')] }] } } } : /\/search\?query=nothing$/.test(u) ? { data: { page: { containers: [] } } } : null; return { ok: !!j, json: async () => j }; };
+      const raw = await vm.runInNewContext(src || (ref ? dh.readJs(cat, ref) : cat ? dh.readJs(cat) : dh.READ_JS), { fetch, location: { pathname }, window: { __tcDis: headers ? { headers, version: 'v1.21' } : null }, setTimeout, encodeURIComponent, JSON, Promise, String, Number, Math });
+      return { raw, asked };
+    };
+    const { raw, asked } = await run('/en-gb/home');
+    const h = dh.homeOf(raw);
+    check(asked.length === 2 && asked.every(([u, a]) => u.startsWith('https://disney.api.edge.bamgrid.com/explore/v1.21/') && a === 'Bearer x') && /enhancedContainersLimit=60/.test(asked[1][0])
+      && (await run('/browse/search')).raw === null && (await run('/browse/entity-x')).raw === null,
+      'disney+: a page is asked for once (its id, then its rows all filled), of its own catalogue service with the app’s own sign-in; search and a title’s page read as nothing');
+    check(h && h.hero.length === 1 && h.hero[0].id === `/browse/entity-${id(1)}` && h.hero[0].art.includes(im(1, 'c')) && h.hero[0].logo.includes(im(1, 'd')) && h.hero[0].about === 'About A Series.'
+      && h.rows.map(r => `${r.title}:${r.shape}:${r.items.length}`).join('|') === 'Recommended:poster:1|Continue Watching:wide:1'
+      && h.rows[0].items[0].art === `https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/${im(2, 'b')}/compose?format=webp&width=400` && h.rows[1].items[0].art.includes(im(1, 'a')),
+      'disney+: its banner row as the hero, its rows of titles (collections and repeats dropped) as posters or tiles as it draws them');
+    const c = await run('/home', undefined, 'recommended'), ch = dh.homeOf(c.raw);
+    check(ch && ch.rows.length === 1 && ch.rows[0].title === 'Recommended' && ch.rows[0].items.map(t => t.title).join('|') === 'A Film|Later Film' && c.asked.length === 3
+      && (await run('/home', undefined, 'No Such Category')).raw === null,
+      'disney+: one of a page\u2019s categories (its chips don\u2019t change its address) reads as that row alone, all its titles at once; a category it hasn\u2019t reads as nothing');
+    check(dh.linkOf(`entity-${id(9)}`) === `/browse/entity-${id(9)}` && dh.linkOf('page-abc') === '' && dh.linkOf('entity-../x') === '' && dh.pic('../evil', 400) === '' && dh.pic('https://evil.example/x', 400) === ''
+      && (await run('/home', null).catch(() => ({ raw: 'threw' }))).raw === null && dh.homeOf('not json') === null && dh.homeOf({ rows: [] }).rows.length === 0,
+      'disney+: a title only by its own page’s id, a picture only by its id on its own picture server; before the app has asked anything, nothing is asked');
+    // Asked for by name from another of its pages (where its tab rests), and its search asked of the service itself.
+    const far = await run('/browse/search', undefined, '', 'home'), t0 = Date.now(), cold = await run('/browse/search', null, '', 'home');
+    check(dh.homeOf(far.raw).rows.length === 2 && far.asked.length === 2 && cold.raw === null && !cold.asked.length && Date.now() - t0 < 1000 && dh.readJs('', 'bad ref"').includes('REF = ""') && dh.refs.home === 'home' && dh.refs.watchlist === 'watchlist' && dh.homeOf(far.raw).empty === false
+      && dh.homeOf({ rows: [], tabs: [], empty: true }).empty === true && dh.homeOf({ rows: [], tabs: [] }).empty === false,
+      'disney+: a page is asked for by its name from any other page of its own; where the app hasn’t asked yet, nothing is asked and nothing waited for');
+    page.data.page.style = { name: 'standard_emphasis_with_navigation' };
+    const tabbed = dh.homeOf((await run('/browse/search', undefined, 'recommended', 'home')).raw); delete page.data.page.style;
+    check(tabbed.tabs.join('|') === 'Home|Recommended|Continue Watching' && tabbed.rows.length === 1 && dh.homeOf(far.raw).tabs.length === 0, 'disney+: a page drawn with its rows as tabs says their names (its categories), a category chosen or not; another page has none');
+    const found = dh.foundOf((await run('/browse/search', undefined, '', '', dh.searchJs('a film'))).raw), none = dh.foundOf((await run('/home', undefined, '', '', dh.searchJs('nothing'))).raw);
+    check(found.length === 1 && found[0].id === `/browse/entity-${id(2)}` && found[0].title === 'A Film' && found[0].art.includes(im(2, 'a')) && Array.isArray(none) && !none.length
+      && dh.foundOf((await run('/home', null, '', '', dh.searchJs('a film'))).raw) === null && dh.foundOf((await run('/home', undefined, '', '', dh.searchJs('refused'))).raw) === null,
+      'disney+: a search is asked of its service: its titles once each, none found is none, and one that can’t be asked says so (the page is searched instead)');
+    // A film's length and place, read in the service's player page (lib/seek.js LENGTH), as Disney+'s was seen 2026-12-12.
+    const { LENGTH } = await import('../lib/seek.js');
+    const len = (v, bars = [], ad = null) => new Function('v', 'document', '__ad', LENGTH + '; return { t, dur, from };')(v, { querySelectorAll: (q) => (/slider/.test(q) ? bars.map(([now, max]) => ({ getAttribute: (k) => (k === 'aria-valuemax' ? String(max) : k === 'aria-valuenow' ? String(now) : null) })) : []) }, ad);
+    const range = (a, b) => ({ length: 1, start: () => a, end: () => b });
+    const endless = { currentTime: 101, duration: Infinity, seekable: range(0, 116), buffered: range(0, 116) }, advert = { currentTime: 26.5, duration: 27.06, seekable: range(0, 27), buffered: range(0, 27) };
+    const l1 = len(endless), l2 = len(endless, [[70, 100], [95, 333]]), l3 = len(advert, [], { left: '0:09' }), l4 = len(advert, [[0, 5383]], { left: '0:09' }), l5 = len({ currentTime: 500, duration: Infinity, seekable: range(0, 5400), buffered: range(480, 530) }), l6 = len({ currentTime: 12, duration: 5400 });
+    check(l1.dur === 0 && l1.from === '' && l2.dur === 333 && l2.t === 95 && l2.from === 'bar' && l3.dur === 0 && l3.t === 0 && l4.dur === 5383 && l4.t === 0 && l4.from === 'bar' && l5.dur === 5400 && l5.from === 'range' && l6.dur === 5400 && l6.t === 12 && l6.from === 'video',
+      'a film’s length: a video with none whose range is only what has loaded gives none, its player’s bar gives it (not its volume’s); an advert’s own length and clock are never the film’s; a real range and a real length are kept');
+    const dbad = [['TAP_JS', dh.TAP_JS], ['READ_JS', dh.READ_JS], ['readJs(cat)', dh.readJs('Action/Adventure "x"')], ['readJs(cat, ref)', dh.readJs('A "b"', 'movies')], ['searchJs', dh.searchJs('a "b" \\ c')], ['READY_JS', dh.READY_JS]].filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    check(!dbad.length, `disney+: what it runs inside Disney+’s page is sound JavaScript${dbad.length ? ' (not: ' + dbad.join(', ') + ')' : ''}`);
+  }
+  {
+    // HBO Max's catalogue, as its own app receives it (lib/hbomax-home.js).
+    const hh = await import('../lib/hbomax-home.js');
+    const vm = await import('node:vm');
+    const run = (answers, href) => { const u = new URL(href); return vm.runInNewContext(hh.HOME_JS, { window: { __tcCms: answers.map(j => ({ u: 'x', j })) }, location: { pathname: u.pathname, search: u.search }, URLSearchParams, JSON, Map, Set }); };
+    const id = (n) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`.slice(-36);
+    const img = (n, kind) => ({ type: 'image', id: `img${n}${kind}`, attributes: { kind, src: `https://images.cdn.prd.api.discomax.com/ab/${n}${kind}.jpeg` } });
+    const show = (n, name, showType = 'MOVIE', from = '2024-01-01T00:00:00Z') => ({ type: 'show', id: id(n), attributes: { name, showType, description: `About ${name}.`, firstAvailableDate: from }, relationships: { images: { data: ['poster-with-logo', 'cover-artwork-horizontal', 'default', 'logo-left'].map(k => ({ type: 'image', id: `img${n}${k}` })) } } });
+    const imgs = (n) => ['poster-with-logo', 'cover-artwork-horizontal', 'default', 'logo-left'].map(k => img(n, k));
+    const entry = (cid, n) => ({ type: 'collectionItem', id: cid, relationships: { show: { data: { type: 'show', id: id(n) } } } });
+    const col = (cid, title, comp, items, extra = {}) => ({ type: 'collection', id: cid, attributes: { title, component: { id: comp }, ...extra }, relationships: { items: { data: items.map(i => ({ type: i.type, id: i.id })) } } });
+    // The page's own answer: its hero and two rows; the second row's titles, Continue Watching's (episodes, pointing at their series), a page of tabs, and the rest of a long row come in answers of their own.
+    const home = { data: { type: 'route', id: 'r1', attributes: { url: '/home' }, relationships: { target: { data: { type: 'page', id: 'p1' } } } }, included: [
+      { type: 'page', id: 'p1', relationships: { items: { data: ['hero', 'picks', 'cw', 'live', 'later'].map(k => ({ type: 'pageItem', id: `pi-${k}` })) } } },
+      ...['hero', 'picks', 'cw', 'live', 'later'].map(k => ({ type: 'pageItem', id: `pi-${k}`, relationships: { collection: { data: { type: 'collection', id: `col-${k}` } } } })),
+      col('col-hero', 'Hero', 'hero', [entry('c:0', 1), entry('c:1', 2)]), col('col-picks', "Today's Picks", '2-3', [entry('c:2', 1), entry('c:3', 3), entry('c:4', 9)]),
+      entry('c:0', 1), entry('c:1', 2), entry('c:2', 1), entry('c:3', 3), entry('c:4', 9),
+      // (a route of the same short id as a title's, for another page: never a title's address)
+      { type: 'route', id: 'c:2', attributes: { url: '/editorial/elsewhere' } },
+      show(1, 'A Film'), show(2, 'A Series', 'SERIES'), show(3, 'Soon', 'MOVIE', '2099-01-01T00:00:00Z'), ...imgs(1), ...imgs(2), ...imgs(3),
+      { type: 'show', id: 'not-a-uuid', attributes: { name: 'Bad', showType: 'MOVIE' } }] };
+    home.included.push({ type: 'collectionItem', id: 'c:9', relationships: { show: { data: { type: 'show', id: 'not-a-uuid' } } } });
+    home.included.find(x => x.id === 'col-picks').relationships.items.data.push({ type: 'collectionItem', id: 'c:9' });
+    const cw = { data: col('col-cw', 'Continue Watching', '16-9', [{ type: 'collectionItem', id: 'c:0' }]), included: [
+      { type: 'collectionItem', id: 'c:0', relationships: { video: { data: { type: 'video', id: 'v1' } } } }, { type: 'video', id: 'v1', relationships: { show: { data: { type: 'show', id: id(2) } } } }] };
+    const live = { data: col('col-live', 'Live & Upcoming', '16-9', [{ type: 'collectionItem', id: 'c:0' }]), included: [{ type: 'collectionItem', id: 'c:0', relationships: { video: { data: { type: 'video', id: 'v9' } } } }, { type: 'video', id: 'v9', relationships: {} }] };
+    const later1 = { data: col('col-later', 'A-Z', '2-3', [entry('c:0', 4)]), included: [show(4, 'Aardvark'), ...imgs(4), entry('c:0', 4)] };
+    const later2 = { data: col('col-later', 'A-Z', '2-3', [entry('c:0', 5)]), included: [show(5, 'Zebra', 'MINISERIES'), ...imgs(5), entry('c:0', 5)] };
+    const raw = run([home, cw, live, later1, later2], 'https://www.hbomax.com/home');
+    const v = JSON.parse(raw), h = hh.homeOf(raw, Date.parse('2026-12-07T00:00:00Z'));
+    check(v.rows.map(r => r.title).join('|') === "Today's Picks|Continue Watching|A-Z" && v.rows[0].items.every(t => t.link !== '/editorial/elsewhere'),
+      'hbo max: a page reads as its own rows in its order, each answer read on its own (a short id another answer reuses is never a title’s address)');
+    check(h && h.hero.length === 2 && h.hero[0].id === `/movie/${id(1)}` && h.hero[1].id === `/show/${id(2)}` && h.hero[0].art === `https://images.cdn.prd.api.discomax.com/ab/1default.jpeg?w=1920&f=webp` && h.hero[0].logo.endsWith('1logo-left.jpeg?w=800&f=webp') && h.hero[0].about === 'About A Film.'
+      && h.rows.length === 3 && h.rows[0].shape === 'poster' && h.rows[0].items.map(t => t.title).join('|') === 'A Film' && h.rows[0].items[0].art.endsWith('1poster-with-logo.jpeg?w=400&f=webp')
+      && h.rows[1].title === 'Continue Watching' && h.rows[1].shape === 'wide' && h.rows[1].items[0].title === 'A Series' && h.rows[1].items[0].art.endsWith('2cover-artwork-horizontal.jpeg?w=800&f=webp')
+      && h.rows[2].items.map(t => t.id).join('|') === `/movie/${id(4)}|/mini-series/${id(5)}`,
+      'hbo max: its hero and rows of series and films (not yet available, live events and malformed titles dropped; Continue Watching’s episodes as their series; a long row’s pages together), each picture of its row’s shape at a size HBO Max makes');
+    // A page of tabs: the tab named in the address, else the first.
+    const tabs = { data: { type: 'route', id: 'r2', attributes: { url: '/movies' }, relationships: { target: { data: { type: 'page', id: 'p2' } } } }, included: [
+      { type: 'page', id: 'p2', relationships: { items: { data: [{ type: 'pageItem', id: 'pi-t' }] } } }, { type: 'pageItem', id: 'pi-t', relationships: { collection: { data: { type: 'collection', id: 'tg' } } } },
+      col('tg', '', 'tab-group', [{ type: 'collectionItem', id: 'c:0' }, { type: 'collectionItem', id: 'c:1' }]),
+      { type: 'collectionItem', id: 'c:0', relationships: { collection: { data: { type: 'collection', id: 'tab-a' } } } }, { type: 'collectionItem', id: 'c:1', relationships: { collection: { data: { type: 'collection', id: 'tab-b' } } } },
+      col('tab-a', 'Featured', 'tab', [{ type: 'collectionItem', id: 'c:2' }], { name: 'movies-page-tab-featured-us' }), col('tab-b', 'Action', 'tab', [{ type: 'collectionItem', id: 'c:3' }], { name: 'movies-page-tab-action-us' }),
+      { type: 'collectionItem', id: 'c:2', relationships: { collection: { data: { type: 'collection', id: 'row-a' } } } }, { type: 'collectionItem', id: 'c:3', relationships: { collection: { data: { type: 'collection', id: 'row-b' } } } },
+      col('row-a', 'Featured Movies', '2-3', [entry('c:4', 1)]), col('row-b', 'Action Movies', '2-3', [entry('c:5', 4)]), entry('c:4', 1), entry('c:5', 4), show(1, 'A Film'), show(4, 'Aardvark'), ...imgs(1), ...imgs(4)] };
+    const ta = hh.homeOf(run([tabs], 'https://www.hbomax.com/movies?tab=movies-page-tab-action-us')), tf = hh.homeOf(run([tabs], 'https://www.hbomax.com/movies'));
+    check(ta.rows.length === 1 && ta.rows[0].title === 'Action Movies' && tf.rows[0].title === 'Featured Movies' && run([tabs], 'https://www.hbomax.com/series') === null,
+      'hbo max: on a page of tabs, the tab its address names is read (else its first); a page whose answer isn’t there yet reads as nothing');
+    check(hh.pic('https://images.cdn.prd.api.discomax.com/ab/x.png', 640) === 'https://images.cdn.prd.api.discomax.com/ab/x.png?w=800&f=webp' && hh.pic('https://images.cdn.prd.api.discomax.com.evil.example/x.png', 400) === '' && hh.pic('http://images.cdn.prd.api.discomax.com/x.png', 400) === '' && hh.pic('https://images.cdn.prd.api.discomax.com/x.svg', 400) === ''
+      && hh.linkOf(`/movie/${id(1)}`) === `/movie/${id(1)}` && hh.linkOf('/editorial/x') === '' && hh.linkOf(`https://evil.example/movie/${id(1)}`) === '' && hh.homeOf('not json') === null && hh.homeOf(null) === null && hh.homeOf({ rows: [] }).rows.length === 0,
+      'hbo max: pictures only from its own picture server over https, at a width it makes; a title only by its own page’s address');
+    const hbad = [['TAP_JS', hh.TAP_JS], ['HOME_JS', hh.HOME_JS], ['FILL_JS', hh.FILL_JS]].filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    check(!hbad.length, `hbo max: what it runs inside HBO Max’s page is sound JavaScript${hbad.length ? ' (not: ' + hbad.join(', ') + ')' : ''}`);
+  }
+  {
+    // Paramount+'s rows, asked for at once as its own app asks for them (lib/paramount-home.js).
+    const ph = await import('../lib/paramount-home.js');
+    const vm = await import('node:vm');
+    const P = 'https://wwwimage-us.pplusstatic.com/thumbnails/photos/w370-q80/pplcrn/2026/01/';
+    const answers = {
+      '/carousels/homepage/configurator/rg/': { result: [{ token: 'a/b+c', title: 'Your Picks', orientation: 'portrait', model: 'showMovieHybrid' },
+        { token: 't2', title: 'Keep Watching', orientation: 'landscape', model: 'keepWatching' }, { token: 't3', title: 'Merry', model: 'promotion' }, { token: 't4', title: 'On Now', model: 'onnow' }] },
+      '/carousels/homepage/configItems/rg/a%2Fb%2Bc/offset/0/limit/50/': { result: { total: 60, data: [
+        { title: 'A Film', href: '/movies/video/ABC123def/', thumb: P + 'film.jpg?format=webp' }, { title: 'A Show', href: '/shows/a-show/', thumb: P + 'show.jpg' },
+        { title: 'A Collection', href: '/collections/x/', thumb: P + 'c.jpg' }, { title: 'Elsewhere', href: 'https://evil.example/shows/x/', thumb: P + 'e.jpg' },
+        { title: 'No Picture', href: '/shows/no-pic/', thumb: 'https://evil.example/x.jpg' }] } },
+      '/carousels/homepage/configItems/rg/a%2Fb%2Bc/offset/50/limit/50/': { result: { data: [{ title: 'Later Film', href: '/movies/video/XYZ789abc/', thumb: P + 'later.jpg' }] } },
+      '/carousels/homepage/configItems/rg/t2/offset/0/limit/50/': { result: { total: 1, data: [{ title: 'Ep 3', showSeriesTitle: 'A Show', href: '/shows/video/EP3abcdef/', thumb: 'https://wwwimage-us.pplusstatic.com/thumbnails/photos/w400-q80/x/ep.jpg' }] } },
+      '/carousels/collections/configItems/rg/m1/offset/0/limit/50/': { result: { total: 1, data: [{ title: 'Another Film', href: '/movies/video/QQQ111aaa/', thumb: P + 'm.jpg' }] } },
+    };
+    const run = async (pathname, extra = {}) => {
+      const asked = [];
+      const fetch = async (u) => { asked.push(u); const j = answers[u]; return { ok: !!j, json: async () => j }; };
+      const raw = await vm.runInNewContext(ph.READ_JS, { fetch, location: { pathname }, document: { scripts: [] }, encodeURIComponent, decodeURIComponent, JSON, Promise, Math, Number, String, Array, ...extra });
+      return { raw, asked };
+    };
+    const { raw, asked } = await run('/home/');
+    const h = ph.homeOf(raw);
+    check(h && h.rows.length === 2 && h.rows[0].title === 'Your Picks' && h.rows[0].shape === 'poster' && h.rows[0].items.map(t => t.id).join('|') === '/movies/video/ABC123def/|/shows/a-show/|/movies/video/XYZ789abc/'
+      && h.rows[0].items[0].kind === 'movie' && h.rows[0].items[1].kind === 'show' && h.rows[0].items[0].art === P.replace('w370', 'w400') + 'film.jpg?format=webp'
+      && h.rows[1].shape === 'wide' && h.rows[1].items[0].title === 'A Show' && h.rows[1].items[0].art.includes('/w800-q80/') && !asked.some(u => /t3|t4/.test(u)),
+      'paramount+: home reads as its rows at once (a long row’s later titles too), posters or wide as it draws them; promotions, live channels, collections and other sites’ links and pictures dropped');
+    const script = { textContent: "\n    var collectionConfig = [{\"token\":\"m1\",\"title\":\"Action+%26+Adventure\",\"orientation\":\"portrait\",\"model\":\"showMovieHybrid\"}];\n    var x = 1;" };
+    const m = ph.homeOf((await run('/movies/', { document: { scripts: [script] } })).raw);
+    check(m && m.rows.length === 1 && m.rows[0].title === 'Action & Adventure' && m.rows[0].items[0].id === '/movies/video/QQQ111aaa/' && (await run('/account/')).raw === null,
+      'paramount+: another page reads its rows from where the page writes them; a page with none reads as nothing');
+    check(ph.pic(P + 'x.png', 1920) === P.replace('w370', 'w1920') + 'x.png?format=webp' && ph.pic('https://wwwimage-us.pplusstatic.com.evil.example/thumbnails/photos/w1-q80/x.jpg', 400) === '' && ph.pic('http://wwwimage-us.pplusstatic.com/thumbnails/photos/w1-q80/x.jpg', 400) === ''
+      && ph.linkOf('/shows/x/') === '/shows/x/' && ph.linkOf('/shows/video/') === '' && ph.linkOf('/brands/cbs/') === '' && ph.homeOf('not json') === null && ph.homeOf({ rows: [] }).rows.length === 0,
+      'paramount+: pictures only from its own picture server over https; a title only by its own page’s address');
+    let sound = true; try { new Function('return ' + ph.READ_JS); } catch { sound = false; }
+    check(sound, 'paramount+: what it runs inside Paramount+’s page is sound JavaScript');
+  }
+  {
+    // Hulu's hub pages, asked for with every row filled at once (lib/hulu-home.js).
+    const hu = await import('../lib/hulu-home.js');
+    const vm = await import('node:vm');
+    const id = (n) => `0000000${n}-aaaa-bbbb-cccc-dddddddddddd`.slice(-36);
+    const art = (n, k) => ({ image: { path: `https://img${n % 5 || ''}.hulu.com/user/v3/artwork/${id(n)}?base_image_bucket_name=image_manager&base_image=${k}-${n}` } });
+    const view = (n, name, kind = 'series') => ({ _type: 'view', metrics_info: { target_type: kind, target_id: kind === 'network' ? 'net-1' : id(n), target_name: name },
+      visuals: { headline: name, body: `About ${name}.`, artwork: { horizontal: art(n, 'h'), horizontal_tile: art(n, 'ht'), vertical_tile: art(n, 'vt'), horizontal_title: art(n, 'logo') } } });
+    const hub = { components: [
+      { _type: 'collection', name: 'Spotlight', theme: 'high_responsive_video', items: [view(1, 'A Film', 'movie')] },
+      { _type: 'collection', name: 'TV for You', theme: 'standard_horizontal_promptless', items: [view(2, 'A Series'), view(3, 'A Network', 'network'), view(2, 'A Series'), view(4, 'Another Film', 'movie')] },
+      { _type: 'collection', name: 'Networks for You', theme: 'circle_logos', items: [view(5, 'Logo', 'network')] },
+      { _type: 'collection', name: 'Top Searches', theme: 'medium_vertical', items: [view(6, 'Tall One')] },
+      { _type: 'collection', name: 'Empty', theme: 'standard_horizontal', items: [] }] };
+    const run = (pathname) => { const asked = []; const fetch = async (u, o) => { asked.push([u, o && o.credentials]); return { ok: true, json: async () => hub }; }; return vm.runInNewContext(hu.READ_JS, { fetch, location: { pathname }, JSON }).then(raw => ({ raw, asked })); };
+    const { raw, asked } = await run('/hub/home');
+    const h = hu.homeOf(raw);
+    check(asked.length === 1 && asked[0][0].startsWith('https://discover.hulu.com/content/v5/view_hubs/home?') && asked[0][1] === 'include' && (await run('/my-stuff')).raw === null,
+      'hulu: a hub page is asked for once, of its own catalogue service; a page that isn’t a hub (My Stuff) reads as nothing');
+    check(h && h.hero.length === 1 && h.hero[0].id === `/movie/${id(1)}` && h.hero[0].about === 'About A Film.' && h.hero[0].art.includes('base_image=h-1') && h.hero[0].logo.includes('base_image=logo-1')
+      && decodeURIComponent(h.hero[0].art.split('operations=')[1]) === '[{"resize":"1920x1920|max"},{"format":"webp"}]' && decodeURIComponent(h.hero[0].logo.split('operations=')[1]).includes('"trim"')
+      && h.rows.map(r => `${r.title}:${r.shape}:${r.items.length}`).join('|') === 'TV for You:wide:2|Top Searches:wide:1'
+      && h.rows[0].items.map(t => t.id).join('|') === `/series/${id(2)}|/movie/${id(4)}` && h.rows[0].items[1].kind === 'movie' && h.rows[0].items[0].art.includes('base_image=ht-2') && h.rows[1].items[0].art.includes('base_image=ht-6'),
+      'hulu: its banner rows as the hero, its rows of series and films (networks and repeats dropped) as tiles, in the sizes its picture servers make in time');
+    const p = hu.pic(`https://img2.hulu.com/user/v3/editorial/${id(9)}?base_image_bucket_name=vogue&base_image=slide_1_program.tile&x=1`, 480);
+    check(p.startsWith(`https://img2.hulu.com/user/v3/editorial/${id(9)}?base_image_bucket_name=vogue&base_image=slide_1_program.tile&operations=`) && decodeURIComponent(p.split('operations=')[1]) === '[{"resize":"600x600|max"},{"format":"webp"}]'
+      && hu.pic(`https://img.hulu.com.evil.example/user/v3/artwork/${id(1)}?base_image_bucket_name=a&base_image=b`, 400) === '' && hu.pic(`http://img.hulu.com/user/v3/artwork/${id(1)}?base_image_bucket_name=a&base_image=b`, 400) === ''
+      && hu.linkOf('series', id(1)) === `/series/${id(1)}` && hu.linkOf('network', id(1)) === '' && hu.linkOf('movie', '../x') === '' && hu.homeOf('not json') === null && hu.homeOf({ rows: [] }).rows.length === 0,
+      'hulu: pictures only from its own picture servers over https, sized as its pages ask; a title only by its own page’s address');
+    let sound = true; try { new Function('return ' + hu.READ_JS); } catch { sound = false; }
+    check(sound, 'hulu: what it runs inside Hulu’s page is sound JavaScript');
+  }
+  const down = nf.inputOf({ t: 'down', x: 99999, y: -5 }), key = nf.inputOf({ t: 'key', k: 'Enter' });
+  check(down[0][0] === 'Input.dispatchMouseEvent' && down[0][1].x === 1279 && down[0][1].y === 0 && key.length === 3 && key[0][1].windowsVirtualKeyCode === 13 && nf.inputOf({ t: 'text', s: 'a' })[0][1].text === 'a'
+    && nf.inputOf({ t: 'text', s: 'x'.repeat(201) }).length === 0 && nf.inputOf({ t: 'key', k: 'F12' }).length === 0 && nf.inputOf({ t: 'run', js: 'alert(1)' }).length === 0 && nf.inputOf(null).length === 0,
+    'netflix: a viewer can tap, type and press a few keys, kept inside the screen; nothing else it sends does anything');
+  const lic = await import('../tools/licence-check.mjs');
+  const lockOf = (license, dev) => ({ packages: { '': {}, 'node_modules/a': { license, dev } } });
+  check(lic.refused(lockOf('MIT')).length === 0 && lic.refused(lockOf('(Apache-2.0 AND BSD-3-Clause)')).length === 0 && lic.refused(lockOf('GPL-3.0'))[0].name === 'a' && lic.refused(lockOf('(MIT OR GPL-3.0)')).length === 1 && lic.refused(lockOf(undefined))[0].licence === 'none stated' && lic.refused(lockOf('GPL-3.0', true)).length === 0,
+    'licences: a dependency is accepted only when every licence it names is on the list (a tool used only in development is not looked at)');
+  const gfn = await import('../lib/games/gfn.js');
+  const z = gfn.zoneOf({ requestStatus: { serverId: 'NP-CHI-04' }, metaData: [{ key: 'local-region', value: 'Illinois (USA)' }, { key: 'gfn-regions', value: 'Illinois (USA),Texas (USA),Elsewhere' },
+    { key: 'Illinois (USA)', value: 'https://us-central.cloudmatchbeta.nvidiagrid.net' }, { key: 'Texas (USA)', value: 'https://us-south.cloudmatchbeta.nvidiagrid.net' }, { key: 'Elsewhere', value: 'https://evil.example.com' }] });
+  check(z.id === 'NP-CHI-04' && z.region === 'Illinois (USA)' && z.regions.length === 2 && z.regions[1].url === 'https://us-south.cloudmatchbeta.nvidiagrid.net' && gfn.zoneOf({}).regions.length === 0,
+    'geforce now: the nearest zone and each region’s address are read, and only NVIDIA’s own addresses are kept');
+  const item = { id: 'app-1', title: 'A Game', images: { TV_BANNER: 'https://img.nvidiagrid.net/apps/x/TV.jpg', GAME_BOX_ART: 'https://example.com/steal.jpg' }, gfn: { minimumMembershipTierLabel: 'Free', playabilityState: 'PLAYABLE' },
+    variants: [{ id: '111', appStore: 'EPIC', gfn: { status: 'AVAILABLE', library: { status: 'NOT_OWNED' } } }, { id: '222', appStore: 'STEAM', gfn: { status: 'AVAILABLE', library: { status: 'MANUAL', selected: true } } }] };
+  const g = gfn.gameOf(item), none = gfn.gameOf({ ...item, variants: item.variants.slice(0, 1) });
+  {
+    const was = gfn.gameOf({ ...item, images: { ...item.images, HERO_IMAGE: 'https://img.nvidiagrid.net/apps/x/HERO.jpg', GAME_LOGO: 'https://img.nvidiagrid.net/apps/x/LOGO.png' },
+      variants: [{ id: '111', appStore: 'EPIC', gfn: { status: 'AVAILABLE', library: { status: 'NOT_OWNED', lastPlayedDate: '2030-01-01T00:00:00.000' } } }, { id: '222', appStore: 'STEAM', gfn: { status: 'AVAILABLE', library: { status: 'MANUAL', selected: true, lastPlayedDate: '2026-12-05T00:25:36.000' } } }] });
+    check(was.played === Date.UTC(2026, 11, 5, 0, 25, 36) && was.hero.endsWith('/HERO.jpg') && was.logo.endsWith('/LOGO.png') && g.played === 0 && g.hero === '' && g.logo === '',
+      `geforce now: when the account last played its own copy, and the game’s plain picture and logo (${new Date(was.played).toISOString()})`);
+  }
+  check(g.id === '222' && g.store === 'Steam' && g.owned && g.available && g.art.endsWith('/TV.jpg') && g.poster === '' && none.id === '111' && !none.owned && gfn.gameOf({ title: 'No copies', variants: [] }) === null,
+    'geforce now: a game is started as the copy the account owns, and its pictures come from NVIDIA’s picture server only');
+  const m = gfn.membershipOf({ membershipTier: 'Free', remainingTimeInMinutes: 5400, totalTimeInMinutes: 6000 });
+  check(m.tier === 'Free' && m.minutesLeft === 5400 && m.minutesAll === 6000 && gfn.membershipOf({}).minutesLeft === null && gfn.claims('a.' + Buffer.from('{"sub":"u1","exp":5}').toString('base64url') + '.c').sub === 'u1' && !gfn.claims('junk').sub,
+    'geforce now: the membership and the time left are read, and a token’s owner');
+  check(friendAllowed('POST', '/api/health') && !friendAllowed('GET', '/api/diag'), 'friends: their car may say how a playback went, and they still can’t read Diagnostics');
+  // A session's answer, as the service gave it for a real one in the queue (2026-12-01).
+  const queued = gfn.sessionOf({ requestStatus: { statusCode: 1, statusDescription: 'SUCCESS_STATUS' }, session: { sessionId: 'cc09f5d4-97fa', status: 1, gpuType: '', sessionAds: null, sessionAdsRequired: false,
+    seatSetupInfo: { queuePosition: 45, seatSetupStep: 1, seatSetupEta: 30000 }, sessionControlInfo: { ip: 'np-nwk-03.cloudmatchbeta.nvidiagrid.net', port: 443, usage: 10 },
+    connectionInfo: [{ ip: null, resourcePath: null, usage: 14, port: 322 }, { ip: null, resourcePath: null, usage: 14, port: 48322 }] } });
+  check(queued.id === 'cc09f5d4-97fa' && queued.status === 1 && queued.queue === 45 && queued.etaMs === 30000 && queued.control === 'np-nwk-03.cloudmatchbeta.nvidiagrid.net' && queued.host === '' && queued.media === null && !queued.adsRequired && queued.error === '', 'gfn: a queued session is read (place, wait, its zone)');
+  const rig = gfn.sessionOf({ requestStatus: { statusCode: 1 }, session: { sessionId: 'd9ce', status: 2, gpuType: '3050b / L40G-6', sessionControlInfo: { ip: 'np-chi-04.cloudmatchbeta.nvidiagrid.net' },
+    connectionInfo: [{ ip: null, resourcePath: 'rtsps://66-22-135-140.cloudmatchbeta.nvidiagrid.net:322', usage: 14, port: 322 }, { ip: null, resourcePath: 'rtsps://66-22-135-140.cloudmatchbeta.nvidiagrid.net:48322', usage: 14, port: 48322 }] } });
+  check(rig.control === 'np-chi-04.cloudmatchbeta.nvidiagrid.net' && rig.signalling === 'wss://66-22-135-140.cloudmatchbeta.nvidiagrid.net:443/nvst/' && rig.media.ip === '66.22.135.140' && rig.media.port === 48322, 'gfn: a session with a rig: where to ask, where to connect, where the picture comes from');
+  check(gfn.addressOf(1345682432) === '80.53.124.0' && gfn.addressOf({ value: ['10.0.0.1'] }) === '10.0.0.1' && gfn.addressOf(null) === '' && gfn.sessionOf({ requestStatus: { statusCode: 11, statusDescription: 'NO' } }).error === 'NO', 'gfn: addresses in every form they come in, and a refusal');
+  const ask = gfn.sessionRequest('102343911', 'dev1', { width: 1280, height: 720, fps: 60 }).sessionRequestData;
+  check(ask.appId === 102343911 && ask.clientPlatformName === 'browser' && ask.clientRequestMonitorSettings[0].widthInPixels === 1280 && ask.metaData.some(m => m.key === 'GSStreamerType' && m.value === 'WebRTC') && ask.metaData.some(m => m.key === 'wssignaling' && m.value === '1'), 'gfn: what a session is asked for');
+  check(JSON.stringify(gfn.sizeFor({ height: 1080, fps: 60 })) === '{"width":1920,"height":1080,"fps":60}' && gfn.sizeFor({ height: 720, fps: 30 }).width === 1280 && gfn.sizeFor({ height: 720, fps: 30 }).fps === 30 && gfn.sizeFor({}).height === 1080 && gfn.sizeFor({ height: 999, fps: 240 }).height === 1080 && gfn.sizeFor({ height: 999, fps: 240 }).fps === 60 && gfn.sizeFor({ height: 2160 }).width === 3840, 'gfn: the picture asked for is one of the known sizes (1080p60 unless told)');
+  check(friendAllowed('DELETE', '/api/gfn/session') && friendAllowed('POST', '/api/gfn/session'), 'friends: may start and end their own GeForce NOW game');
+  check(friendAllowed('POST', '/api/gfn/signin') && friendAllowed('GET', '/api/gfn/games') && friendAllowed('POST', '/api/gfn/signout'), 'friends: may sign in to their own GeForce NOW');
+}
+{
+  const { trackLabel } = await import('../lib/probe.js');
+  check(trackLabel('ces', 'Čeština') === 'Czech · Čeština' && trackLabel('ell', 'Ελληνικά') === 'Greek · Ελληνικά' && trackLabel('eng', 'English') === 'English' && trackLabel('dan', 'Dansk') === 'Danish · Dansk',
+    'tracks: a language is named, the ones in the table and any other Node knows (ces, ell), never a bare code');
+  check(trackLabel('xyz', 'Mystery') === 'xyz · Mystery' && trackLabel('und', 'Commentary') === 'Commentary' && trackLabel('', '', 'aac') === 'aac', 'tracks: an unknown code stays as it came; no language, the title or the codec');
+}
+{
+  // Stremio: add-on answers as the protocol gives them (github.com/Stremio/stremio-addon-sdk), personal details left out.
+  const st = await import('../lib/stremio.js');
+  const cinemeta = { id: 'com.linvo.cinemeta', name: 'Cinemeta', resources: ['catalog', 'meta', 'addon_catalog'], types: ['movie', 'series'], idPrefixes: ['tt'],
+    catalogs: [{ type: 'movie', id: 'top', name: 'Popular', extra: [{ name: 'search' }, { name: 'skip' }] }, { type: 'series', id: 'top', name: 'Popular', extra: [{ name: 'genre' }, { name: 'skip' }] },
+      { type: 'movie', id: 'search-only', name: 'Search', extra: [{ name: 'search', isRequired: true }] }] };
+  const torrents = { id: 'x.t', name: 'Some add-on', resources: [{ name: 'stream', types: ['movie', 'series'], idPrefixes: ['tt', 'kitsu'] }], types: [], catalogs: [] };
+  const list = st.addonsOf({ addons: [{ transportUrl: 'https://v3-cinemeta.strem.io/manifest.json', manifest: cinemeta }, { transportUrl: 'https://a.test/conf/manifest.json', manifest: torrents }, { transportUrl: 'not an add-on', manifest: {} }, { manifest: cinemeta }] });
+  check(list.length === 2 && list[0].base === 'https://v3-cinemeta.strem.io' && list[1].base === 'https://a.test/conf' && st.addonsOf(null).length === 0 && st.addonsOf({ addons: 'x' }).length === 0, 'stremio: the add-ons in the person’s order, their addresses without manifest.json; an empty or odd answer is no add-ons');
+  check(st.serves(cinemeta, 'meta', 'series', 'tt0903747') && !st.serves(cinemeta, 'meta', 'series', 'kitsu:1') && !st.serves(cinemeta, 'stream', 'movie', 'tt1') && st.serves(torrents, 'stream', 'series', 'kitsu:1:2') && !st.serves(torrents, 'stream', 'tv', 'tt1'), 'stremio: which add-on answers what (resources, types and id prefixes, its own or each resource’s)');
+  const cats = st.catalogsOf(list);
+  check(cats.length === 3 && cats[0].title === 'Popular Movies' && cats[1].title === 'Popular Series' && cats[0].browse && !cats[2].browse && cats[0].searchable && !cats[1].searchable && cats[2].searchable && cats[0].skip && /^[0-9a-f]{12}$/.test(cats[0].key) && cats[0].key !== cats[1].key, 'stremio: catalogs become rows; one that needs a search only answers searches');
+  const bb = { id: 'tt0903747', type: 'series', name: 'Breaking Bad', releaseInfo: '2008–2013', description: 'A teacher.', genres: ['Drama', 'Crime'], poster: 'https://images.test/p.jpg', background: 'https://images.test/b.jpg', logo: 'https://images.test/l.png', runtime: '49 min',
+    videos: [{ id: 'tt0903747:1:2', season: 1, episode: 2, title: 'Cat’s in the Bag…', released: '2008-01-27T00:00:00.000Z', thumbnail: 'https://images.test/e2.jpg' }, { id: 'tt0903747:1:1', season: 1, episode: 1, title: 'Pilot', released: '2008-01-20T00:00:00.000Z' },
+      { id: 'tt0903747:0:1', season: 0, episode: 1, title: 'Extra', released: '2009-01-01T00:00:00.000Z' }, { id: 'tt0903747:2:1', season: 2, episode: 1, name: 'Seven Thirty-Seven', released: '2009-03-08T00:00:00.000Z' }, { id: 'tt0903747:9:1', season: 9, episode: 1, title: 'Not out yet', released: '2099-01-01T00:00:00.000Z' }] };
+  const show = st.itemOf(bb);
+  check(show.id === 'series|tt0903747' && show.type === 'show' && show.year === 2008 && show.duration === 49 * 60 && show.genres.join() === 'Drama,Crime' && /^\/api\/src\/stremio\/img\?u=https%3A%2F%2Fimages\.test%2Fp\.jpg&s=[\w-]{22}$/.test(show.poster) && show.bg.includes('b.jpg') && show.logo, 'stremio: a title (its id keeps its type, the year, the length, pictures through the server)');
+  const seasons = st.seasonsOf(bb);
+  check(seasons.map(x => x.title).join() === 'Specials,Season 1,Season 2' && seasons[1].id === 'series|tt0903747|#1', 'stremio: seasons from the episodes’ numbers, ones not out yet left out');
+  const eps = st.episodesOf(bb, 1);
+  check(eps.map(e => e.index).join() === '1,2' && eps[0].id === 'series|tt0903747|tt0903747:1:1' && eps[0].showId === 'series|tt0903747' && eps[0].grandparent === 'Breaking Bad' && eps[1].thumb.includes('e2.jpg') && st.episodesOf(bb, 2)[0].title === 'Seven Thirty-Seven', 'stremio: a season’s episodes in order, each knowing its show');
+  check(st.seasonsOf({ id: 'c', type: 'channel', name: 'C', videos: [{ id: 'v1', title: 'One' }] }) === null && st.episodesOf({ id: 'c', type: 'channel', name: 'C', videos: [{ id: 'v1', title: 'One' }] }, null).length === 1, 'stremio: videos without seasons are listed as they are');
+  const p = st.parseId('series|tt0903747|tt0903747:1:2'), ps = st.parseId('series|tt0903747|#2'), pm = st.parseId('movie|tt1254207');
+  let refused = 0; for (const bad of ['', 'movie', 'Movie|tt1', '../x|y', `movie|${'x'.repeat(400)}`]) { try { st.parseId(bad); } catch { refused++; } }
+  check(p.videoId === 'tt0903747:1:2' && p.season === null && ps.season === 2 && ps.videoId === null && pm.metaId === 'tt1254207' && !pm.videoId && refused === 5, 'stremio: item ids (title, season, episode) are read, and odd ones refused');
+  const tor = st.streamOf({ name: 'Add-on\n1080p', title: 'Name.1080p\n💾 2 GB', infoHash: 'DD8255ECDC7CA55FB0BBF81323D87062DB1F6D1C', fileIdx: 2, sources: ['tracker:udp://t.test:1337/announce', 'dht:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c', 'file:///etc/passwd'], behaviorHints: { bingeGroup: 'x-1080p', filename: 'a.mkv' } }, 'Some add-on');
+  check(tor.how === 'torrent' && tor.infoHash === 'dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c' && tor.fileIdx === 2 && tor.trackers.length === 2 && tor.name === 'Add-on 1080p' && tor.lines.join('|') === 'Name.1080p|💾 2 GB' && tor.group === 'x-1080p', 'stremio: a torrent stream (its hash, file, trackers as Stremio passes them, nothing else)');
+  const web = st.streamOf({ url: 'https://cdn.test/a.mp4', behaviorHints: { proxyHeaders: { request: { 'User-Agent': 'x', 'Bad\r\nHeader': 'y', Referer: 'a\r\nb' } } } }, 'A');
+  const mag = st.streamOf({ url: 'magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=x' }, 'A');
+  check(web.how === 'url' && web.headers === 'User-Agent: x\r\n' && st.streamOf({ ytId: 'aqz-KE-bpKQ' }, 'A').how === 'youtube' && mag.how === 'torrent' && mag.fileIdx === -1 && st.streamOf({ externalUrl: 'https://x.test' }, 'A').how === null && st.streamOf({ url: 'file:///etc/passwd' }, 'A').how === null && st.streamOf(null, 'A') === null, 'stremio: web, YouTube and magnet streams; headers without line breaks; files and other apps can’t play');
+  const pl = [{ key: 'a', playable: false, group: 'g' }, { key: 'b', playable: true, group: 'h' }, { key: 'c', playable: true, group: 'g' }];
+  check(st.pick(pl).key === 'b' && st.pick(pl, { group: 'g' }).key === 'c' && st.pick(pl, { chosen: 'b', group: 'g' }).key === 'b' && st.pick(pl, { chosen: 'a' }).key === 'b' && st.pick([]) === null, 'stremio: which stream plays: the chosen one, else the add-on and group played last, else the first that can');
+  const relink = [{ key: 'u:new1', playable: true, addon: 'L', name: 'L', lines: ['720p'], group: 'g' }, { key: 'u:new2', playable: true, addon: 'L', name: 'L', lines: ['1080p'] }];
+  check(st.pick(relink, { chosen: 'u:old', like: { addon: 'L', name: 'L', lines: '1080p' }, group: 'g' }).key === 'u:new2' && st.pick(relink, { chosen: 'u:new1', like: { addon: 'L', name: 'L', lines: '1080p' } }).key === 'u:new1'
+    && st.pick(relink, { like: { addon: 'L', name: 'L', lines: '4K' }, group: 'g' }).key === 'u:new1',
+    'stremio: a stream whose link was refused is found again by its add-on, name and lines when its new link has a new key; a choice still there comes first, and one not found falls back as before');
+  const at = st.addressOf(tor, 'http://192.168.1.5:11470');
+  check(at.url === 'http://192.168.1.5:11470/dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c/2?tr=tracker%3Audp%3A%2F%2Ft.test%3A1337%2Fannounce&tr=dht%3Add8255ecdc7ca55fb0bbf81323d87062db1f6d1c'
+    && st.addressOf({ how: 'url', url: 'http://127.0.0.1:11470/abc/0', headers: '' }, 'http://192.168.1.5:11470').url === 'http://192.168.1.5:11470/abc/0' && st.addressOf(web, '').url === 'https://cdn.test/a.mp4', 'stremio: a torrent plays from the owner’s streaming server; the server’s own local address points there too');
+  let noServer = ''; try { st.addressOf(tor, ''); } catch (e) { noServer = e.code; }
+  check(noServer === 'NO_STREAM_SERVER', 'stremio: a torrent with no streaming server says where to add one');
+  check(st.isLocalHost('localhost') && st.isLocalHost('192.168.1.5') && st.isLocalHost('10.0.0.1') && st.isLocalHost('nas.local') && st.isLocalHost('[::1]') && st.isLocalHost('stremio') && !st.isLocalHost('v3-cinemeta.strem.io') && !st.isLocalHost('8.8.8.8')
+    && st.webUrl('http://192.168.1.5/x') === null && st.webUrl('http://192.168.1.5/x', { lan: true }) === 'http://192.168.1.5/x' && st.webUrl('ftp://a.test/x') === null && st.webUrl('https://u:p@a.test/') === null, 'stremio: add-on addresses: the internet only, the home network for the owner, web addresses only');
+  const lib = [{ _id: 'tt1', type: 'movie', removed: false, temp: false, state: { timeOffset: 100, lastWatched: '2026-12-01T00:00:00Z' } }, { _id: 'tt2', type: 'series', removed: true, temp: true, state: { timeOffset: 5, lastWatched: '2026-12-02T00:00:00Z' } },
+    { _id: 'tt3', type: 'movie', removed: true, temp: false, state: { timeOffset: 50 } }, { _id: 'tt4', type: 'movie', removed: false, temp: false, state: { timeOffset: 0 } }, { _id: 'x', type: 'other', removed: false, state: { timeOffset: 9 } }];
+  check(st.continueOf(lib).map(x => x._id).join() === 'tt2,tt1' && st.continueOf([]).length === 0, 'stremio: Continue is what was left partway and not taken out of the library, latest first (Stremio’s own rule)');
+  const now = new Date('2026-12-03T10:00:00Z');
+  const fresh = st.progressed(null, { meta: { id: 'tt0903747', type: 'series', name: 'Breaking Bad', poster: 'https://p.test/x.jpg' }, videoId: 'tt0903747:1:2', timeSec: 125.4, durationSec: 2900, now });
+  const kept = st.progressed({ ...fresh, removed: false, temp: false, name: 'Mine', state: { ...fresh.state, timesWatched: 1 } }, { meta: { id: 'tt0903747', type: 'series' }, videoId: 'tt0903747:1:3', timeSec: 2800, durationSec: 2900, now, finished: true });
+  check(fresh._id === 'tt0903747' && fresh.removed && fresh.temp && fresh.state.timeOffset === 125400 && fresh.state.duration === 2900000 && fresh.state.video_id === 'tt0903747:1:2' && fresh._mtime === now.toISOString()
+    && kept.name === 'Mine' && !kept.removed && kept.state.timeOffset === 0 && kept.state.timesWatched === 2 && kept.state.flaggedWatched === 0 && kept.state.video_id === 'tt0903747:1:3', 'stremio: progress as Stremio’s apps write it; an item already there keeps everything else, a finished one starts over next time');
+  check(friendAllowed('POST', '/api/stremio/signin') && friendAllowed('GET', '/api/stremio/signin') && friendAllowed('POST', '/api/stremio/signout') && friendAllowed('GET', '/api/stremio/streams/movie%7Ctt1') && friendAllowed('POST', '/api/stremio/stream')
+    && !friendAllowed('POST', '/api/stremio/server') && !friendAllowed('GET', '/api/stremio/server'), 'friends: they sign in to their own Stremio and choose streams; the streaming server is the owner’s');
+}
+// YouTube TV (lib/youtubetv.js): its answers read as TesFlix's. The answers here are made up in the shape YouTube TV sends.
+{
+  const tv = await import('../lib/youtubetv.js');
+  const page = '<script src="/s/_/ytvlr/_/js/k=x/m=base"></script>{"INNERTUBE_CLIENT_NAME":"TVHTML5_UNPLUGGED","INNERTUBE_CLIENT_VERSION":"7.20261202.14.00","INNERTUBE_CONTEXT_CLIENT_NAME":65}';
+  const id = tv.identityOf(page, 'x={clientId:"123-abc.apps.googleusercontent.com",yb:"s3cr3t-value"}');
+  check(id && id.id === '123-abc.apps.googleusercontent.com' && id.secret === 's3cr3t-value' && id.name === 'TVHTML5_UNPLUGGED' && id.num === '65' && tv.scriptOf(page) === 'https://www.youtube.com/s/_/ytvlr/_/js/k=x/m=base'
+    && tv.identityOf('<html>', 'nothing') === null && tv.scriptOf('<script src="https://elsewhere.test/m=base">') === '', 'youtube tv: the app’s identity is read from its own page and script, and only from YouTube’s address');
+  const air = (t, b, e, more = {}) => ({ epgAiringRenderer: { beginTimeMs: String(b), endTimeMs: String(e), primaryText: { simpleText: t }, infoPanel: { epgInfoPanelRenderer: { thumbnail: { thumbnails: [{ url: '//yt3.ggpht.com/pic=x' }] }, tertiaryContainer: { unpluggedBadgedTextRenderer: { items: [{ unpluggedTextRenderer: { text: { simpleText: 'Football • Sports' } } }] } } } }, ...more } });
+  const row = (name, sid, airings, vid) => ({ epgRowRenderer: { stationId: sid, station: { epgStationRenderer: { name: { simpleText: name }, stationId: sid, icon: { thumbnails: [{ url: '//yt3.ggpht.com/logo=x' }] }, secondaryIcon: { thumbnails: [{ url: 'https://evil.test/x.png' }] } } }, navigationEndpoint: { watchEndpoint: { videoId: vid } }, airings } });
+  const T = 1796600000000, H = 3600e3;
+  const answer = (later) => ({ contents: { epgRenderer: { headerRenderer: { epgPaginationRenderer: { contents: [] } }, paginationRenderer: { epgPaginationRenderer: { beginTimeMs: String(T), endTimeMs: String(T + 24 * H), contents: [
+    row('One', 'UCone', [air('The Game', T - H, T + H, { navigationEndpoint: { watchEndpoint: { videoId: 'abcDEF12345' } } }), air('After', T + H, T + 2 * H, later), air('Next week', T + 30 * H, T + 31 * H, later)], 'abcDEF12345'),
+    row('', 'UCtwo', [air('Untitled channel', T, T + H)], 'bad id!'), { epgRowRenderer: { stationId: 'UCnone', airings: [] } }] } } } } });
+  const g = tv.guideOf(answer({ navigationEndpoint: { browseEndpoint: { browseId: 'UCshow' } } }));
+  check(g.rows.length === 2 && g.begin === T && g.rows[0].id === 'UCone' && g.rows[0].name === 'One' && g.rows[0].logo === 'https://yt3.ggpht.com/logo=x' && g.rows[0].mark === '' && g.rows[0].play === 'abcDEF12345'
+    && g.rows[0].airs.length === 3 && g.rows[0].airs[0].kind === 'Football • Sports' && g.rows[0].airs[0].play === 'abcDEF12345' && g.rows[0].airs[1].play === '' && g.rows[0].airs[0].pic === 'https://yt3.ggpht.com/pic=x' && g.rows[1].play === '', 'youtube tv: the guide’s channels and programmes, a picture only from Google’s own hosts, nothing odd taken as a video');
+  const d = tv.dayOf(g, T);
+  check(d.rows[0].airs.length === 2 && d.end === T + 24 * H && tv.dayOf(g, T + 48 * H).rows.length === 0, '…and a day’s answer is cut to that day');
+  {
+    // Next up in the player: the airing after the one on, from the channel's own airings in any order.
+    const airs = g.rows[0].airs, n1 = tv.nextAiring(airs, airs[0]), n2 = tv.nextAiring([...airs].reverse(), airs[1]);
+    check(n1 && n1.t === 'After' && n1.b === T + H && n1.e === T + 2 * H && n2 && n2.t === 'Next week' && tv.nextAiring(airs, airs[2]) === null
+      && tv.nextAiring([airs[0], { t: 'Broken', b: T + H, e: T + H }], airs[0]) === null && tv.nextAiring(null, airs[0]) === null, 'youtube tv: Next up is the channel’s following airing, {t, b, e}, and nothing after the last or from a broken one');
+  }
+  const offer = { navigationEndpoint: { unpluggedInitiateInlinePurchaseCommand: {} } }, plays = { navigationEndpoint: { watchEndpoint: { videoId: 'abcDEF12345' } } };
+  const lineup = (n, locked) => ({ contents: { epgRenderer: { paginationRenderer: { epgPaginationRenderer: { beginTimeMs: String(T), endTimeMs: String(T + H), contents: Array.from({ length: n }, (_, i) => row('Ch' + i, 'UC' + i, [air('On now', T, T + H, i < locked ? offer : plays)], 'abcDEF12345')) } } } } });
+  check(tv.hasPlan(lineup(10, 1)) === true && tv.hasPlan(lineup(10, 4)) === false && tv.hasPlan({}) === false && tv.guideOf({}).rows.length === 0 && tv.guideOf(lineup(2, 1)).rows[0].airs[0].locked === true && !tv.guideOf(lineup(2, 1)).rows[1].airs[0].locked, '…a channel the membership doesn’t include is locked, and an account with many of them has no plan');
+  const home = tv.homeOf({ contents: { sectionListRenderer: { contents: [{ unpluggedHomeShelfRenderer: { primaryText: { runs: [{ text: 'Top picks for you' }] }, content: { horizontalListRenderer: { items: [
+    { unpluggedGridVideoRenderer: { primaryText: { simpleText: 'Home Team' }, primaryTextSecondLine: { simpleText: 'Away Team' }, secondaryText: { simpleText: 'One • 7:20 PM' }, startTimeSeconds: '1796600000', endTimeSeconds: '1796607200', badge: { unpluggedTextBadgeRenderer: { type: 'LIVE' } }, navigationEndpoint: { watchEndpoint: { videoId: 'abcDEF12345' } }, thumbnail: { thumbnails: [{ url: '//yt3.ggpht.com/a' }] } } }, { unpluggedGridVideoRenderer: {} }] } } } }, { unpluggedHomeShelfRenderer: { primaryText: { simpleText: 'Empty' }, content: {} } }] } } });
+  check(home.length === 1 && home[0].title === 'Top picks for you' && home[0].items.length === 1 && home[0].items[0].t === 'Home Team · Away Team' && home[0].items[0].live && home[0].items[0].b === 1796600000000 && home[0].items[0].play === 'abcDEF12345' && tv.homeOf({}).length === 0, 'youtube tv: Home’s shelves, an empty one left out');
+  const lib = tv.libraryOf({ contents: { x: [{ unpluggedBrowseItemRenderer: { primaryText: { simpleText: 'A Film' }, secondaryText: { simpleText: '2000 • PG-13' }, contentType: 'MOVIE', navigationEndpoint: { browseEndpoint: { browseId: 'UCfilm0001' } } } }] } });
+  const none = tv.libraryOf({ contents: { sectionListRenderer: { contents: [{ unpluggedEmptyStateRenderer: { primaryText: { runs: [{ text: 'Record as much as you want' }] } } }] } } });
+  check(lib.items.length === 1 && lib.items[0].t === 'A Film' && lib.items[0].kind === 'MOVIE' && lib.items[0].id === 'UCfilm0001' && none.items.length === 0 && none.empty === 'Record as much as you want', 'youtube tv: the library, and its own words when there is nothing in it');
+  check(tv.nameOf({ a: [{ accountName: { simpleText: 'Jamie R.' } }] }) === 'Jamie R.' && tv.nameOf({ x: 'jamie@example.com' }) === 'jamie@example.com' && tv.nameOf({}) === '', 'youtube tv: whose account it is');
+  const chip = (title, p, id = 'FEunplugged_chips') => ({ unpluggedChipRenderer: { chipId: p, title: { simpleText: title }, navigationEndpoint: { browseEndpoint: { browseId: id, params: p } } } });
+  const chips = tv.chipsOf({ a: { items: [chip('Sports', 'abc123%3D'), chip('Sports', 'abc123%3D'), chip('News', 'def-456'), chip('Elsewhere', 'zzz', 'FEsomething_else'), chip('Odd', 'has spaces')] } });
+  check(chips.length === 2 && chips[0].title === 'Sports' && chips[0].p === 'abc123%3D' && chips[1].title === 'News' && tv.chipsOf({}).length === 0 && friendAllowed('GET', '/api/ytv/category'), 'youtube tv: its own categories, each once, and only ones that lead to a category page');
+  const play = await import('../lib/ytvplay.js');
+  check(play.mayOpen('https://www.youtube.com/tv/upg', true) && play.mayOpen('https://accounts.google.com/x', true) && !play.mayOpen('https://example.com/', true) && !play.mayOpen('http://tv.youtube.com/', true) && !play.mayOpen('https://google.com.evil.test/', true)
+    && play.mayOpen('https://cdn.example.com/x.js', false) && !play.mayOpen('http://192.168.1.10/admin', false) && !play.mayOpen('http://localhost:8080/', false), 'youtube tv: its tab may show only Google’s and YouTube’s own pages, and nothing inside them from the server’s own network');
+  const idf = play.identityFor({ refresh: 'r'.repeat(40), gaia: '123456789012345678901' });
+  check(idf && idf.used.data.identityType === 'CORE_ID' && idf.used.data.identityCredentials.refreshToken.length === 40 && idf.all.data['123456789012345678901'].effectiveObfuscatedGaiaId === '123456789012345678901'
+    && play.identityFor({ refresh: 'short', gaia: '123456789012345678901' }) === null && play.identityFor({ refresh: 'r'.repeat(40), gaia: 'abc' }) === null && play.identityFor(null) === null
+    && tv.gaiaOf({ a: [{ obfuscatedGaiaId: '111111111111111111111' }, { isSelected: true, obfuscatedGaiaId: '222222222222222222222' }] }) === '222222222222222222222' && tv.gaiaOf({ x: { obfuscatedGaiaId: '333333333333333333333' } }) === '333333333333333333333' && tv.gaiaOf({}) === '', 'youtube tv: the sign-in its own app is handed, made from the code sign-in, and only from a whole one');
+  const w = play.watchOf(JSON.stringify({ watch: true, has: true, playing: true, t: '12.5', w: 1920, h: 1080, shown: { n: 100, d: 2 } }));
+  check(w.has && w.playing && w.t === 12.5 && w.h === 1080 && w.shown.d === 2 && !w.out && play.watchOf(JSON.stringify({ out: true })).out && play.watchOf('').has === false, 'youtube tv: what its player says, checked');
+  { const r = play.reachOf(JSON.stringify({ cur: 7857014, start: 7857008, end: 7857113 })); check(r.behind === 99 && r.back === 105 && play.reachOf('') === null && play.reachOf('{"end":0}') === null && play.reachOf(JSON.stringify({ cur: 120, start: 0, end: 100 })).behind === 0, 'youtube tv: how far behind live a channel is and how far back it goes, from its own player; nothing when the player can’t be asked'); }
+  let sound = true; for (const [k, src] of Object.entries(play.SCRIPTS)) { try { new Function(`return ${src}`); } catch (e) { sound = false; console.log('     ', k, e.message); } }
+  check(sound && friendAllowed('POST', '/api/ytv/open') && friendAllowed('GET', '/api/ytv/play') && friendAllowed('POST', '/api/ytv/leave') && friendAllowed('GET', '/api/stream/ytv/abcDEF12345'), 'youtube tv: what runs in its page is sound JavaScript, and a friend plays their own');
+  const sell = { unpluggedGridVideoRenderer: { primaryText: { simpleText: 'An add-on' }, navigationEndpoint: { unpluggedGetSidesheetCommand: {} } } };
+  check(tv.homeOf({ contents: { sectionListRenderer: { contents: [{ unpluggedHomeShelfRenderer: { primaryText: { simpleText: 'Add to membership' }, content: { horizontalListRenderer: { items: [sell, sell] } } } }] } } }).length === 0, 'youtube tv: a shelf of things to buy is left out of Home');
+  check(friendAllowed('POST', '/api/ytv/signin') && friendAllowed('GET', '/api/ytv/guide') && friendAllowed('POST', '/api/ytv/signout') && !friendAllowed('POST', '/api/ytv/guide'), 'friends: they sign in to their own YouTube TV');
+}
+
+// Netflix, Prime Video and Apple TV for a phone remote (lib/relayed.js): their pages as rows, their pictures through our address
+{
+  const rl = await import('../lib/relayed.js');
+  const amz = 'https://m.media-amazon.com/images/S/pv-target-images/abc._SX640_.jpg', mz = 'https://is1-ssl.mzstatic.com/image/thumb/x/600x338sr.webp';
+  check(rl.picAt('prime', amz) === amz && rl.picAt('appletv', mz) === mz && rl.picAt('netflix', 'https://occ-0-1.nflxso.net/a.jpg') !== ''
+    && rl.picAt('prime', mz) === '' && rl.picAt('prime', 'http://m.media-amazon.com/a.jpg') === '' && rl.picAt('prime', 'https://m.media-amazon.com:8443/a.jpg') === '' && rl.picAt('prime', 'https://evil.example/m.media-amazon.com') === ''
+    && rl.picAt('appletv', 'https://user:pw@is1-ssl.mzstatic.com/a.jpg') === '' && rl.picAt('plex', amz) === '' && rl.picAt('prime', 'https://10.0.0.1/a.jpg') === '', 'relayed: pictures only from each service’s own picture servers, over https');
+  const web = { disney: 'https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/0f1e/compose?width=800', hbomax: 'https://images.cdn.prd.api.discomax.com/a.jpeg?w=800', paramount: 'https://wwwimage-us.pplusstatic.com/thumbnails/photos/w800-q80/a.jpg', hulu: 'https://img.hulu.com/user/v3/artwork/abc' };
+  check(Object.entries(web).every(([k, u]) => rl.picUrl(k, u).startsWith(`/api/src/${k}/img?u=`) && rl.picAt(k, u.replace(/^https:\/\/[^/]+/, 'https://evil.example')) === '' && rl.picAt(k, amz) === ''),
+    'relayed: Disney+, HBO Max, Paramount+ and Hulu pictures go through our address too (Up Next and phones draw only ours), from their own picture servers only');
+  const pu = rl.picUrl('prime', amz);
+  check(pu.startsWith('/api/src/prime/img?u=https%3A%2F%2Fm.media-amazon.com') && /^\/api\/src\/[A-Za-z0-9_-]{1,40}\/img\?[A-Za-z0-9%._~&=+:,;@!*()/-]{0,560}$/.test(pu) && rl.picUrl('prime', 'https://x.example/a.jpg') === '' && rl.picUrl('prime', `${amz}?${'a'.repeat(560)}`) === '',
+    'relayed: our address for a picture is one Up Next takes (lib/remote.js okThumb), and none for anything else or too long');
+  const now = Date.UTC(2026, 11, 8, 20);
+  const page = { featured: [{ id: 'B0FEATURE1', name: 'A Show', kind: 'TV Show', small: amz, badge: 'New season' }, { id: 'B0EVENT001', name: 'Later Game', kind: 'Event', state: 'soon', pic: amz }],
+    rows: [{ title: 'Continue watching', kind: 'cw', items: [{ id: 'B0FILM0001', name: 'A Film', kind: 'Movie', pic: amz, pct: 40, left: 66 }, { id: 'B0SHOW0001', name: 'A Show', kind: 'TV Show', pic: amz, part: 'Season 2', pct: 10 }] },
+      { title: 'Posters', kind: 'poster', items: [{ id: 'B0POSTER01', name: 'Tall', kind: 'Movie', pic: amz }] }, { title: 'Now on', kind: 'event', items: [{ id: 'B0LIVEGAME', name: 'A Game', kind: 'Event', state: 'live', pic: amz }] }, { title: 'Empty', kind: 'wide', items: [] }],
+    guide: { stations: [{ id: 'st-64039d4c-c753-44fc-8f3f-6af8113e4685', name: 'News Now', small: amz, airs: [{ b: now - 600e3, e: now + 600e3, t: 'The Evening', pic: amz }] }] } };
+  const h = rl.primeHome(page, 'live', now), rows = Object.fromEntries(h.browse.map(r => [r.title, r]));
+  const cw = rows['Continue watching'].items, st = rows['Your stations'].items[0], ev = rows['Now on'].items[0];
+  check(h.tabs.length === 6 && h.tab === 'live' && !h.wait && rows.Featured.items.length === 1 && !rows.Empty && cw[0].line === '66 min left' && cw[0].viewOffset === 40 && cw[0].duration === 100 && cw[1].line === 'Season 2'
+    && rows.Posters.items[0].poster && !cw[0].poster && cw[0].type === 'movie' && cw[0].sk === 'prime' && cw[0].thumb.startsWith('/api/src/prime/img?u=')
+    && st.type === 'video' && st.live && st.title === 'The Evening' && st.channel === 'News Now' && ev.live && ev.title === 'A Game' && JSON.stringify(h).indexOf('media-amazon.com/') < 0,
+  'relayed: Prime Video’s page as a phone’s rows: Featured first, an event not yet begun left out, a channel with what is on, Continue watching with its bar and words, pictures through our address');
+  check(rl.primeHome({ wait: true, featured: [], rows: [] }).wait === true && rl.primeHome({ signedIn: false }).wait === undefined && rl.primeHome(null, 'nope').tab === 'home', 'relayed: Prime Video not read just now says wait (the phone asks again); signed out it is only empty');
+  const f = rl.primeFound({ rows: [{ kind: 'wide', items: [{ id: 'B0A', name: 'One', kind: 'Movie', pic: amz }, { id: 'B0A', name: 'One', kind: 'Movie', pic: amz }] }] });
+  check(f.items.length === 1 && f.channels.length === 0 && !f.wait && rl.primeFound({ rows: [], busy: true }).wait === true && rl.primeFound({ rows: [], busy: true }).busy === true, 'relayed: Prime Video’s search as one list, each title once; busy says wait');
+  const n1 = rl.primeName(page.guide.stations[0], now), n2 = rl.primeName(page.rows[2].items[0]), n3 = rl.primeName(page.rows[0].items[1]);
+  check(n1.t === 'The Evening' && n1.st === 'News Now' && !n1.air && n2.air && n2.t === 'A Game' && n3.t === 'A Show' && !n3.air && rl.primeName(null) === null, 'relayed: what is kept of a Prime Video id for opening it by its id alone: a channel’s programme and name, an event on the air');
+  const ad = { featured: [{ id: '/us/show/a/umc.cmc.aaaa1111', title: 'A', kind: 'show', bg: mz, bgSmall: mz, genres: ['Drama'] }],
+    rows: [{ title: 'Charts', kind: 'chart', items: [{ id: '/us/movie/b/umc.cmc.bbbb2222', title: 'B', kind: 'movie', genre: 'Comedy', pic: mz }] }, { kind: 'upnext', title: 'Continue Watching' },
+      { title: 'Rooms', kind: 'rooms', items: [{ room: 'edt.item.1', title: 'Sci-Fi', pic: mz }] }, { title: 'Wide', kind: 'wide', items: [{ id: '/us/show/c/umc.cmc.cccc3333', title: 'C', kind: 'show', pic: mz }, { id: '/us/show/d/umc.cmc.dddd4444', title: 'D', kind: 'show', pic: '' }] }],
+    upNext: [{ id: '/us/episode/e/umc.cmc.eeee5555', show: 'A', title: 'Pilot', code: 'S1, E1', left: '20m left', pic: mz, frac: 0.25 }] };
+  const ah = rl.appleHome(ad), at = ah.browse.map(r => r.title);
+  check(at.join('|') === 'Featured|Charts|Continue Watching|Wide' && ah.browse[1].items[0].poster && !ah.browse[3].items[0].poster && ah.browse[3].items.length === 1
+    && ah.browse[2].items[0].title === 'A' && ah.browse[2].items[0].line === 'S1, E1 · 20m left' && ah.browse[2].items[0].viewOffset === 25 && ah.browse[0].items[0].line === 'Drama' && !ah.tabs,
+  'relayed: Apple TV’s page as a phone’s rows: Continue Watching where Apple has it, its collections left out, a title with no picture left out');
+  check(rl.appleHome({ rows: [], upNext: [ad.upNext[0]] }).browse[0].title === 'Continue Watching' && rl.appleHome({ wait: true }).wait && rl.appleFound({ rows: [], busy: true }).busy && rl.appleFound({ rows: [{ kind: 'lockup', items: ad.rows[0].items }] }).items.length === 1,
+    'relayed: Apple TV’s Continue Watching first when its page says nowhere, wait when not read, its search as one list');
+  // What a phone may reach of them: their Homes, searches and pictures, as any source's; never their items (the vehicle's, as it plays), sign-in, sign-out, player or live picture.
+  check(['/api/src/prime/home', '/api/src/prime/search', '/api/src/prime/img', '/api/src/appletv/home', '/api/src/appletv/search', '/api/src/appletv/img', '/api/src/netflix/home', '/api/src/netflix/img'].every(p => remote.remoteAllowed('GET', p))
+    && !['/api/src/prime/item/B0FILM0001', '/api/src/appletv/item/umc.cmc.abc', '/api/src/netflix/item/1', '/api/prime/signin', '/api/prime/status', '/api/prime/home', '/api/appletv/signin', '/api/appletv/status', '/api/appletv/check', '/api/appletv/view', '/api/appletv/first', '/api/stream/prime/B0FILM0001', '/api/stream/appletv/umc.cmc.abc'].some(p => remote.remoteAllowed('GET', p))
+    && !['/api/prime/signin', '/api/prime/signout', '/api/prime/open', '/api/appletv/signin', '/api/appletv/signout', '/api/appletv/open', '/api/appletv/leave', '/api/src/prime/home'].some(p => remote.remoteAllowed('POST', p)),
+  'remote: a phone browses and searches Prime Video and Apple TV and sees their pictures, and can’t reach their sign-in, sign-out, player or live picture');
+  check(['/api/src/prime/home', '/api/src/prime/search', '/api/src/appletv/home', '/api/src/appletv/search', '/api/src/prime/img', '/api/src/appletv/img'].every(p => friendAllowed('GET', p)), 'friends: their phones browse their own Prime Video and Apple TV');
+}
+
+// Moving a title about in a player on the server (lib/seek.js): where it is and how long it is, read off a page made up here, and a move made in it.
+{
+  const vm = await import('node:vm');
+  const { seeker, whereOf } = await import('../lib/seek.js');
+  const page = (v, labels = []) => {
+    const label = (s) => ({ textContent: s, children: [] });
+    const all = (q) => q === '*' ? [v] : /video/.test(q) ? [v] : q === 'span, div, time, p' ? labels.map(label) : [];
+    return { document: { querySelectorAll: all, elementFromPoint: () => null, documentElement: { appendChild() {} } }, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }), JSON, Math, Number, String, Date, isFinite, Promise, setTimeout };
+  };
+  const video = (t, duration, more = {}) => ({ videoWidth: 960, paused: false, readyState: 4, duration, seekable: { length: 0 }, matches: (s) => s === 'video', parentElement: null, tagName: 'VIDEO', className: '',
+    _t: t, _at: Date.now(), get currentTime() { return this.paused ? this._t : this._t + (Date.now() - this._at) / 1000; }, set currentTime(x) { this._t = x; this._at = Date.now(); }, play() { this.paused = false; }, pause() { this._t = this.currentTime; this.paused = true; }, ...more });
+  const prime = seeker({ name: 'Prime', video: "[...document.querySelectorAll('#dv-web-player video')].filter(x => x.videoWidth)[0]", byPlayer: true, size: () => ({ w: 1280, h: 720 }) });
+  const read = (s, v, labels) => whereOf(vm.runInNewContext(s.WHERE, page(v, labels)));
+  const a = read(prime, video(120, 3600)), b = read(prime, video(110, Infinity, { seekable: { length: 1, start: () => 10, end: () => 2710 } })), c = read(prime, video(300, NaN), ['5:00', '-1:00:00']);
+  check(a.has && a.playing && Math.round(a.t) === 120 && a.dur === 3600 && b.dur === 2700 && Math.round(b.t) === 100 && c.dur > 3899 && c.dur < 3901 && whereOf('').has === false && whereOf('{"t":-4,"dur":"x"}').t === 0,
+    'seek: a title’s place and length come from its video, else the range it can be moved in, else its controls’ time labels');
+  const own = { prime: (await import('../lib/primeplay.js')).SCRIPTS.WHERE, apple: (await import('../lib/appletv.js')).SCRIPTS.WHERE };
+  const pw = whereOf(vm.runInNewContext(own.prime, page(video(42, 1800)))), aw = whereOf(vm.runInNewContext(own.apple, page(video(42, 1800))));
+  check(pw.dur === 1800 && Math.round(pw.t) === 42 && aw.dur === 1800 && Math.round(aw.t) === 42, 'seek: Prime Video’s and Apple TV’s own players are found and read');
+  const appleV = video(100, 3000);
+  const ctx = vm.createContext(page(appleV));
+  const it = { now: 'umc.x', filming: false, cdp: { send: async (method, params) => (method === 'Runtime.evaluate' ? { result: { value: await vm.runInContext(params.expression, ctx) } } : {}) } };
+  const apple = seeker({ name: 'Apple TV', video: "[...document.querySelectorAll('video')][0]", size: () => ({ w: 1280, h: 720 }) });
+  const went = await apple.seek(it, 600);
+  await apple.play(it, false);
+  const paused = (await apple.where(it)).playing === false && appleV.paused;
+  check(Math.abs(went.t - 600) < 8 && paused && (await apple.where(it)).dur === 3000 && !it.seeking, 'seek: a title is moved where it was asked to go, and paused, in its own player');
+  check(friendAllowed('POST', '/api/prime/seek') && friendAllowed('POST', '/api/prime/control') && friendAllowed('POST', '/api/appletv/seek') && friendAllowed('POST', '/api/appletv/control') && !friendAllowed('GET', '/api/prime/seek'),
+    'friends: they move and pause their own Prime Video and Apple TV titles');
+}
+
+// A service's own subtitles and audio languages, read off its player and chosen there (lib/subtitles.js).
+{
+  const vm = await import('node:vm');
+  const { menuOf, choicesOf, subtitler, languageOf } = await import('../lib/subtitles.js');
+  check(languageOf('en') === 'English' && /Spanish/.test(languageOf('es-419')) && languageOf('English [CC]') === 'English [CC]' && languageOf('English [CC] CC') === 'English [CC]' && languageOf('Off') === 'Off' && languageOf('') === '',
+    'subtitles: a language code a player shows (Hulu\u2019s \u201cen\u201d, \u201ces-419\u201d) is offered by its name');
+  const m1 = menuOf(JSON.stringify([{ i: 0, label: 'English', on: true, part: 'audio' }, { i: 1, label: 'Spanish', on: false, part: 'audio' }, { i: 2, label: 'Off', on: false, part: 'subs' }, { i: 3, label: 'English [CC]', on: true, part: 'subs' }, { i: 4, label: '', part: 'subs' }]));
+  const m2 = menuOf(JSON.stringify([{ i: 0, label: 'Off', on: true }, { i: 1, label: 'English' }])), m3 = menuOf(JSON.stringify([{ i: 0, label: 'Settings' }, { i: 1, label: 'Episodes' }]));
+  check(m1.subs.length === 2 && m1.audio.length === 2 && m1.subs[1].label === 'English [CC]' && m2.subs.length === 2 && m3.subs.length === 0 && menuOf('nonsense').subs.length === 0,
+    'subtitles: a player’s menu is sorted into subtitles and audio; one that doesn’t say is subtitles only when it offers Off');
+  const c = choicesOf({ subs: [{ id: 'm:Off', label: 'Off', off: true, on: true }, { id: 'm:English', label: 'English', on: false }, { id: 'm:English', label: 'English' }], audio: [{ id: 'm:English', label: 'English', on: true }] }, 'menu');
+  check(c.subs.length === 1 && c.off === true && c.audio[0].on && c.how === 'menu', 'subtitles: what the vehicle is offered: Off apart, each once, with what is on');
+  // A made-up player with two text tracks and no subtitles control: its tracks are used.
+  const tracks = [{ kind: 'subtitles', label: 'English', mode: 'disabled' }, { kind: 'captions', label: 'Français', mode: 'disabled' }, { kind: 'metadata', label: 'x', mode: 'hidden' }];
+  const v = { videoWidth: 960, textTracks: tracks };
+  const ctx = vm.createContext({ document: { querySelectorAll: (q) => (/video/.test(q) ? [v] : []), elementFromPoint: () => null }, window: {}, JSON, Math, Number, String });
+  const it = { cdp: { send: async (method, params) => (method === 'Runtime.evaluate' ? { result: { value: await vm.runInContext(params.expression, ctx) } } : {}) } };
+  const cc = subtitler({ name: 'Test', video: "[...document.querySelectorAll('video')][0]", size: () => ({ w: 1280, h: 720 }) });
+  const got = await cc.list(it, 'a');
+  const after = await cc.choose(it, 'a', 'subs', got.subs[1] && got.subs[1].id);
+  let refused = false; try { await cc.choose(it, 'a', 'subs', 't:9'); } catch (e) { refused = e.status === 400; }
+  check(got.how === 'tracks' && got.subs.length === 2 && got.off && tracks[1].mode === 'showing' && tracks[0].mode === 'disabled' && after.subs[1].on && !after.off && refused,
+    'subtitles: a player with only text tracks has them listed and one chosen; a choice it doesn’t offer is refused');
+  await cc.choose(it, 'a', 'subs', 'off');
+  check(tracks[1].mode === 'disabled' && tracks[0].mode === 'disabled', 'subtitles: Off turns its text tracks off');
+  // Its own commands, when it has them (Netflix's): listed and chosen by those.
+  let set = null;
+  const api = { read: JSON.stringify(JSON.stringify({ subs: [{ id: 'T0', label: 'Off', off: true, on: false }, { id: 'T1', label: 'English (CC)', on: true }], audio: [{ id: 'A1', label: 'English', on: true }, { id: 'A2', label: 'Español' }] })), set: (kind, id) => { set = [kind, id]; return 'true'; } };
+  const nf = subtitler({ name: 'Netflix', api });
+  const it2 = { cdp: { send: async (method, params) => ({ result: { value: vm.runInNewContext(params.expression, {}) } }) } };
+  const n = await nf.list(it2, 'w');
+  const n2 = await nf.choose(it2, 'w', 'audio', 'n:A2');
+  const offAsked = await nf.choose(it2, 'w', 'subs', 'off').then(() => set);
+  check(n.how === 'player' && n.subs.length === 1 && n.subs[0].id === 'n:T1' && !n.off && n.audio.length === 2 && n2.audio[1].on && offAsked[0] === 'subs' && offAsked[1] === 'T0',
+    'subtitles: a player’s own commands are used when it has them, Off being its own “none” track');
+  // Text shown over the recorded picture that isn't captions (lib/webvideo.js STRAY_JS), on a made-up page.
+  {
+    const { STRAY_JS } = await import('../lib/webvideo.js');
+    const el = (tag, cls, text, parent, shown = true) => { const e = { tagName: tag.toUpperCase(), className: cls, textContent: text, children: [], parentElement: parent, shown, getBoundingClientRect: () => ({ width: 100, height: 20, top: 10, bottom: 30 }), closest: (q) => { for (let p = e; p; p = p.parentElement) if (/tc-sub/.test(p.className) && /tc-sub/.test(q)) return p; return null; } }; if (parent) parent.children.push(e); return e; };
+    const body = el('body', '', '', null), layer = el('div', 'ClosedCaption tc-subf', '', body), cue = el('span', 'CaptionBox', 'You work here?', layer);
+    const info = el('div', 'PauseOverlay', '', body), desc = el('p', 'PauseOverlay__description', 'A former soldier and his partner', info), hidden = el('p', 'Other', 'Hidden words', body, false);
+    const all = [body, layer, cue, info, desc, hidden];
+    const out = JSON.parse(vm.runInNewContext(STRAY_JS, { document: { querySelectorAll: () => all.slice(1), documentElement: { className: 'player-modal', classList: { contains: () => false } }, getElementById: () => null }, getComputedStyle: (e) => ({ visibility: e.shown ? 'visible' : 'hidden', display: 'block', opacity: '1' }), innerHeight: 1080, JSON, Number, String }, {}));
+    check(out.length === 2 && /former soldier/.test(out[0].text) && !out[0].inCaption && out[1].staged === false && out[1].style === false && out[1].root === 'player-modal',
+      'picture: text over it that isn\u2019t its captions is found for the log, with whether the page is still laid out for the recording; the captions themselves and hidden text aren\u2019t');
+  }
+  check(friendAllowed('GET', '/api/netflix/subs') && friendAllowed('POST', '/api/netflix/subs') && friendAllowed('GET', '/api/prime/subs') && friendAllowed('POST', '/api/prime/subs') && friendAllowed('GET', '/api/appletv/subs') && friendAllowed('POST', '/api/appletv/subs'),
+    'friends: they choose subtitles on their own Netflix, Prime Video and Apple TV');
+  check(friendAllowed('GET', '/api/web/disney/home') && friendAllowed('POST', '/api/web/hulu/open') && friendAllowed('POST', '/api/web/hbomax/seek') && friendAllowed('GET', '/api/web/paramount/subs') && friendAllowed('POST', '/api/web/disney/signout')
+    && !friendAllowed('POST', '/api/web/disney/anything') && !friendAllowed('GET', '/api/web/../admin/home') && !friendAllowed('GET', '/api/web/disney/home/extra'),
+    'friends: they use their own Disney+, HBO Max, Paramount+ and Hulu, and nothing else under those addresses');
+}
+// YouTube subtitles (lib/youtube.js subtitle()): the server alone decides when YouTube is asked, however many screens ask.
+// YouTube's answers in the shapes it gives: a VTT, an empty 200, a 403, and the "Sorry" page with 429 (2026-12-08).
+{
+  const yt = await import('../lib/youtube.js'), T = yt.subsForTest;
+  let now = 1e12, asks = 0, answer = null, logged = 0;
+  const warn = console.warn, log = console.log;
+  console.warn = () => { logged++; }; console.log = (...a) => { if (!/^YouTube:/.test(String(a[0]))) log(...a); };
+  T.clock(() => now);
+  T.ask(async () => { asks++; await new Promise(r => setTimeout(r, 5)); return answer; });
+  const VTT = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n', SORRY = '<html><head><title>Sorry...</title></head></html>';
+  // (a refusal forgets the video's lookup, for new links next time: the test's tracks are put back before every ask)
+  const ask = (id, lang = 'en', o) => { T.tracks(id, [{ id: 'en', label: 'English', url: `https://www.youtube.com/api/timedtext?v=${id}&lang=en&fmt=vtt` }]); return yt.subtitle(id, lang, o).then(v => ({ v }), e => ({ e })); };
+  T.reset();
+  answer = { status: 200, text: VTT };
+  const three = await Promise.all([ask('aaaaaaaaaaa'), ask('aaaaaaaaaaa'), ask('aaaaaaaaaaa')]);
+  check(asks === 1 && three.every(x => x.v === VTT), 'youtube subtitles: three screens asking at once share one ask of YouTube');
+  now += 5 * 3600e3;
+  const later = await ask('aaaaaaaaaaa');
+  const none = await ask('aaaaaaaaaaa', 'xx');
+  check(asks === 1 && later.v === VTT && none.e.status === 404 && none.e.code === 'NO_SUBS', 'youtube subtitles: a track that came is answered from memory hours later; one the video doesn’t have is none (404), nothing asked');
+
+  answer = { status: 403, text: '' };
+  const t0 = now, first = await ask('bbbbbbbbbbb');
+  let polls = [];
+  for (let i = 0; i < 12; i++) { now += 4000; polls.push(...await Promise.all([ask('bbbbbbbbbbb'), ask('bbbbbbbbbbb'), ask('bbbbbbbbbbb')])); } // (three screens every 4 s)
+  check(asks === 2 && first.e.status === 503 && first.e.wait === 60 && !first.e.quiet && logged === 1 && polls.every(p => p.e && p.e.quiet && p.e.code === 'SUBS_WAIT' && p.e.wait > 0 && p.e.wait <= 60),
+    'youtube subtitles: a refusal (403) waits a minute; three screens asking every 4 s meanwhile are answered from memory, quietly, with the seconds left');
+  const waits = [];
+  for (let i = 0, at = t0 + 60e3; i < 6; i++) { now = at; const r = await ask('bbbbbbbbbbb'); waits.push(r.e.wait); at = now + r.e.wait * 1000; }
+  check(asks === 8 && waits.join() === '120,240,480,960,1800,1800' && logged === 1, `youtube subtitles: asked again after 2, 4, 8, 16, 30, 30 minutes, logged only the first time (${waits})`);
+  const early = await ask('bbbbbbbbbbb', 'en', { pick: true });
+  now += 60e3;
+  answer = { status: 200, text: '' }; // (YouTube's empty answer, e.g. a link that wants a token: a refusal, not "no subtitles")
+  const picked = await ask('bbbbbbbbbbb', 'en', { pick: true });
+  check(asks === 9 && early.e.quiet && early.e.wait <= 60 && picked.e.status === 503 && picked.e.wait === 60, 'youtube subtitles: choosing the track again asks once the last ask is a minute old, and starts the waits over; an empty answer is a refusal');
+  now += 60e3; answer = { status: 200, text: VTT };
+  const back = await ask('bbbbbbbbbbb');
+  check(asks === 10 && back.v === VTT, 'youtube subtitles: they come once YouTube sends them');
+
+  T.reset(); asks = 0; logged = 0;
+  answer = { status: 429, text: SORRY };
+  const refused = await ask('ccccccccccc'), other = await ask('ddddddddddd');
+  now += 61e3;
+  const after = await ask('ddddddddddd');
+  check(asks === 2 && refused.e.wait === 60 && other.e.quiet && other.e.code === 'SUBS_WAIT' && logged === 1 && after.e.wait === 60 && after.e.quiet,
+    'youtube subtitles: a 429 ("Sorry", the whole address refused) makes every video wait, logged once');
+
+  T.reset(); asks = 0;
+  answer = { status: 200, text: VTT };
+  const burst = [];
+  for (let i = 0; i < 8; i++) burst.push(await ask(`burst${String(i).padStart(6, '0')}`));
+  now += 60e3;
+  const next = await ask('burst000007');
+  check(asks === 7 && burst.slice(0, 6).every(x => x.v === VTT) && burst.slice(6).every(x => x.e && x.e.code === 'SUBS_BUSY' && x.e.quiet && x.e.wait > 0) && next.v === VTT,
+    'youtube subtitles: at most 6 asks of YouTube a minute across every video, the rest told to wait');
+  console.warn = warn; console.log = log; T.clock(() => Date.now()); T.reset();
+}
+// What ffmpeg's last lines say the source answered (lib/ffmpeg-args.js upstreamOf): a refused link (looked up again by the
+// stream route) as against a source that is down; the status and host go in the problem's record.
+{
+  const { upstreamOf } = await import('../lib/ffmpeg-args.js');
+  const hls = upstreamOf('[hls @ 0x55] Opening x | https://manifest.googlevideo.com/api/manifest/hls_playlist/expire/1765330000/ei/x/index.m3u8: Server returned 404 Not Found');
+  check(hls.refused && hls.said === '404 from manifest.googlevideo.com', `stream: the reported 404 on YouTube's HLS list is a refused link (${hls.said})`);
+  const rel = upstreamOf('http://127.0.0.1:8080/_relay/AbC: Server returned 403 Forbidden (access denied)');
+  check(rel.refused && rel.said === '403 from the relay', 'stream: a 403 the relay passed on is a refused link');
+  check(upstreamOf('x: Server returned 4XX Client Error, but not one of 40{0,1,3,4}').refused, 'stream: ffmpeg’s 4XX (a 410) is a refused link');
+  const down = upstreamOf('https://r3.googlevideo.com/videoplayback?a=1: Server returned 5XX Server Error reply');
+  check(!down.refused && down.said === '5XX from r3.googlevideo.com' && !upstreamOf('Invalid data found when processing input').said, 'stream: a source that is down is not a refused link, and nothing is made up when ffmpeg names none');
+  const guarded = upstreamOf('http://127.0.0.1:8080/_guard/AbCdEf.mkv: Server returned 404 Not Found');
+  check(guarded.refused && guarded.said === '404 from the relay', 'stream: a 404 a friend’s add-on link answered through the guard relay is a refused link');
+}
+// A Stremio add-on's link refused (lib/stremio.js dropStreams, the stream route's `stale`): this person's kept answers for
+// the video go, the add-ons are asked again, and the same stream plays with its new link. Made-up add-on, no network.
+{
+  const os = await import('node:os'), path = await import('node:path'), config = await import('../lib/config.js');
+  const st = await import('../lib/stremio.js'), whoM = await import('../lib/who.js');
+  const was = config.settings.configDir, realFetch = globalThis.fetch;
+  config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-stremio-stale-'));
+  config.load();
+  config.update({ stremio: { accounts: { owner: { authKey: 'key-0123456789', email: 'a@b.c' }, 'f:88': { authKey: 'key-friend-88', email: 'f@b.c' } } } });
+  const manifest = { id: 'x.links', name: 'Links', resources: ['stream'], types: ['movie'], idPrefixes: ['tt'], catalogs: [] };
+  let collections = 0, asks = 0;
+  const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async (u) => {
+    u = String(u);
+    if (u.startsWith('https://api.strem.io/api/addonCollectionGet')) { collections++; return json({ result: { addons: [{ transportUrl: 'https://addon.test/manifest.json', manifest }] } }); }
+    if (u === 'https://addon.test/stream/movie/tt7.json') { asks++; return json({ streams: [{ name: 'Links', title: 'Film 720p', url: `https://cdn.test/a.mkv?sig=${asks}` }, { name: 'Links', title: 'Film 1080p', url: `https://cdn.test/b.mkv?sig=${asks}` }] }); }
+    throw new Error(`no network in this test: ${u}`);
+  };
+  const id = 'movie|tt7';
+  const first = await st.streamChoices(id);
+  st.choose(id, first.streams[1].key); // (the 1080p one, chosen on the player's sheet)
+  const a = await st.chosenStream(id), b = await st.chosenStream(id);
+  check(asks === 1 && a.url === 'https://cdn.test/b.mkv?sig=1' && b.url === a.url, 'stremio stale: an add-on’s answer is kept, and the chosen stream plays from it');
+  whoM.run(whoM.make('friend', '88', null), () => st.dropStreams(id, a));
+  const c = await st.chosenStream(id);
+  check(asks === 1 && c.url === a.url, 'stremio stale: a friend’s refused link drops only the friend’s kept answers');
+  st.dropStreams(id, a);
+  const d = await st.chosenStream(id), sheet = await st.streamChoices(id);
+  check(asks === 2 && d.url === 'https://cdn.test/b.mkv?sig=2' && d.key !== a.key && sheet.chosen === d.key && collections === 1,
+    'stremio stale: the owner’s refused link: the add-on asked again once, the same stream (1080p, not the first) plays with its new link and the sheet shows it chosen; the list of add-ons is not asked again');
+  st.choose(id, sheet.streams[0].key); // (the 720p one, chosen on the sheet after the refusal)
+  st.dropStreams(id);
+  const e = await st.chosenStream(id);
+  check(asks === 3 && e.url === 'https://cdn.test/a.mkv?sig=3', 'stremio stale: a stream chosen on the sheet after a refusal wins over the one remembered from it');
+  globalThis.fetch = realFetch;
+  fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
+}
+console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
+process.exit(failed ? 1 : 0);

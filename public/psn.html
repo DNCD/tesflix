@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>PlayStation · TesFlix</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="phone.css">
+<link rel="stylesheet" href="psn.css">
+</head>
+<body class="ph">
+<div class="ph-glow" aria-hidden="true"></div>
+<div class="ph-shade" aria-hidden="true"></div>
+<main class="ph-page" id="app">
+  <header class="ph-head"><span class="ph-brand"><img src="favicon.svg" alt="">TesFlix</span></header>
+  <div class="ph-spacer"></div>
+  <section id="ask" class="fade-in ps-col">
+    <h1 class="first">Sign in to PlayStation</h1>
+    <p class="ph-lede first">Read these first. The last step isn’t what you’d expect.</p>
+    <p class="ps-step"><b>1</b><span>Sign in on Sony’s page.</span></p>
+    <p class="ps-step"><b>2</b><span>Sony then shows a <strong>blank page</strong>. That’s right: nothing went wrong.</span></p>
+    <p class="ps-step"><b>3</b><span><strong>Copy that blank page’s address</strong> from the top of your browser, come back to this page, and paste it.</span></p>
+    <div class="ps-bar ps-bar-first" aria-hidden="true">
+      <span class="ps-url">remoteplay.dl.playstation.net/…?code=…</span>
+      <span class="ps-copy">Copy</span>
+    </div>
+    <a class="btn ph-btn press ps-white" id="open" href="#" target="_blank" rel="noopener noreferrer">Open PlayStation sign-in</a>
+    <p class="ps-note">You only do this once. TesFlix keeps the sign-in, to reach your PlayStation.</p>
+    <p class="err" id="err" role="alert"></p>
+  </section>
+  <section id="back" class="fade-in ps-col wide" hidden>
+    <h1>Now copy that page’s address</h1>
+    <p class="ph-lede">After you sign in, Sony shows a blank page. Copy its address at the top, then come back here.</p>
+    <div class="ps-bar" aria-hidden="true">
+      <span class="ps-url">remoteplay.dl.playstation.net/…?code=…</span>
+      <span class="ps-copy">Copy</span>
+    </div>
+    <button class="btn ph-btn press ps-white" id="paste">Paste link</button>
+    <input class="ps-paste" id="link" placeholder="…or paste it here" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+    <p class="err" id="err2" role="alert"></p>
+    <button class="ph-link" id="again">Open sign-in again</button>
+  </section>
+  <section id="done" class="ph-done fade-in" hidden>
+    <span class="ps-tick"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+    <h1>Done</h1>
+    <p class="ph-lede">Finish on the vehicle.</p>
+  </section>
+  <div class="ph-spacer"></div>
+</main>
+<script type="module" src="psn.js"></script>
+</body>
+</html>

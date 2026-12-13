@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Spotify · TesFlix</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="phone.css">
+</head>
+<body class="ph">
+<div class="ph-glow" aria-hidden="true"></div>
+<div class="ph-shade" aria-hidden="true"></div>
+<main class="ph-page" id="app">
+  <header class="ph-head"><span class="ph-brand"><img src="favicon.svg" alt="">TesFlix</span></header>
+  <section id="ask" class="sp-ask fade-in">
+    <h1>Spotify</h1>
+    <p class="ph-lede" id="step">Getting ready…</p>
+    <a id="go" class="sp-go" target="_blank" rel="noopener noreferrer" hidden>Sign in with Spotify</a>
+    <p class="ph-cap" id="cap" hidden>This opens Spotify’s own page, where you sign in and press <b>Add device</b>. Then come back here. Your Spotify password never passes through TesFlix.</p>
+    <p class="err" id="err" role="alert"></p>
+  </section>
+  <section id="done" class="ph-done fade-in" hidden>
+    <span class="tick"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span>
+    <h1>Signed in</h1>
+    <p class="ph-lede">Finish on the vehicle.</p>
+  </section>
+</main>
+<script type="module" src="spotify.js"></script>
+</body>
+</html>

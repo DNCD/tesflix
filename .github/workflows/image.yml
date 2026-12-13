@@ -1,0 +1,158 @@
+# Builds the self-hosted server image, runs the tests inside it, smoke-tests the
+# container and publishes it to GitHub Container Registry:
+#   ghcr.io/tesflix/tesflix:latest      every push to main
+#   ghcr.io/tesflix/tesflix:sha-<7>     every build (pin or roll back to one)
+#   ghcr.io/tesflix/tesflix:<x.y.z>     tags named v<x.y.z>
+# On Unraid: Docker tab → Check for Updates → Apply Update pulls the new :latest.
+name: image
+
+on:
+  # paths: everything but the repository's own pages and settings, the README's pictures, the showcase and the export tool.
+  push:
+    branches: [main]
+    paths: ['**', '!.github/**', '.github/workflows/image.yml', '!README.md', '!CONTRIBUTING.md', '!SECURITY.md', '!LICENSE', '!.gitattributes', '!docs/screenshots/**', '!showcase/**', '!tools/export-public*.mjs']
+    tags: ['v*']
+  pull_request:
+    paths: ['**', '!.github/**', '.github/workflows/image.yml', '!README.md', '!CONTRIBUTING.md', '!SECURITY.md', '!LICENSE', '!.gitattributes', '!docs/screenshots/**', '!showcase/**', '!tools/export-public*.mjs']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/tesflix/tesflix
+
+jobs:
+  # Known problems in what the server depends on. Its own job, so a new advisory turns
+  # the run red without holding back the image.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0     # the history, for the name check's pictures
+      # Every dependency's licence is on the list the project accepts (THIRD-PARTY.md).
+      - run: node tools/licence-check.mjs
+      # The old name only where its ALLOW list says why, in the whole repository (npm test in the image sees only what the image is built from).
+      - run: node tools/name-check.mjs
+      - run: npm audit --omit=dev --audit-level=high
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Run the tests inside the image (its own ffmpeg)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the app image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: app
+          load: true
+          tags: tesflix:ci
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+
+      - name: Smoke test the container
+        run: |
+          # An existing install: /config and its file belong to root, readable by root only.
+          mkdir -p "$RUNNER_TEMP/config" && echo '{"owner":{"provider":"plex","id":"1","label":"ci"}}' > "$RUNNER_TEMP/config/tesflix.json"
+          sudo chown -R 0:0 "$RUNNER_TEMP/config" && sudo chmod 600 "$RUNNER_TEMP/config/tesflix.json"
+          docker run -d --name tesflix -p 8080:8080 -e ACCESS_CODE=CITEST -v "$RUNNER_TEMP/config:/config" tesflix:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz; then break; fi
+            sleep 1
+          done
+          echo
+          curl -fsS http://127.0.0.1:8080/healthz | grep -q '"ok":true'
+          curl -fsS http://127.0.0.1:8080/connect.html | grep -q 'id="title"' # (the page is served: its heading's id, not its wording)
+          # The API must refuse requests without the car's session.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/sources)" = 401
+          docker exec tesflix ffprobe -version | head -1
+          docker exec tesflix yt-dlp --version
+          echo "hls extension_picky: $(docker exec tesflix ffmpeg -hide_banner -h demuxer=hls | grep -c extension_picky || true)"
+          docker exec tesflix yt-dlp --help | grep -q -- '--js-runtimes'
+          # Not root: the server and what it starts run as 99:100, can still read and write
+          # the config that root used to own, and yt-dlp can still update itself.
+          test "$(docker exec tesflix sh -c 'cat /proc/1/status | grep ^Uid: | cut -f2')" = 99
+          test "$(sudo stat -c %u:%g "$RUNNER_TEMP/config/tesflix.json")" = 99:100
+          sudo grep -q '"label": "ci"' "$RUNNER_TEMP/config/tesflix.json"
+          sudo grep -q '"secret"' "$RUNNER_TEMP/config/tesflix.json"
+          # (GitHub limits how often a runner's address may ask what the newest release is. Refused for that, the update
+          # was never tried: not a failure of the image. Anything else it says is.)
+          out="$(docker exec -u 99:100 tesflix yt-dlp -U --update-to stable 2>&1)" || { echo "$out"; echo "$out" | grep -qi 'rate limit' || exit 1; echo "yt-dlp's update check was rate-limited by GitHub: skipped"; }
+          echo "$out" | tail -2
+          # Chrome isn't in the image: the container fetches it from Google as it starts
+          # (docker-entrypoint.sh), keeps the package in /config, and the ordinary user can run it.
+          for i in $(seq 1 60); do
+            if docker exec tesflix sh -c 'command -v google-chrome-stable' >/dev/null; then break; fi
+            sleep 3
+          done
+          sleep 5
+          docker exec -u 99:100 tesflix google-chrome-stable --version
+          sudo sh -c "ls $RUNNER_TEMP/config/cache/chrome/google-chrome-stable_*.deb"
+          docker logs tesflix
+          test "$(docker inspect -f '{{.State.Running}}' tesflix)" = true
+          # Stopping is clean and quick: it says so, and exits 0 by itself.
+          docker stop -t 8 tesflix
+          docker logs tesflix 2>&1 | grep -q 'Stopping (SIGTERM)'
+          test "$(docker inspect -f '{{.State.ExitCode}}' tesflix)" = 0
+
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,prefix=sha-,format=short
+            type=match,pattern=v(.*),group=1
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: app
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+
+      - name: Summary
+        if: github.event_name != 'pull_request'
+        run: |
+          {
+            echo "### Published"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo "On Unraid: Docker → Check for Updates → Apply Update."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,16 @@
+node_modules
+config
+pc-bin
+.git
+.github
+.claude
+.gitattributes
+.gitignore
+*.md
+LICENSE
+docs
+showcase
+unraid
+tools/export-public.mjs
+tools/export-public-test.mjs
+tools/export-private-patterns.txt

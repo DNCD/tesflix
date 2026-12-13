@@ -1,0 +1,22 @@
+# Weekly checks for newer versions of what TesFlix is built from. Each opens a pull
+# request, and the image workflow builds and tests it before anything is merged.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      npm: { patterns: ['*'] }
+  - package-ecosystem: gomod
+    directory: /pc
+    schedule: { interval: weekly }
+    groups:
+      go: { patterns: ['*'] }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ['*'] }

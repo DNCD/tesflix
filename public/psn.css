@@ -1,0 +1,21 @@
+/* Signing in to PlayStation from a phone (psn.html). */
+[hidden] { display: none !important; }
+.ph-glow { background: radial-gradient(40% 40% at 40% 50%, rgba(31,79,209,.75), transparent 70%), radial-gradient(30% 30% at 70% 40%, rgba(10,132,255,.45), transparent 70%); }
+.ps-step { display: flex; gap: 12px; align-items: baseline; font-size: 17px; margin: 6px 0 0; }
+.ps-step b { flex: 0 0 28px; height: 28px; border-radius: 50%; background: rgba(255,255,255,.14); color: var(--fg); display: grid; place-items: center; font-size: 15px; align-self: flex-start; }
+.ps-step span { color: #D1D1D6; line-height: 1.35; padding-top: 3px; }
+.ps-step strong { color: var(--fg); }
+.ps-bar.ps-bar-first { margin: 40px 0 10px; }
+.ps-note { margin: 2px 0 0; font-size: 14px; color: #9A9AA1; }
+.ps-bar { position: relative; height: 52px; border-radius: 14px; background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.14); display: flex; align-items: center; padding: 0 14px; margin: 6px 0 4px; }
+.ps-url { font-size: 14px; color: #fff; background: rgba(10,132,255,.55); border-radius: 4px; padding: 2px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 85%; }
+.ps-copy { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); padding: 6px 12px; border-radius: 10px; background: #3A3A3C; color: #fff; font-size: 14px; font-weight: 600; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+.ps-copy::after { content: ""; position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); border: 6px solid transparent; border-top-color: #3A3A3C; border-bottom: 0; }
+.ps-paste { width: 100%; min-height: 54px; border-radius: 14px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.10); color: var(--fg); padding: 14px 16px; font: 16px var(--font); }
+.ps-col { display: flex; flex-direction: column; gap: 12px; }
+.ps-col.wide { gap: 14px; }
+.ps-col h1, .ps-col .ph-lede, .ph-done h1, .ph-done .ph-lede { margin: 0; }
+.ps-col h1.first { margin: 0 0 6px; }
+.ps-col .ph-lede.first { margin: 0 0 8px; }
+.btn.ps-white { background: #fff; color: #000; }
+.ps-tick { width: 84px; height: 84px; border-radius: 50%; background: #30D158; color: #000; display: grid; place-items: center; }

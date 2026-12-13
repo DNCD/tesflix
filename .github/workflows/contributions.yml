@@ -1,0 +1,27 @@
+# Checks a pull request for the things CONTRIBUTING.md asks of every contribution that the
+# image build doesn't cover. It runs with read-only access and no secrets, on code from forks too.
+name: contributions
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contributions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The name from before TesFlix only where tools/name-check.mjs allows it, on any change
+  # (README.md and the showcase too, which the image build doesn't see).
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node tools/name-check.mjs
