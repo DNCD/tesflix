@@ -112,7 +112,7 @@ function make() {
 }
 function ended(why) {
   if (why === 'dismiss') markSeen(unread());
-  setTimeout(sync, 0); // (after onOpen)
+  setTimeout(infoSync, 0); // (after onOpen)
 }
 
 // Where it floats: a gap's width left of the first button shown after it, level with it.
