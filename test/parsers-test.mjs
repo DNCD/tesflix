@@ -265,6 +265,24 @@ lines
     // Vibration, as a console sent it (a stop), and one with both motors on for 0.3 s twice over.
     const stop = rumbleReport(Buffer.from('8000000000000000f6090000eb', 'hex')), on = rumbleReport(Buffer.from('8000000064320000' + '2c01' + '0000' + '01', 'hex'));
     check(stop && stop.l === 0 && stop.r === 0 && on && on.l === 255 && on.r === 128 && on.ms === 600 && rumbleReport(Buffer.from('10003804000080070000', 'hex')) === null && rumbleReport(Buffer.alloc(3)) === null, `xbox: a vibration report is read (${JSON.stringify([stop, on])})`);
+    const { frameTimesBody, gamepadState, sameGamepad, unreliableReport, readInputReport, messageReply, screenSize } = await import('../lib/games/tc-xcloud.mjs');
+    // Each frame's times go to the cloud in tenths of a millisecond: key, first packet, whole, decoded, shown, sent, now.
+    const times = frameTimesBody([{ key: 2 ** 32 + 5, first: 100.04, whole: 101.5, decoded: 101.5, shown: 101.5 }], 102, 102.36);
+    check(times.toString('hex') === '01' + '05000000' + 'e8030000' + 'f7030000' + 'f7030000' + 'f7030000' + 'fc030000' + '00040000', `xbox: a frame's times, in tenths of a millisecond (${times.toString('hex')})`);
+    // The newer input: a button's presses and releases are counted, and the report is the size Microsoft's player makes.
+    const down = Buffer.alloc(16); down.writeUInt32LE(1, 0); down[4] = 255; down.writeInt16LE(-2000, 8);
+    const g1 = gamepadState(null, down), g2 = gamepadState(g1, Buffer.alloc(16)), g3 = gamepadState(g2, Buffer.alloc(16));
+    check(g1.counts[12] === 1 && g2.counts[12] === 2 && g1.ly === 2000 && g1.lt === 65535 && !sameGamepad(g1, g2) && sameGamepad(g2, g3), 'xbox: the newer input counts each press and release of a button');
+    const r10 = unreliableReport(10, 7, 3, g1, 1.5);
+    check(r10.length === 61 && unreliableReport(9, 7, 3, g1, 1.5).length === 60 && unreliableReport(10, 7, 3, null, 1.5).length === 24 && r10.readUInt16LE(0) === 512 && r10.readUInt32LE(2) === 7 && r10.readUInt32LE(14) === 3 && r10[18] === 1 && r10[20 + 12] === 1 && r10.readUInt16LE(36) === 65535 && r10.readUInt32LE(52) === 1, `xbox: a report of the newer input (${r10.toString('hex')})`);
+    const size = readInputReport(Buffer.from('10003804000080070000', 'hex')), ack = readInputReport(Buffer.from('000409000000', 'hex'));
+    check(size && size.height === 1080 && size.width === 1920 && ack && ack.frameId === 9 && readInputReport(Buffer.from('1000', 'hex')) === null && readInputReport(null) === null, 'xbox: the cloud saying its screen size, and which input frame it has');
+    // The message channel is answered as Microsoft's player answers it.
+    const ans = (type, target) => messageReply({ type, id: 'x', target });
+    check(ans('Message', '/streaming/properties/titleinfo') === null && ans('Message', '/streaming/systemUi/messages/ShowAdditionalContextForGame') === null && ans('Message', '/streaming/elsewhere').type === 'Unhandled' && ans('TransactionStart', '/streaming/elsewhere').type === 'Unhandled'
+      && ans('TransactionStart', '/streaming/systemUi/messages/ShowMessageDialog').type === 'ReceiverCancel' && ans('TransactionStart', '/streaming/sessionLifetimeManagement/serverInitiatedDisconnect').type === 'TransactionComplete' && messageReply({ type: 'HandshakeAck', id: 'x' }) === null && messageReply(null) === null, 'xbox: the message channel’s answers');
+    const dims = screenSize(1920, 1080);
+    check(dims.horizontal === 508 && dims.vertical === 285 && dims.preferredWidth === 1920 && dims.safeAreaBottom === 1080, `xbox: the picture's size in millimetres and pixels (${JSON.stringify(dims)})`);
     const { readConsoles, readLogin, consoleState, wakeTaken, readPresence, readConsoleNow } = await import('../lib/games/xbox.js');
     const there = readPresence({ state: 'Online', devices: [{ type: 'Scarlett', titles: [{ name: 'Home', placement: 'Background', state: 'Active' }, { name: 'A Game', placement: 'Full', state: 'Active' }] }, { type: 'WindowsOneCore', titles: [{ name: 'A PC Game', placement: 'Full', state: 'Active' }] }, { type: 'XboxOne', titles: [{ name: 'Home', placement: 'Full', state: 'Active' }] }] });
     const nowIs = (power, type) => readConsoleNow({ powerState: power, focusAppAumid: '' }, type, there);
