@@ -4,7 +4,7 @@ Plex, YouTube and your games on a Tesla's screen. It keeps playing out of Park, 
 
 One Docker container on your home server. The vehicle opens its address in the Tesla browser, phones become remotes, and friends you share Plex with can use it in their own vehicles.
 
-> **TesFlix is for people who want to host it themselves.** It needs a home server, Docker and a web address of your own. If that is more than you want to set up, we recommend [Gigaplay](https://gigaplay.net): a hosted service with nothing to run, and worth supporting.
+> **TesFlix is for people who want to host it themselves.** It needs a home server, Docker and a web address of your own. If that is more than you want to set up, we recommend [Gigaplay](https://gigaplay.app): a hosted service with nothing to run, and worth supporting.
 
 ![Home: the billboard changes title and is swiped, Continue Watching scrolls, and the Watch and Music menus open](docs/screenshots/home.webp)
 
