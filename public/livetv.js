@@ -162,11 +162,13 @@ async function ask(g, f, t, by) {
 }
 // The rows on screen (and six either side) that haven't the stretch on screen: asked for. (Rows are all one height:
 // which are on screen is worked out, not measured.)
+// Only rows drawn whole are asked for: a shell's guide is asked for once it is drawn whole again and the list rests there,
+// so a long list opened again far down asks for what is around the screen, not for every row.
 function fillInView() {
   const sc = $(IDS.in);
   if (!G || !sc || !G.rowH) return;
   const a = Math.max(0, Math.floor(sc.scrollTop / G.rowH) - 6), b = Math.min(G.shown, Math.ceil((sc.scrollTop + sc.clientHeight) / G.rowH) + 6);
-  fill(Array.from({ length: Math.max(0, b - a) }, (_, k) => a + k))();
+  fill(Array.from({ length: Math.max(0, b - a) }, (_, k) => a + k).filter(i => G.full.has(i)))();
 }
 
 // ---- The guide -------------------------------------------------------------------------
@@ -174,9 +176,9 @@ function draw() {
   const el = $('chans');
   const back = kept.has(G.group) ? { top: kept.get(G.group) } : null;
   G.shown = Math.min(G.list.length, Math.max(BATCH, G.shown || 0));
-  const asking = fill(Array.from({ length: G.shown }, (_, i) => i), false); // (each batch's guides asked for as it is drawn)
-  const at = back ? Math.floor(back.top / 113) : 0; // (opened again far down: the rows away from there drawn as shells)
-  const html = G.list.slice(0, G.shown).map((c, i) => (i < at - NEAR || i > at + 12 + NEAR ? `<div class="epg-row ltv-shell" data-ch="${i}"></div>` : rowHtml(c, i))).join('');
+  const at = back ? Math.floor(back.top / 113) : 0, whole = (i) => i >= at - NEAR && i <= at + 12 + NEAR; // (opened again far down: the rows away from there drawn as shells)
+  const asking = fill(Array.from({ length: G.shown }, (_, i) => i).filter(whole), false); // (the rows drawn whole: their guides asked for as they are drawn)
+  const html = G.list.slice(0, G.shown).map((c, i) => (whole(i) ? rowHtml(c, i) : `<div class="epg-row ltv-shell" data-ch="${i}"></div>`)).join('');
   el.innerHTML = `<div class="epg glass ltv-epg">${epgHead(IDS, epgHours(G.t0, G.end, x))}<div class="epg-in" id="${IDS.in}"><div class="epg-rows">${html}<i class="epg-now" id="${IDS.now}"></i></div><div class="grid-end" id="ltv-end"></div></div></div>`;
   epgPlace(el, W()); placeNow();
   fitGuide();
@@ -251,8 +253,24 @@ function further() {
 // Every half minute: the line at now, and a row whose programme has changed drawn again; each minute, the list asked for
 // again (a provider's guide read since, Plex Channels' kept ones), rows changed where they stand.
 let ticks = 0;
+// The guide starts at the half hour now is in. Left open, it moves on with the clock: once its start is an hour behind,
+// it starts again at the half hour now is in, and the place being read stays where it was on the screen (the list moves
+// the same way under it, so only the time behind now goes). A provider's guide goes on as far as its programmes do.
+const lastEnd = (g) => g.list.reduce((m, c) => (c.airs || []).reduce((n, a) => Math.max(n, a.e), m), 0);
+function moveOn(g) {
+  const t0 = Math.floor(Date.now() / HALF) * HALF, end = g.plex ? Math.max(g.end, t0 + FIRST_END) : Math.min(t0 + FIRST_END, Math.max(g.end, t0 + 3 * HOUR, lastEnd(g)));
+  if (t0 - g.t0 < HOUR && end === g.end) return;
+  const sc = $(IDS.in), left = sc ? sc.scrollLeft : 0, px = (t0 - g.t0) / 60e3 * PPM;
+  g.t0 = t0; g.end = end; g.more = g.plex && end < t0 + MOST;
+  $(IDS.hours).innerHTML = `${epgHours(g.t0, g.end, x)}<b class="epg-now-tag" id="${IDS.tag}" aria-label="Now"></b>`;
+  for (const i of g.full) redraw(i);
+  epgPlace($('chans'), W());
+  if (sc) sc.scrollLeft = Math.max(0, left - px);
+  placeNow(); pinNear();
+}
 async function tick(g) {
   if (G !== g || !routeNow().startsWith('#/tv') || !$(IDS.now)) return;
+  moveOn(g);
   placeNow();
   const now = Date.now();
   g.list.slice(0, g.shown).forEach((c, i) => { if (((onNow(c, now) || {}).b || 0) !== c.drawnOn) redraw(i); });
@@ -273,6 +291,7 @@ async function tick(g) {
       else if (!(c.airs || []).length && !c.wait) c.got = []; // (it failed before: asked again)
       if ((c.airs || []).map(a => a.b).join() !== was && i < g.shown) redraw(i);
     });
+    moveOn(g); // (a provider's guide read since may go further)
     pinNear();
     fillInView();
   }
@@ -292,7 +311,7 @@ function start(group, r) {
   const now = Date.now(), t0 = Math.floor(now / HALF) * HALF, all = group === ':all', was = G && G.group === group ? G : all ? lastAll : null;
   const plex = all ? liveSources().some(s => s.kind === 'plexlive') : r.channels.some(asks);
   const last = r.channels.reduce((m, c) => (c.airs || []).reduce((n, a) => Math.max(n, a.e), m), 0);
-  G = { group, all, list: [], keys: new Set(), full: new Set(), t0, next: all ? r.next : null, partSize: (all && r.next) || r.channels.length || 1,
+  G = { group, all, plex, list: [], keys: new Set(), full: new Set(), t0, next: all ? r.next : null, partSize: (all && r.next) || r.channels.length || 1,
     end: plex ? t0 + FIRST_END : Math.min(t0 + FIRST_END, Math.max(t0 + 3 * HOUR, last)), more: plex, shown: was ? was.shown : 0 };
   prep(G, r.channels); G.list.push(...r.channels);
   if (all && was && was.list.length > G.list.length) {
@@ -304,14 +323,20 @@ function start(group, r) {
 }
 
 // #/tv, #/tv/<group>. (An older address named a provider first, #/tv/<source>/<group>: its group is still read.)
+// (Each opening is numbered: an answer that comes after the page has been opened again, on another group, is let go.
+// What is asked later for the guide drawn, its parts, guides and minute's refresh, checks it is still the one drawn, G.)
+let opened = 0;
 export async function showTv(a, b) {
   const live = liveSources();
   if (!live.length) { goTo('#/', true); return; }
+  const me = ++opened, gone = () => me !== opened || !routeNow().startsWith('#/tv');
   let group = b !== undefined ? b : live.some(s => s.id === a) ? undefined : a;
   await allSections();
+  if (gone()) return;
   chrome(true, 'tv');
   backdrop(null);
   const g = await api('/api/src/tv/live/groups');
+  if (gone()) return;
   // (Live TV opens on All, every channel in one list, as Plex's own Live TV page does; a group is opened by its address.)
   if (!group || (!group.startsWith(':') && !g.groups.some(x => x.name === group))) group = ':all';
   const rail = [
@@ -325,7 +350,7 @@ export async function showTv(a, b) {
   if (G && G.group !== group) { if (G.all) lastAll = G; G = null; }
   const r = await api(`/api/src/tv/live/channels?group=${enc(group)}&grid=1`).catch(err => ({ error: err.message }));
   const el = $('chans');
-  if (!el || !routeNow().startsWith('#/tv')) return;
+  if (!el || gone()) return;
   if (r.error) { el.innerHTML = `<p class="err">${esc(r.error)}</p>`; return; }
   if (!r.channels.length) {
     el.innerHTML = `<p class="muted">${group === ':fav' ? 'Tap ☆ on a channel to keep it here.' : group === ':recent' ? 'Channels you watch show up here.' : 'This group is empty.'}</p>`;

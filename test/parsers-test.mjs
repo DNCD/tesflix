@@ -1943,8 +1943,8 @@ lines
   const was = config.settings.configDir, realFetch = globalThis.fetch;
   config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-plexlive-'));
   config.load();
-  config.update({ plex: { token: 'tok-owner-0123', user: 'owner' }, friends: { 88: { token: 'tok-friend-0088', username: 'f88' }, 99: { token: 'tok-ended-0099', username: 'f99' } },
-    plexLive: { people: { owner: { on: true }, 'f:88': { on: true }, 'f:99': { on: true } } } });
+  config.update({ plex: { token: 'tok-owner-0123', user: 'owner' }, friends: { 88: { token: 'tok-friend-0088', username: 'f88' }, 99: { token: 'tok-ended-0099', username: 'f99' }, 77: { token: 'tok-gridless-0077', username: 'f77' } },
+    plexLive: { people: { owner: { on: true }, 'f:88': { on: true }, 'f:99': { on: true }, 'f:77': { on: true } } } });
   const asks = [];
   let inFlight = 0, most = 0;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -1956,6 +1956,7 @@ lines
     if (url.pathname === '/') return json(feature);
     if (url.pathname === '/lineups/plex/channels') return json(lineupOf());
     if (url.pathname === '/lineups/plex/channels/featured') return json(featured);
+    if (url.pathname === '/grid' && token === 'tok-gridless-0077') { await new Promise(r => setTimeout(r, 30)); return json({ Error: { message: 'You must provide a token!' } }, 401); } // (a person whose sign-in Plex refuses for guides)
     if (url.pathname === '/grid') {
       inFlight++; most = Math.max(most, inFlight);
       await new Promise(r => setTimeout(r, 20));
@@ -1967,7 +1968,7 @@ lines
     }
     return json({}, 404);
   };
-  const owner = whoM.OWNER, friend = whoM.make('friend', '88', null), ended = whoM.make('friend', '99', null);
+  const owner = whoM.OWNER, friend = whoM.make('friend', '88', null), ended = whoM.make('friend', '99', null), gridless = whoM.make('friend', '77', null);
   const og = await whoM.run(owner, () => pl.liveGroups());
   const fg = await whoM.run(friend, () => pl.liveGroups());
   const lineupAsks = asks.filter(a => a.path === '/lineups/plex/channels');
@@ -2001,6 +2002,18 @@ lines
   check(favs[0].favorites === 1 && favs[1].favorites === 0, 'plex channels: favourites are each person’s own');
   const sent = JSON.stringify([og, fg, list, gd, again, favs, await whoM.run(owner, () => pl.search('channel 1'))]);
   check(!/tok-(owner|friend)/.test(sent) && !sent.includes('X-Plex-Token'), 'plex channels: nothing the page is sent carries a token');
+  // Only within the guide's window: a moment far off asks Plex for nothing (and keeps nothing).
+  const bare = ids[0].replace(/^live\./, ''), askedBefore = asks.filter(a => a.path === '/grid').length;
+  const far1 = await whoM.run(owner, () => pl.programmeAt(bare, 1e15)), far2 = await whoM.run(owner, () => pl.programmeAt(bare, Date.now() - 10 * 86400e3)), near = await whoM.run(owner, () => pl.programmeAt(bare, Date.now()));
+  check(far1 === null && far2 === null && asks.filter(a => a.path === '/grid').length === askedBefore && near && /^Show g/.test(near.title), 'plex channels: what was on at a moment outside the guide’s window is not asked of Plex');
+  // A refused sign-in is that person's: the next person's ask (and one waiting on it) goes with their own token.
+  const c4 = (await whoM.run(owner, () => pl.liveChannels(pl.source(), 'Featured'))).channels[0].id, gridAsks = () => asks.filter(a => a.path === '/grid' && new URLSearchParams(a.q).get('channelGridKey') === 'g4');
+  await whoM.run(gridless, () => pl.liveGroups()); // (their lineup read first, so their ask is the first out)
+  const [mine, theirs] = await Promise.all([whoM.run(gridless, () => pl.guide([c4])), whoM.run(owner, () => pl.guide([c4]))]);
+  const thenFriend = await whoM.run(friend, () => pl.guide([c4]));
+  const g4 = gridAsks().map(a => a.token.split('-')[1]);
+  check((mine.channels[0] || {}).now === null && (theirs.channels[0] || {}).now && (thenFriend.channels[0] || {}).now && g4[0] === 'gridless' && g4.filter(x => x === 'owner').length === 1 && !g4.includes('friend'),
+    `plex channels: one person’s refused sign-in leaves a channel’s guide to the next, who asks with their own (${g4.join(' then ')})`);
   // Live TV's All: a provider of 200 channels (one listed twice, every tenth in a group the owner hides, one sharing a name
   // with a Plex channel), then Plex Channels, handed out a part at a time.
   {
@@ -2030,7 +2043,7 @@ lines
   const err = await whoM.run(ended, () => pl.liveGroups()).then(() => null, e => e);
   check(err && err.status === 401 && /^Plex didn’t take your sign-in/.test(err.message) && /\(listing Plex’s channels\)$/.test(err.raw) && !/tok-|https?:/.test(`${err.message} ${err.raw}`), `plex channels: a refusal says which side and which step, never a token or an address (${err && err.raw})`);
   pl.forget('88');
-  check(Object.keys(config.get().plexLive.people).sort().join() === 'f:99,owner', 'plex channels: a friend who is gone takes what was kept for them');
+  check(Object.keys(config.get().plexLive.people).sort().join() === 'f:77,f:99,owner', 'plex channels: a friend who is gone takes what was kept for them');
   check(friendAllowed('POST', '/api/plexlive/enable') && friendAllowed('GET', '/api/src/plexlive/live/guide') && friendAllowed('POST', '/api/sources/plexlive') && !friendAllowed('POST', '/api/sources/plexlive/remove'), 'friends: may switch their own Plex Channels, read its guide and hide its groups');
   globalThis.fetch = realFetch;
   fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
