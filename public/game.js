@@ -62,6 +62,25 @@ const isIdr = (t, hevc) => hevc ? t >= 16 && t <= 21 : t === 5;
 export function pickPad(list) {
   return list.find(p => p && p.connected && p.mapping === 'standard') || list.find(p => p && p.connected) || null;
 }
+/**
+ * What a controller is doing, as the on-screen controller shows it (public/touchpad.js), into `out`: the buttons it
+ * holds as the bits it sends (MAP), each trigger 0…1, each stick -1…1 (y down). No controller: all at rest, and false.
+ */
+export function padShown(gp, out) {
+  let buttons = 0;
+  if (gp) for (let k = 0; k < MAP.length; k++) { const b = gp.buttons[MAP[k][0]]; if (b && b.pressed) buttons |= MAP[k][1]; }
+  const B = gp ? gp.buttons : [], A = gp ? gp.axes : [];
+  out.buttons = buttons;
+  out.l2 = (B[6] && B[6].value) || 0;
+  out.r2 = (B[7] && B[7].value) || 0;
+  out.lx = A[0] || 0; out.ly = A[1] || 0; out.rx = A[2] || 0; out.ry = A[3] || 0;
+  return !!gp;
+}
+/** The controller that plays (pickPad), read for the on-screen controller: once a frame, apart from the 8 ms sending. */
+export function readShownPad(out) {
+  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  return padShown(pickPad(Array.isArray(list) ? list : [...list]), out);
+}
 const canBuzz = (p) => !!(p && p.connected && p.vibrationActuator && typeof p.vibrationActuator.playEffect === 'function');
 
 /**

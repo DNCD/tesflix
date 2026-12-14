@@ -1499,19 +1499,23 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 /* Touch controller: thin white wireframe, front-on, grips off the bottom edge */
 /* Touch controller (touchpad.js): lines baked from a 3D model; .pm = its parts */
 .tpad { position: absolute; left: 50%; bottom: 2vh; transform: translateX(-50%); width: min(760px, 92vw); z-index: 2; touch-action: none; transition: opacity .5s; }
-.tpad.tp-idle { opacity: .3; }
-.tpad svg { display: block; touch-action: none; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; overflow: visible; }
+/* (--u: drawing units to a pixel, set by touchpad.js; --key: a dark keyline under a pressed part, so it reads over bright video) */
+.tpad svg { display: block; touch-action: none; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; overflow: visible; --key: drop-shadow(0 0 calc(var(--u) * 1.2px) rgba(0,0,0,.9)) drop-shadow(0 0 calc(var(--u) * 5px) rgba(0,0,0,.5)); }
 .pm path, .pm circle { vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
 /* a soft dark under-stroke keeps the lines readable over bright video */
 .pm-shell { fill: none; stroke: rgba(0,0,0,.5); stroke-width: 4; }
 .pm-line { fill: none; stroke: rgba(255,255,255,.9); stroke-width: 1.5; }
-.pm-part { fill: none; stroke: rgba(255,255,255,.92); stroke-width: 1.5; transition: stroke .08s, transform .08s; }
+.pm-part { fill: none; stroke: rgba(255,255,255,.92); stroke-width: 1.5; }
 .pm-part.on { stroke: #fff; stroke-width: 2.2; transform: translateY(var(--dip)); }
+.pm-arm { stroke: transparent; } /* (a d-pad arm's outline, a trigger's band: drawn while pressed) */
 .pm-fill { fill: rgba(255,255,255,0); transition: fill .08s, transform .08s; }
-.pm-fill.on { fill: rgba(255,255,255,.28); transform: translateY(var(--dip)); }
+/* pressed, by a finger or the paired controller: near-solid white on a dark keyline, its symbol dark */
+.pm-fill.on { fill: rgba(255,255,255,.8); transform: translateY(var(--dip)); filter: var(--key); }
+.pm-band.on { filter: var(--key); }
 .pm-sym { fill: none; stroke: rgba(255,255,255,.92); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-.pm-ps { fill: none; stroke: rgba(255,255,255,.92); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; transition: transform .07s, stroke .07s; }
-.pm-ps.on { stroke: #fff; stroke-width: 2; transform: translateY(var(--dip)); filter: drop-shadow(0 0 4px rgba(255,255,255,.8)); }
+.pm-sym.on { stroke: #050506; stroke-width: 2.2; transform: translateY(var(--dip)); }
+.pm-ps { fill: none; stroke: rgba(255,255,255,.92); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.pm-ps.on { stroke: #050506; stroke-width: 1.8; transform: translateY(var(--dip)); }
 .pm-stick { pointer-events: none; }
 .pm-boot { fill: rgba(16,16,20,.75); stroke: rgba(255,255,255,.7); stroke-width: 1.4; }
 .pm-stem { fill: rgba(16,16,20,.9); stroke: rgba(255,255,255,.75); stroke-width: 1.4; }
@@ -1519,8 +1523,15 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 .pm-rim { fill: rgba(38,38,44,.95); stroke: rgba(255,255,255,.85); stroke-width: 1.4; }
 .pm-dish { fill: none; stroke: rgba(255,255,255,.45); stroke-width: 1.2; }
 .pm-stick.on .pm-cap, .pm-stick.on .pm-rim { stroke: #fff; }
-.pm-stick.on .pm-rim { fill: rgba(255,255,255,.18); }
-@media (prefers-reduced-motion: reduce) { .tpad, .pm-part, .pm-fill { transition: none; } }
+.pm-stick.on .pm-rim { fill: rgba(255,255,255,.32); }
+.pm-stick.press .pm-cap, .pm-stick.press .pm-rim { fill: rgba(255,255,255,.85); }
+.pm-stick.press .pm-dish { stroke: rgba(5,5,6,.7); }
+/* After a few seconds without a touch the resting parts fade; what is pressed stays at full strength. */
+.pm-shell, .pm-line, .pm-parts > *, .pm-syms > *, .pm-ps, .pm-stick { transition: opacity .5s, stroke .08s, transform .08s; }
+.pm-parts > .on, .pm-syms > .on, .pm-ps.on, .pm-stick.on { transition: opacity .08s, stroke .08s, transform .08s; }
+.tpad.tp-idle .pm-shell, .tpad.tp-idle .pm-line, .tpad.tp-idle .pm-parts > :not(.on), .tpad.tp-idle .pm-syms > :not(.on), .tpad.tp-idle .pm-ps:not(.on), .tpad.tp-idle .pm-stick:not(.on) { opacity: .3; }
+.tpad.tp-idle .pm-stick.on:not(.press) { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .tpad, .tpad svg * { transition: none !important; } }
 
 /* Game menu switch */
 .game-sw { display: flex; justify-content: space-between; align-items: center; }
