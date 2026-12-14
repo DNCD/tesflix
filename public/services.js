@@ -57,6 +57,7 @@ export const SERVICES = [
   web('hbomax', 'HBO Max', 'Sign in with your account', true),
   web('paramount', 'Paramount+', 'Sign in with your account', true), // (540p, as Prime Video's)
   web('hulu', 'Hulu', 'Sign in with your account'),
+  web('crunchyroll', 'Crunchyroll', 'Sign in with your account'),
   { id: 'ytv', name: 'YouTube TV', type: 'watch', shelf: 'services', what: 'Live channels with your plan', tile: { cls: 'kind-youtube', icon: 'ytv' }, flag: 'ytv', add: { go: '#/ytv' }, manage: '#/ytv', signout: '/api/ytv/signout', needs: 'ytvOk', fixed: true },
   { id: 'netflix', name: 'Netflix', type: 'watch', shelf: 'services', what: 'Sign in with your account', tile: { cls: 'kind-netflix', icon: 'netflix' }, flag: 'netflix', add: { go: '#/netflix' }, manage: '#/netflix', signout: '/api/netflix/signout', needs: 'netflixOk', fixed: true },
   { id: 'prime', name: 'Amazon Prime Video', type: 'watch', shelf: 'services', what: 'Included with your Prime membership', tile: { cls: 'kind-prime', icon: 'prime' }, flag: 'prime', add: { go: '#/prime' }, manage: '#/prime', signout: '/api/prime/signout', needs: 'primeOk', fixed: true, sd: true },

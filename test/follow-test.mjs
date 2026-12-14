@@ -112,11 +112,11 @@ ok(tryFrom(REAR, { type: 'play', sk: 'plex', id: '2' }) === true && tesla.saw('c
 // The services played in the person's hidden Chrome too (2026-12-10): the main screen is sent the title by its own id, as
 // for any source, and opens it itself (public/playback.js openPlayer: each service's own play; lib/players.js the claim).
 {
-  const IDS = { netflix: '80117401', prime: 'amzn1.dv.gti.5ea9f7c8-0b7b-4b0a-9b0e-1c2d3e4f5a6b', appletv: 'https://tv.apple.com/us/movie/greyhound/umc.cmc.4a2b3c4d5e6f7g8h9i0j1k2l3', ytv: 'eRkqTxB3jwQ', disney: '/browse/entity-7d0b5ec6-1f04-4f3c-9f5f-2c3b9a4d5e6f', hbomax: '/video/watch/2b4a6c8e-1d3f-5a7b-9c0e-2f4a6c8e1d3f/0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d', paramount: '/shows/video/abcDEF123_xyz/', hulu: '/watch/3c5e7a9b-2d4f-6a8c-0e2a-4c6e8a0b2d4f', spotify: 'ep.4rOoJ6Egrf8K2IrywzwOMk' };
+  const IDS = { netflix: '80117401', prime: 'amzn1.dv.gti.5ea9f7c8-0b7b-4b0a-9b0e-1c2d3e4f5a6b', appletv: 'https://tv.apple.com/us/movie/greyhound/umc.cmc.4a2b3c4d5e6f7g8h9i0j1k2l3', ytv: 'eRkqTxB3jwQ', disney: '/browse/entity-7d0b5ec6-1f04-4f3c-9f5f-2c3b9a4d5e6f', hbomax: '/video/watch/2b4a6c8e-1d3f-5a7b-9c0e-2f4a6c8e1d3f/0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d', paramount: '/shows/video/abcDEF123_xyz/', hulu: '/watch/3c5e7a9b-2d4f-6a8c-0e2a-4c6e8a0b2d4f', crunchyroll: '/series/GRE50KV36/black-clover', spotify: 'ep.4rOoJ6Egrf8K2IrywzwOMk' };
   const sent = Object.entries(IDS).filter(([sk, id]) => { const r = tryFrom(REAR, { type: 'play', sk, id }), c = tesla.saw('cmd').pop(); return r === true && c && c.type === 'play' && c.sk === sk && c.id === id; });
-  ok(sent.length === 9, `…Play for everyone: Netflix, Prime Video, Apple TV, YouTube TV, Disney+, HBO Max, Paramount+, Hulu and a Spotify episode each reach the main screen with their own id (${sent.map(([sk]) => sk).join(', ')})`);
+  ok(sent.length === 10, `…Play for everyone: Netflix, Prime Video, Apple TV, YouTube TV, Disney+, HBO Max, Paramount+, Hulu, Crunchyroll and a Spotify episode each reach the main screen with their own id (${sent.map(([sk]) => sk).join(', ')})`);
   const queued = Object.entries(IDS).filter(([sk, id]) => tryFrom(REAR, { type: 'queue', sk, id, title: `A ${sk} title` }) === true && remote.queueOf(TESLA).some(q => q.sk === sk && q.id === id && q.title === `A ${sk} title`));
-  ok(queued.length === 9, '…Add to Up Next: each goes in its Up Next by its id, with the title the following screen’s page named');
+  ok(queued.length === 10, '…Add to Up Next: each goes in its Up Next by its id, with the title the following screen’s page named');
   remote.queueOp(TESLA, null, { op: 'clear' });
 }
 // A command's type is one of its own names, as text (a security review, 2026-12-10): ["play"] was taken as "play" (made a

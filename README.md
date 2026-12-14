@@ -25,7 +25,7 @@ One Docker container on your home server. The vehicle opens its address in the T
 
 ## Features
 
-- **Watch:** Plex, Jellyfin, Netflix, Prime Video, Apple TV, Disney+, HBO Max, Paramount+, Hulu, YouTube, YouTube TV, Twitch, Stremio and Live TV.
+- **Watch:** Plex, Jellyfin, Netflix, Prime Video, Apple TV, Disney+, HBO Max, Paramount+, Hulu, Crunchyroll, YouTube, YouTube TV, Twitch, Stremio and Live TV.
 - **Music:** Plex, Jellyfin, YouTube Music and Spotify. The steering wheel buttons and the vehicle's Now Playing card work.
 - **Games:** your PC through Sunshine, PS5 and PS4 Remote Play, Xbox Cloud Gaming and your own Xbox, and GeForce NOW. Gamepad or on-screen touch controller.
 - **Live TV:** a week's guide with categories and favourites, from your provider's login, a playlist or a stream link.

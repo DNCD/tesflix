@@ -38,6 +38,7 @@ import * as rollup from './lib/rollup.js';
 import { SERVICES, serviceOf, signInAt } from './public/services.js';
 import * as netflix from './lib/netflix.js';
 import { WEB } from './lib/webservices.js';
+import { leaveFilms } from './lib/webvideo.js';
 import * as ytv from './lib/youtubetv.js';
 import * as ytvplay from './lib/ytvplay.js';
 import * as prime from './lib/prime.js';
@@ -2189,7 +2190,8 @@ async function sendStream(req, res, args, info) {
 }
 
 // Stopping (an update, a restart): no new requests, end every stream (that tells Plex to
-// stop converting), end game sessions, write what's waiting to be saved, then exit.
+// stop converting), leave every service's film as a person would (its site gives back the stream it counts; 2 s at most),
+// then stop the browsers, end game sessions, write what's waiting to be saved, and exit.
 let stopping = false;
 function shutdown(why, code = 0) {
   if (stopping) return;
@@ -2200,6 +2202,13 @@ function shutdown(why, code = 0) {
   step(() => server.close());
   step(() => { for (const s of [...streams]) s.stop(); });
   step(() => { for (const ws of wss.clients) ws.close(1001, 'server stopping'); });
+  const t0 = Date.now();
+  Promise.resolve().then(() => leaveFilms(WEB.values(), 2000)).catch(() => false).then((all) => {
+    if (!all) console.warn(`While stopping: a film was still being left after ${Date.now() - t0} ms; its browser is stopped anyway`);
+    stopRest(code, step);
+  });
+}
+function stopRest(code, step) {
   step(() => spotify.shutdown());
   step(() => netflix.shutdown());
   for (const s of WEB.values()) step(() => s.shutdown());

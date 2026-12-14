@@ -53,7 +53,7 @@ remote.askToFollow(REAR, TESLA, '10.1.1.1'); remote.answerAsk(TESLA, REAR, true)
 browse(IPAD); browse(REAR); remote.setOnItsOwn(IPAD, true); remote.setOnItsOwn(REAR, true);
 
 // ---- Which pairs conflict ----------------------------------------------------------------------------------------------
-const ONE = ['netflix', 'prime', 'appletv', 'ytv', 'disney', 'hbomax', 'paramount', 'hulu', 'spotify'];
+const ONE = ['netflix', 'prime', 'appletv', 'ytv', 'disney', 'hbomax', 'paramount', 'hulu', 'crunchyroll', 'spotify'];
 ok(ONE.every(a => ONE.every(b => players.conflicts(a, b) === (a === b))), 'only the same service twice conflicts (a Chrome, a screen and a sound card for each person and service)');
 ok(!['plex', 'jellyfin', 'youtube', 'twitch', 'ytmusic', 'stremio', 'test'].some(a => players.conflicts(a, 'netflix') || players.isOne(a)), 'no other source does (each plays on its own), and the test stream isn’t one unless it stands in');
 
@@ -358,6 +358,21 @@ browse(TESLA); now += 2000; remote._relink('owner');
 const f3 = rear.saw('follow').pop();
 ok(f3 && f3.why === 'moved' && f3.moved && f3.moved.signin === 'Netflix' && f3.moved.to === 'Windows', '…lost to a sign-in instead: the rear screen says that too (“Netflix stopped · Windows is signing in to Netflix”)');
 lap3.off();
+
+// ---- A web service's film left as its player closes (public/web.js leaveOnClose) ------------------------------------------------
+// Each screen leaves the film when its own player closes, wherever it is; the screen that lost it to another is answered and
+// nothing is left, so Play here elsewhere never ends the new screen's film. Not now leaves both as they were.
+reset();
+const lap4 = open(LAPTOP, { ip: '198.51.100.4', screen: 'l4' }); browse(LAPTOP);
+ok(players.claim(OWNER, TESLA, 'crunchyroll', { title: 'Black Clover' }).ok, 'the Tesla plays a title of Crunchyroll’s');
+play(TESLA, 'crunchyroll', 'Black Clover');
+e = err(() => players.claim(OWNER, LAPTOP, 'crunchyroll', { title: 'Another' }));
+ok(e && e.inUse.svc === 'Crunchyroll' && e.inUse.screen === 'Tesla' && players.mayAct(OWNER, TESLA, 'crunchyroll') && !players.mayAct(OWNER, LAPTOP, 'crunchyroll'),
+  'a title picked on the laptop is asked about (“Crunchyroll is playing on Tesla”); Not now: the Tesla’s is still its own to leave, the laptop’s leave does nothing');
+ok(players.claim(OWNER, LAPTOP, 'crunchyroll', { over: e.inUse.n }).took && tesla.saw('moved').pop().to === remote.nameOf(LAPTOP)
+  && !players.mayAct(OWNER, TESLA, 'crunchyroll') && players.mayAct(OWNER, LAPTOP, 'crunchyroll'),
+  '…Play here: the Tesla hears it moved; its closing player’s leave is let go unanswered, the laptop’s own close leaves it');
+lap4.off();
 
 // ---- Friends --------------------------------------------------------------------------------------------------------------------
 reset();

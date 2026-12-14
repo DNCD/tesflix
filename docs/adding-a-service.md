@@ -78,6 +78,17 @@ Video that has to play on the service's own page plays in a browser on the serve
 
 Such a service whose sign-in asks for a password signs in on TesFlix's own form (`public/signin-form.js`). The server reads the step its sign-in page is on as `{head, notes, fields, buttons}` (a note says whether it is one of the page's errors, and by which box: `NOTE_JS` in `lib/netflix.js`), enters what was typed as real keys, and presses its button (`signIn()` and `signInDo()`, as in `lib/netflix.js`, `lib/webvideo.js` and `lib/appletv.js`). The routes are `GET`/`POST …/signin/:code`, with a code from `POST …/pair`. The vehicle shows that code as a QR code for a phone; a screen with a keyboard of its own (anything `isTesla` in `public/util.js` says isn't the vehicle) shows the form in the card. The live picture is the fallback for a step the form can't show.
 
+A service played as Disney+ is needs only a spec in `lib/webservices.js`; its fields are listed at the top of that file. Two of them are about the service's own limits:
+
+- `refused`: the selector of its player's own notice that it won't play (Crunchyroll's "Stream Limit Reached"). Opening a title stops there, and the vehicle shows the notice's own words.
+- `letGo`: its player holds a stream until its own site leaves it. Its own link to its front page is pressed before its page is put away.
+
+When the server stops, every web service's open film is left first, as a person leaves it (`letGo`, then its page put away), all at once and for 2 s at most; then the browsers stop.
+
+While a film is open in its tab, the person's other screens can still browse it if its `reader` has `readAt(path)`: a script that reads the rows of the page at `path` from any of its pages, asking only its own site with its app's sign-in (`lib/crunchyroll-home.js`). Its pages and search are then read in the film's own page, which is never moved. A reader that reads the page it is on (Paramount+'s) has none, and its own page is shown instead.
+
+A film started by its id (a phone, Up Next, Play here) is left when the vehicle's player closes, wherever the screen is (`leaveOnClose` in `public/web.js`).
+
 ## 3. The routes
 
 In `server.js`, beside the nearest service:
@@ -122,7 +133,7 @@ The sign-in page is `#/games/<id>` or `#/add/<id>`, built with `setupPage()` (se
 - Whatever a finger can do, a controller and the phone remote can too.
 - No inline styles: use a class, or `data-w` / `data-bg`.
 - Text from the service goes through `esc()`.
-- Add an item to `RELEASES` in `public/news.js`.
+- Add an item to `RELEASES` in `public/news.js`, with `service: true`: its title is the service’s name alone, and the info (i) tip in the top bar reads “New service: <name>”.
 
 ## A service's logo
 
