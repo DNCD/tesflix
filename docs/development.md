@@ -98,7 +98,9 @@ Other stand-in logins: Jellyfin `http://127.0.0.1:32500/jf`, Xtream `http://127.
 
 ## Ship it
 
-Push to `main`. GitHub Actions builds the image, tests it and publishes `ghcr.io/tesflix/tesflix:latest` (and `:sha-<7>`). A newer push cancels a running build. On Unraid: Docker → Check for Updates → Apply Update; `/healthz` shows the build.
+Work goes to the `dev` branch first. Each push there builds the image, runs the tests inside it and publishes it as `:dev`. A pull request from `dev` to `main` publishes `ghcr.io/tesflix/tesflix:latest`. A tag `v<x.y.z>` publishes that version, and every build also gets `:sha-<7>`.
+
+A push that only changes documents builds nothing. A newer push cancels a running build. On Unraid: Docker → Check for Updates → Apply Update; `/healthz` shows the build.
 
 ## Gotchas
 
