@@ -588,21 +588,8 @@ body:has(#yt-body)::after { content: ''; position: fixed; inset: 0; z-index: -1;
 .rail-item span { font-weight: 500; font-size: 15px; color: var(--fg-2); }
 .rail-item.on { background: rgba(255,255,255,.14); color: var(--fg); }
 .chan-list { display: flex; flex-direction: column; gap: 10px; }
-.chan-row { display: flex; align-items: stretch; border-radius: 22px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
-.chan-main { flex: 1; min-width: 0; display: flex; gap: 18px; align-items: center; padding: 12px; }
 .chan-logo { flex: 0 0 88px; height: 88px; border-radius: 18px; background: #fff; display: grid; place-items: center; overflow: hidden; color: #333; font-weight: 700; }
 .chan-logo img { width: 100%; height: 100%; object-fit: contain; padding: 10px; }
-.chan-text { min-width: 0; flex: 1; }
-.chan-text .t { font-weight: 650; font-size: 20px; }
-.chan-text .num { color: var(--fg-2); font-weight: 500; margin-right: 10px; font-variant-numeric: tabular-nums; }
-.chan-text .from { color: var(--fg-2); font-weight: 500; font-size: 16px; margin-left: 12px; } /* (which provider, shown only where two channels share a name) */
-.chan-text .now { margin-top: 2px; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chan-text .next { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bar-prog { height: 4px; background: rgba(255,255,255,.16); border-radius: 2px; margin: 8px 0; max-width: 460px; }
-.bar-prog i { display: block; height: 100%; background: var(--fg); border-radius: 2px; }
-/* A row whose now and next come later (Plex Channels): placeholders on the lines they will take, and an empty bar keeps its room. */
-.chan-text .sk-line { display: inline-block; vertical-align: middle; }
-.bar-prog:empty { visibility: hidden; }
 .star { flex: 0 0 80px; border: 0; border-left: 1px solid var(--line); background: transparent; font-size: 30px; color: var(--fg-3); }
 .star.on { color: var(--star); }
 
@@ -956,11 +943,6 @@ button.live-badge { border: 0; font-family: inherit; }
   .rail { position: static; flex-direction: row; overflow-x: auto; max-height: none; padding: 6px; border-radius: 20px; }
   .rail .chips { display: none; }
   .rail-item { white-space: nowrap; min-height: 44px; font-size: 15px; }
-  .chan-main { gap: 12px; padding: 10px; }
-  .chan-logo { flex-basis: 60px; height: 60px; border-radius: 14px; }
-  .chan-text .t { font-size: 17px; }
-  .chan-text .now { font-size: 15px; }
-  .star { flex-basis: 56px; font-size: 24px; }
 
   /* YouTube */
   .yt-head { gap: 10px; }
@@ -2409,7 +2391,7 @@ body.flat .glass-btn.bt-white { background-color: var(--fg) !important; }
 .epg .star { flex: 0 0 60px; height: 96px; border-left: 0; font-size: 26px; }
 .epg-cell { position: absolute; top: 8px; bottom: 8px; margin-left: 6px; overflow: hidden; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid var(--line); display: flex; align-items: center; min-width: 0; color: var(--fg-2); }
 .epg-cell.on { background: rgba(255,255,255,.1); color: var(--fg); }
-/* (A programme's words keep to the visible end of its box as the guide moves on: youtubetv.js moves them.) */
+/* (A programme's words keep to the visible end of its box as the guide moves on: cards.js moves them.) */
 .epg-txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; padding: 0 14px; }
 .epg-when { font-size: 14px; font-weight: 500; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .epg-title { font-size: 19px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2417,6 +2399,32 @@ body.flat .glass-btn.bt-white { background-color: var(--fg) !important; }
 .epg-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--live); z-index: 2; pointer-events: none; }
 .epg-now-tag { position: absolute; bottom: 0; width: 0; height: 0; margin-left: -7px; border: 7px solid transparent; border-top: 9px solid var(--live); border-bottom: 0; z-index: 2; }
 @media (max-width: 1100px) { .epg { --epg-left: 132px; } .epg .chan-thumb, .epg .star { display: none; } .epg-ctl { padding-left: 10px; } .epg-day { display: none; } }
+/* Live TV's guide (livetv.js). The channel's part: its logo, number and name (and its provider where two share a name),
+   and its star; on a narrow screen the logo and the star. Under a programme's name, what Plex's guide says there: S5 · E12,
+   a film's year, New. A channel with no guide has its name along its row. */
+.ltv > * { min-width: 0; }
+.ltv-epg { --epg-left: 352px; }
+.ltv-name { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; gap: 2px; color: var(--fg); }
+.ltv-name .nm { font-size: 18px; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ltv-name .num, .ltv-name .from { font-size: 15px; font-weight: 500; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ltv-epg .star { flex: 0 0 52px; }
+/* (Plex Channels' logos are drawn for dark pages, many in white: a dark tile, as Prime Video's guide has. A logo that
+   wouldn't show on its tile gets the other one: livetv.js.) */
+.ltv-epg .chan-logo.on-dark { background: #232327; }
+.ltv-epg .chan-logo span { font-size: 15px; text-align: center; padding: 6px; }
+.ltv-epg .chan-logo.on-dark span { color: var(--fg-2); }
+.epg-sub { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; font-weight: 500; color: var(--fg-2); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+.epg-new { flex: none; padding: 0 6px; border: 1.5px solid rgba(245,245,247,.6); border-radius: 6px; font-size: 15px; font-weight: 700; line-height: 19px; color: var(--fg); }
+.ltv-none .epg-title { color: var(--fg-2); font-weight: 600; }
+.epg-skc { position: absolute; top: 8px; bottom: 8px; margin-left: 6px; border-radius: 14px; }
+@media (max-width: 1100px) {
+  .ltv-epg { --epg-left: 136px; }
+  .ltv-epg .epg-chan { gap: 2px; padding-right: 4px; }
+  .ltv-epg .chan-logo { flex-basis: 72px; height: 72px; border-radius: 14px; }
+  .ltv-epg .chan-logo img { padding: 8px; }
+  .ltv-name { display: none; }
+  .ltv-epg .star { display: grid; place-items: center; flex: 0 0 44px; height: 96px; font-size: 22px; }
+}
 /* (A service's slide in What's new: its own mark on its own color, as its tile is drawn in Settings.) */
 .tour-ico.brand { background: none; }
 .tour-ico.brand .kind { width: 132px; height: 132px; border-radius: 36px; font-size: 44px; }

@@ -1,6 +1,6 @@
 // Cards, tiles and the grey placeholders shown while a page loads.
-import { esc, enc } from './util.js';
-import { fmt, left, sized, sources } from './core.js';
+import { $, esc, enc } from './util.js';
+import { clock, fmt, left, sized, sources } from './core.js';
 import { ICONS } from './icons.js';
 
 // ---- Library ---------------------------------------------------------------
@@ -108,7 +108,77 @@ export const skeletonShow = () => `<div class="show-head" aria-label="Loading"><
   <div class="eps sk-row">${'<div class="ep"><div class="art sk"></div><div class="sk sk-line"></div><div class="sk sk-line short"></div></div>'.repeat(6)}</div>`;
 export const skeletonChannels = (n = 8) => '<div class="sk sk-chan"></div>'.repeat(n);
 
-// ---- The live guide (.epg: YouTube TV's and Prime Video's) -------------------------------------------------
+// ---- The live guide (.epg: YouTube TV's, Prime Video's and Live TV's) -------------------------------------------
+// A row a channel: its part at the left stays put while time runs left to right, eight points a minute, a mark each half
+// hour, a line at now. The parts below are the three pages' own; each page draws its rows and says what a tap does.
+export const EPG_PPM = 8, EPG_HALF = 30 * 60e3;
+const EPG_ARROW = (d) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+/** The day a moment is on, as the top line says it: Today, Tomorrow, "Thu, Dec 10". `now`: the clock the guide goes by. */
+export const epgDay = (ms, now) => { const d = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5); return d <= 0 ? 'Today' : d === 1 ? 'Tomorrow' : new Date(ms).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
+/** A mark each half hour from `t0` to `end` (`x` places a moment). */
+export const epgHours = (t0, end, x) => { let h = ''; for (let t = Math.ceil(t0 / EPG_HALF) * EPG_HALF; t < end; t += EPG_HALF) h += `<span data-cl="${x(t)}">${esc(clock(t))}</span>`; return h; };
+/** The top line: the day, back to now (there once the guide has moved on), earlier, later, and the times.
+ *  `ids`: the page's own {day, live, hours, tag}. */
+export const epgHead = (ids, hours) => `<div class="epg-head"><div class="epg-ctl"><span class="epg-day" id="${ids.day}">Today</span><button class="epg-live" id="${ids.live}" type="button" data-epg-live="1" hidden>LIVE</button><button class="epg-arrow" type="button" data-epg="-1" aria-label="Earlier" disabled>${EPG_ARROW('M15 6l-6 6 6 6')}</button><button class="epg-arrow" type="button" data-epg="1" aria-label="Later">${EPG_ARROW('M9 6l6 6-6 6')}</button></div><div class="epg-hours"><div class="epg-line" id="${ids.hours}" data-wide="1">${hours}<b class="epg-now-tag" id="${ids.tag}" aria-label="Now"></b></div></div></div>`;
+/** Sizes and places, set from here (the page's rules allow no styles written into the markup). `W`: the line's width. */
+export function epgPlace(root, W) {
+  root.querySelectorAll('[data-wide]').forEach(e => { e.style.width = `${W}px`; });
+  root.querySelectorAll('.epg-line [data-cw]').forEach(e => { e.style.left = `${e.dataset.cl}px`; e.style.width = `${e.dataset.cw}px`; });
+  root.querySelectorAll('.epg-hours span[data-cl]').forEach(e => { e.style.left = `${e.dataset.cl}px`; });
+}
+/** A programme partly off the left keeps its words in view: they are moved to the box's visible end. */
+export function epgPin(sc) {
+  const s = sc.scrollLeft;
+  sc.querySelectorAll('.epg-cell').forEach((c) => {
+    const d = s - Number(c.dataset.cl), w = Number(c.dataset.cw), v = d > 0 && d < w - 70 ? Math.round(d) : 0;
+    if ((c.pinned || 0) === v) return;
+    c.pinned = v;
+    const t = c.firstElementChild; t.style.transform = v ? `translateX(${v}px)` : ''; t.style.maxWidth = v ? `${w - v}px` : '';
+  });
+}
+/** The line at now and its mark on the top line, `px` along; not shown once the guide has moved on past it (it would
+ *  show beside the channels' part). `ids`: {in, now, tag}. */
+export function epgNow(ids, px) {
+  const n = $(ids.now), t = $(ids.tag), sc = $(ids.in), gone = !!sc && px < sc.scrollLeft;
+  if (n) { n.style.left = `calc(var(--epg-left) + ${px}px)`; n.hidden = gone; }
+  if (t) { t.style.left = `${px}px`; t.hidden = gone; }
+}
+/** Moving sideways: the times follow, the words keep in view, the line at now, the arrows, back to now and the day.
+ *  `ids`: {in, hours, live, day}; `o`: {t0(), now() (the clocks), placeNow(), more() (more can come past the end),
+ *  any() (after any move), side(sc) (after one sideways)}. */
+export function epgWatch(el, ids, o) {
+  const sc = $(ids.in);
+  let pinning = false, x0 = 0;
+  sc.addEventListener('scroll', () => {
+    if (!sc.isConnected) return; // (a move that lands after the page has been drawn again)
+    if (o.any) o.any();
+    if (sc.scrollLeft === x0) return; // (up and down: nothing here moves)
+    x0 = sc.scrollLeft;
+    if (!pinning) { pinning = true; requestAnimationFrame(() => { pinning = false; epgPin(sc); }); }
+    $(ids.hours).style.transform = `translateX(${-sc.scrollLeft}px)`;
+    o.placeNow();
+    el.querySelector('[data-epg="-1"]').disabled = sc.scrollLeft < 4;
+    $(ids.live).hidden = sc.scrollLeft < 4; // (moved on from now: one press comes back to what is on)
+    el.querySelector('[data-epg="1"]').disabled = !(o.more && o.more()) && sc.scrollLeft > sc.scrollWidth - sc.clientWidth - 4;
+    $(ids.day).textContent = epgDay(o.t0() + sc.scrollLeft / EPG_PPM * 60e3, o.now());
+    if (o.side) o.side(sc);
+  }, { passive: true });
+}
+/** Back to now, earlier and later (an hour a press), when `e` is a tap on one of them: true when it was. */
+export function epgStep(e, sc, behavior = 'smooth') {
+  if (e.target.closest('[data-epg-live]')) { if (sc) sc.scrollTo({ left: 0, behavior }); return true; }
+  const n = e.target.closest('[data-epg]');
+  if (n) { if (sc) sc.scrollBy({ left: Number(n.dataset.epg) * 60 * EPG_PPM, behavior }); return true; }
+  return false;
+}
+// Dragging a guide sideways with a mouse (a finger scrolls it by itself); a drag is not taken for a tap (epgDragged).
+let epgDrag = null, epgMoved = false;
+document.addEventListener('pointerdown', (e) => { const sc = e.target.closest && e.target.closest('.epg-in'); epgMoved = false; if (sc && e.pointerType === 'mouse' && !e.target.closest('.epg-chan')) epgDrag = { sc, x: e.clientX, at: sc.scrollLeft }; });
+document.addEventListener('pointermove', (e) => { if (!epgDrag) return; const d = e.clientX - epgDrag.x; if (Math.abs(d) > 6) epgMoved = true; if (epgMoved) epgDrag.sc.scrollLeft = epgDrag.at - d; });
+document.addEventListener('pointerup', () => { epgDrag = null; });
+/** Is the tap being handled the end of a drag? True once: the next tap is a tap again. */
+export const epgDragged = () => { const d = epgMoved; epgMoved = false; return d; };
+
 // Its channels scroll in their own box, which takes the height the page has left: the page itself doesn't move, so its
 // heading stays clear of the bar, and the box ends above the tab bar. With room for fewer than three rows the box is a
 // screen high and the page scrolls to it. Measured as the guide is drawn and when the window changes size.

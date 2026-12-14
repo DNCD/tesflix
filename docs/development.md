@@ -77,6 +77,8 @@ WebCodecs needs a secure page, so open `http://localhost:8099` (localhost counts
 
 ```
 node test/mock-plex.mjs      # Plex on :32499, plus plex.tv under /tv (sign-in, friends, Plex Home, transcoder)
+                             # MOCK_EPG_MANY=1: 64 more Plex Channels, a guide for any day, to look at Live TV
+                             # (a playlist with a guide for it: /iptv/many.m3u, /iptv/guide.xml)
 node test/mock-media.mjs     # Jellyfin, Xtream, M3U and a live stream on :32500
 node test/flaky-proxy.mjs    # a proxy on :8794 that answers 502 on request, to try restarts and lost connections
 ```

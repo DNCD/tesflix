@@ -161,7 +161,8 @@ app.get('/api/src/stremio/home', (req, res) => res.json({ continue: [{ sk: 'stre
 app.get('/api/games', (req, res) => res.json({ pcs: [{ id: 'pc1', name: 'Gaming PC', games: [...many(8, (i, t) => ({ key: `g${i}`, name: t, source: 'epic', art: A('wide', i, t) })), { key: 'bp', name: 'Big Picture', source: 'bigpicture' }, { key: 'desk', name: 'Desktop', source: 'desktop' }] }], ps: { consoles: [] } }));
 app.get('/api/games/pc/:id/status', (req, res) => res.json({ online: true, busy: false }));
 app.get('/api/src/tv/live/groups', (req, res) => res.json({ groups: [{ name: 'News', count: 8 }, { name: 'Sports', count: 3 }], favorites: 0, recent: 0 }));
-app.get('/api/src/tv/live/channels', (req, res) => res.json({ channels: many(8, (i, t) => ({ sk: 'tv1', id: `ch${i}`, name: `${t} News`, num: 101 + i, logo: A('square', i, t), fav: false, now: { title: 'Evening news', start: now - 9e5, stop: now + 9e5 }, next: { title: 'Late news', start: now + 9e5 } })) }));
+app.get('/api/src/tv/live/channels', (req, res) => res.json({ channels: many(8, (i, t) => ({ sk: 'tv1', id: `ch${i}`, name: `${t} News`, num: 101 + i, logo: A('square', i, t), fav: false, now: { title: 'Evening news', start: now - 9e5, stop: now + 9e5 }, next: { title: 'Late news', start: now + 9e5 },
+  airs: [{ b: now - 9e5, e: now + 9e5, t: 'Evening news' }, { b: now + 9e5, e: now + 45e5, t: 'Late news', se: 3, ep: 12, nw: 1 }, { b: now + 45e5, e: now + 81e5, t: 'Overnight' }] })) }));
 // The services in their servers' Chrome: signed in, each its catalogue; signed out (cookie `out`), each its sign-in.
 app.get('/api/appletv/home', (req, res) => res.json(out(req) ? { signedIn: false } : C.appletv));
 app.post('/api/appletv/pair', (req, res) => res.json(PAIR));
@@ -200,7 +201,7 @@ const PAGES = [
   { id: 'youtube-music', url: '#/lib/ytmusic/library', ready: '.view .mz-card', app: 'ytmusic/library' },
   { id: 'twitch', url: '#/twitch', ready: '.view .card', app: 'twitch' },
   { id: 'stremio', url: '#/stremio', ready: '.view .card', app: 'stremio' },
-  { id: 'live-tv', url: '#/tv', ready: '.view .chan, .view .chan-main, .view .card', app: 'tv' },
+  { id: 'live-tv', url: '#/tv', ready: '.view .epg-row', app: 'tv' },
   { id: 'games', url: '#/games', ready: '.view .g-dev, .view .card', app: 'games' },
   { id: 'plex-library', url: '#/lib/plex1/1', ready: '.view .card', app: 'plex1/1' },
 ];
@@ -215,7 +216,7 @@ function measure(phone, hero) {
   const de = document.documentElement;
   if (de.scrollWidth > W + 0.5) out.overflow.push(`the page is ${de.scrollWidth}px wide on a ${W}px screen`);
   for (const el of document.querySelectorAll('.view *, .bar *, .dock *')) {
-    if (el.closest('.row, .eps, .chips, .pv-tabs, .vgrid-row, .rw, .nfh-grid, .lib-tabs, .g-devs, .shelf-tiles, .rail, .set-nav, .wv-cats, .dock, [data-nav]')) continue; // (rows that scroll sideways)
+    if (el.closest('.row, .eps, .chips, .pv-tabs, .vgrid-row, .rw, .nfh-grid, .lib-tabs, .g-devs, .shelf-tiles, .rail, .set-nav, .wv-cats, .dock, .epg-in, .epg-hours, [data-nav]')) continue; // (rows that scroll sideways, and a guide's times)
     const r = el.getBoundingClientRect();
     if (r.width && (r.right > W + 1 || r.left < -1) && seen(el) && getComputedStyle(el).position !== 'fixed' && !el.closest('.bb-art, .nfh-hero .nfh-bg, .page-art')) { out.overflow.push(`${name(el)} reaches ${Math.round(r.left)}–${Math.round(r.right)}px`); if (out.overflow.length > 6) break; }
   }

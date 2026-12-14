@@ -149,6 +149,35 @@ const EPG_CHANNELS = [
   epgCh('04', 'Hidden Channel', ['genre_news'], { hidden: true }),
   epgCh('05', 'Odd Channel', []),
 ];
+// MOCK_EPG_MANY=1 (for looking at the Live TV page, not for the tests, whose counts are of the five above): 64 more channels
+// across five categories, half with white logos made for a dark page and half with dark or coloured ones, and a guide for any
+// day, the same schedule however it is asked (episodes with their season and number, films with their year, some first airings).
+const MANY = !!process.env.MOCK_EPG_MANY;
+const SHOWS = ['Murder, She Wrote', 'The Price Is Right', 'Forensic Files', 'Baywatch', 'Hell’s Kitchen', 'Unsolved Mysteries', 'Top Gear', 'Antiques Roadshow', 'MythBusters', 'Bob Ross: The Joy of Painting'];
+const FILMS = [['The Great Escape', 1963], ['Rocky', 1976], ['Heat', 1995], ['Galaxy Quest', 1999], ['Arrival', 2016], ['Jaws', 1975]];
+const NAMES = ['NFL Channel', 'At the Movies', 'News Now', 'Crime 360', 'Kitchen TV', 'Retro Rerun', 'Game Show Central', 'Westerns', 'Kids Club', 'Nature Hour', 'Laugh Track', 'Sci-Fi Vault', 'Classic TV', 'Travel Plus', 'Weather Live', 'Docs Daily'];
+const CATS = ['genre_news', 'genre_movies', 'genre_classics', 'genre_comedy', 'genre_kids'];
+if (MANY) for (let k = 0; k < 64; k++) {
+  const n = String(10 + k), look = k % 2 ? 'w' : k % 4 ? 'd' : 'c';
+  EPG_CHANNELS.push(epgCh(n, `${NAMES[k % NAMES.length]}${k >= NAMES.length ? ` ${Math.floor(k / NAMES.length) + 1}` : ''}`, [CATS[k % 5], ...(k % 7 ? [] : [CATS[(k + 2) % 5]])], { vcn: String(1000 + k), thumb: `http://127.0.0.1:${port}/epg-pic/${look}-${n}.svg` }));
+}
+// A channel's schedule from a month before the stand-in started: programmes of set lengths, one after the other, the same on every ask.
+const LENS = [30, 60, 30, 90, 60, 120, 30, 45, 15, 60], SINCE = (Math.floor(Date.now() / 864e5) - 30) * 86400;
+function schedule(n, from, to) {
+  const out = [];
+  let t = SINCE - (n % 4) * 900, k = n;
+  while (t < to) {
+    const len = LENS[k % LENS.length] * 60, kind = k % 5;
+    if (t + len > from) {
+      const p = kind === 3 ? { type: 'movie', title: FILMS[k % FILMS.length][0], year: FILMS[k % FILMS.length][1] }
+        : kind === 4 ? { type: 'show', title: `${NAMES[n % NAMES.length]} Live` }
+        : { type: 'episode', title: `Episode ${k % 22 + 1}`, grandparentTitle: SHOWS[(k + n) % SHOWS.length], parentIndex: k % 9 + 1, index: k % 22 + 1 };
+      out.push({ ...p, Media: [{ beginsAt: t, endsAt: t + len, ...(kind !== 3 && k % 7 === 0 ? { premiere: true } : {}) }] });
+    }
+    t += len; k++;
+  }
+  return out;
+}
 app.use(['/epg', '/epg-ads', '/epg-pic'], (req, res, next) => {
   seen.epg.push({ path: req.baseUrl + req.path, token: epgToken(req), ua: String(req.get('user-agent') || '') });
   if (req.baseUrl === '/epg' && req.path !== '/' && !EPG_TOKENS.includes(epgToken(req))) return res.status(401).json({ Error: { code: 1001, message: 'You must provide a token!' } });
@@ -156,11 +185,17 @@ app.use(['/epg', '/epg-ads', '/epg-pic'], (req, res, next) => {
 });
 app.get('/epg', (req, res) => res.json({ MediaProvider: { Feature: [{ type: 'search' }, { type: 'grid', key: '/grid',
   PromotedGridChannelFilter: [{ identifier: 'featured', key: '/lineups/plex/channels/featured', title: 'Featured' }],
-  GridChannelFilter: [{ genreRatingKey: 'genre_movies', identifier: 'movies', key: '/lineups/plex/channels?genre=movies', title: 'Movies' }, { genreRatingKey: 'genre_news', identifier: 'news', key: '/lineups/plex/channels?genre=news', title: 'News' }, { genreRatingKey: 'genre_classics', identifier: 'classics', key: '/lineups/plex/channels?genre=classics', title: 'Classics' }] }] } }));
+  GridChannelFilter: [{ genreRatingKey: 'genre_movies', identifier: 'movies', key: '/lineups/plex/channels?genre=movies', title: 'Movies' }, { genreRatingKey: 'genre_news', identifier: 'news', key: '/lineups/plex/channels?genre=news', title: 'News' }, { genreRatingKey: 'genre_classics', identifier: 'classics', key: '/lineups/plex/channels?genre=classics', title: 'Classics' },
+    ...(MANY ? [{ genreRatingKey: 'genre_comedy', title: 'Comedy' }, { genreRatingKey: 'genre_kids', title: 'Kids' }] : [])] }] } }));
 app.get('/epg/lineups/plex/channels', (req, res) => res.json({ MediaContainer: { size: EPG_CHANNELS.length, Channel: EPG_CHANNELS } }));
-app.get('/epg/lineups/plex/channels/featured', (req, res) => res.json({ MediaContainer: { Channel: [EPG_CHANNELS[1]] } }));
+app.get('/epg/lineups/plex/channels/featured', (req, res) => res.json({ MediaContainer: { Channel: MANY ? EPG_CHANNELS.slice(5, 13) : [EPG_CHANNELS[1]] } }));
 app.get('/epg/grid', (req, res) => {
   if (String(req.query.channelGridKey || '').includes(',')) return res.status(400).end(); // (one channel an ask, as Plex's)
+  const many = MANY && /(\d\d)$/.exec(String(req.query.channelGridKey || ''));
+  if (many && Number(many[1]) >= 10) { // (one UTC day of the channel's schedule, a moment later, as Plex's take some tens of ms)
+    const from = Date.parse(String(req.query.date)) / 1000;
+    return setTimeout(() => res.json({ MediaContainer: { Metadata: Number.isNaN(from) ? [] : schedule(Number(many[1]), from, from + 86400).filter(p => p.Media[0].beginsAt >= from) } }), 30 + Math.random() * 120);
+  }
   const now = Math.floor(Date.now() / 1000), today = new Date().toISOString().slice(0, 10);
   if (req.query.date !== today) return res.json({ MediaContainer: { Metadata: [] } });
   res.json({ MediaContainer: { Metadata: [
@@ -177,7 +212,36 @@ app.get('/epg/library/parts/:part/:size.m3u8', (req, res) => {
   res.type('application/vnd.apple.mpegurl').send(list);
 });
 app.get('/epg-ads/seg/:n', (req, res) => res.type('video/mp2t').sendFile(path.join(dir, `live${Number(req.params.n)}.ts`)));
-app.get('/epg-pic/:name', (req, res) => res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#e5a00d"/></svg>`));
+// Logos: an orange square; with MOCK_EPG_MANY, w-… white lettering on nothing (made for a dark page), d-… dark, c-… coloured.
+const logoSvg = (look, label, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120">${look === 'c' ? '<rect x="20" y="20" width="200" height="80" rx="16" fill="#0a84ff"/>' : ''}<text x="120" y="74" font-family="Arial, sans-serif" font-size="40" font-weight="700" text-anchor="middle" fill="${fill}">${label}</text></svg>`;
+app.get('/epg-pic/:name', (req, res) => {
+  const m = /^([wdc])-(\d+)\.svg$/.exec(req.params.name);
+  if (!m) return res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#e5a00d"/></svg>`);
+  const label = NAMES[(Number(m[2]) - 10) % NAMES.length].split(/\s+/).map(w => w[0]).join('').slice(0, 4).toUpperCase();
+  res.type('svg').send(logoSvg(m[1], label, m[1] === 'w' ? '#fff' : m[1] === 'd' ? '#1c1c3a' : '#fff'));
+});
+// A provider's list for looking at the Live TV page: Local, with a guide (/iptv/guide.xml) and dark logos on nothing as
+// providers' often are; News, a channel beside Plex's; and Streams, links with no guide and no logo.
+app.get('/iptv/many.m3u', (req, res) => {
+  const local = Array.from({ length: 10 }, (_, k) => `#EXTINF:-1 tvg-id="loc${k}.mock" tvg-chno="${k + 2}" tvg-logo="http://127.0.0.1:${port}/iptv-pic/${k}.svg" group-title="Local",Local ${k + 2}\nhttp://tv.invalid/live/l${k}.ts`);
+  const streams = Array.from({ length: 6 }, (_, k) => `#EXTINF:-1 group-title="Streams",Camera ${k + 1}\nhttp://tv.invalid/live/s${k}.ts`);
+  res.type('audio/x-mpegurl').send(`#EXTM3U\n${local.join('\n')}\n#EXTINF:-1 tvg-id="loc0.mock" group-title="News",Provider News\nhttp://tv.invalid/live/n.ts\n${streams.join('\n')}\n`);
+});
+app.get('/iptv-pic/:n', (req, res) => res.type('svg').send(logoSvg('d', `L${Number.parseInt(req.params.n, 10) + 2}`, '#1c1c3a')));
+app.get('/iptv/guide.xml', (req, res) => {
+  const t = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
+  let x = '<?xml version="1.0"?><tv>';
+  const now = Date.now();
+  for (let k = 0; k < 10; k++) {
+    for (let s = Math.floor(now / 1800e3) * 1800e3 - 3600e3 - k * 600e3, j = 0; s < now + 13 * 3600e3; j++) {
+      const len = [30, 60, 60, 30, 90][(j + k) % 5] * 60e3;
+      const ep = (j + k) % 3 !== 2;
+      x += `<programme start="${t(s)}" stop="${t(s + len)}" channel="loc${k}.mock"><title>${ep ? SHOWS[(j + k) % SHOWS.length].replace(/&/g, '&amp;') : `Local News at ${new Date(s).getUTCHours()}`}</title>${ep ? `<episode-num system="xmltv_ns">${(j % 6)}.${(j * 3) % 20}.0/1</episode-num>` : ''}${ep && j % 4 === 0 ? '<new />' : ''}</programme>`;
+      s += len;
+    }
+  }
+  res.type('application/xml').send(`${x}</tv>`);
+});
 app.get('/discover/img/:name', (req, res) => {
   if (tv(req) !== 'mock-token') return res.status(401).end();
   res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#345"/><text x="10" y="150" fill="#fff">${req.params.name.replace(/[<&]/g, '')}</text></svg>`);

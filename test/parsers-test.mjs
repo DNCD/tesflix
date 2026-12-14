@@ -87,6 +87,15 @@ http://p.test/bare/stream
   check(list.length === 2, `xmltv: keeps the 2 programmes in the window for wanted channels (${list.length})`);
   check(list[0] && list[0].title === 'News & Views' && list[0].start === Date.UTC(2026, 10, 27, 11, 30), 'xmltv: entities decoded, UTC time');
   check(list[1] && list[1].title === 'Weather' && list[1].start === Date.UTC(2026, 10, 27, 12, 30), 'xmltv: CDATA and -0500 offset');
+  // What the guide says under a name, where the file has it: season and episode (xmltv_ns counts from 0; or on-screen
+  // S05E12), and a first airing.
+  const p2 = xmltvParser(new Set(['b.us']), { now });
+  p2.take(`<tv><programme start="20261127113000 +0000" stop="20261127120000 +0000" channel="b.us"><title>A</title><episode-num system="dd_progid">EP1</episode-num><episode-num system="xmltv_ns">4.11.0/1</episode-num><new /></programme>
+<programme start="20261127120000 +0000" stop="20261127123000 +0000" channel="b.us"><title>B</title><episode-num system="onscreen">S02E03</episode-num></programme>
+<programme start="20261127123000 +0000" stop="20261127130000 +0000" channel="b.us"><title>C</title><episode-num system="xmltv_ns">.7.</episode-num></programme>
+<programme start="20261127130000 +0000" stop="20261127133000 +0000" channel="b.us"><title>D</title></programme></tv>`);
+  const said2 = (p2.done().get('b.us') || []).map(q => [q.title, q.season, q.episode, q.premiere].filter(v => v !== undefined).join(' ')).join(' | ');
+  check(said2 === 'A 5 12 true | B 2 3 | C 8 | D', `xmltv: season and episode, a first airing, where the guide has them (${said2})`);
   // A playing channel's programme, from that same guide list (lib/iptv.js guideAt), and from Xtream's short guide.
   const { guideAt } = await import('../lib/iptv.js');
   const on = guideAt(list, now), last = guideAt(list, Date.UTC(2026, 10, 27, 12, 45));
@@ -1900,6 +1909,18 @@ lines
     { type: 'movie', title: 'Broken', Media: [{ beginsAt: T + 100, endsAt: T + 100 }] }, { type: 'movie', title: '', Media: [{ beginsAt: T, endsAt: T + 60 }] },
   ] } });
   check(grid.map(p => `${p.title}@${(p.start / 1000) - T}`).join() === 'The Show@0,The Show@1800,Late Film@3600' && grid[0].stop === (T + 1800) * 1000, 'plex channels: a guide in order, an episode by its show’s name, each airing once, none without a title or a length');
+  // What Plex's guide says under a name: an episode's season and number, a film's year, a first airing (per airing).
+  const more = pl.parseGrid({ MediaContainer: { Metadata: [
+    { type: 'episode', title: 'Pilot', grandparentTitle: 'The Show', parentIndex: 5, index: 12, year: 2020, Media: [{ beginsAt: T, endsAt: T + 1800, premiere: true }, { beginsAt: T + 7200, endsAt: T + 9000 }] },
+    { type: 'movie', title: 'Late Film', year: 1999, parentIndex: 3, Media: [{ beginsAt: T + 1800, endsAt: T + 7200 }] },
+    { type: 'episode', title: 'Odd', grandparentTitle: 'Odd Show', parentIndex: '', index: null, Media: [null, { beginsAt: T + 9000, endsAt: T + 9600 }] },
+    { type: 'show', title: 'News at Ten', year: 2024, Media: [{ beginsAt: T + 9600, endsAt: T + 12000 }] },
+  ] } });
+  const said = (p) => [p.title, p.season, p.episode, p.year, p.premiere].filter(v => v !== undefined).join(' ');
+  check(more.map(said).join(' | ') === 'The Show 5 12 true | Late Film 1999 | The Show 5 12 | Odd Show | News at Ten', `plex channels: season and episode of an episode, a film’s year, a first airing marked on that airing alone (${more.map(said).join(' | ')})`);
+  const iptvM = await import('../lib/iptv.js');
+  check(JSON.stringify(iptvM.airsOf(more, (T + 1800) * 1000, (T + 9000) * 1000)) === JSON.stringify([{ b: (T + 1800) * 1000, e: (T + 7200) * 1000, t: 'Late Film', y: 1999 }, { b: (T + 7200) * 1000, e: (T + 9000) * 1000, t: 'The Show', se: 5, ep: 12 }]),
+    'live tv: the grid’s programmes for a stretch, those overlapping it, with what is said under each name');
   // Each person's own: their token, their favourites; nothing of the token in what the page is sent; failures said by side and step.
   const was = config.settings.configDir, realFetch = globalThis.fetch;
   config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-plexlive-'));
@@ -1941,10 +1962,22 @@ lines
   const gd = await whoM.run(owner, () => pl.guide([...ids, 'live.nothing']));
   const grids = asks.filter(a => a.path === '/grid');
   check(gd.channels.length === 13 && gd.channels.every(c => c.now && c.now.title.startsWith('Show g') && c.next && c.next.title === 'After'), 'plex channels: the guide for the channels in view: now and next of each');
-  check(grids.length === 13 && most <= 4 && grids.every(a => new URLSearchParams(a.q).getAll('channelGridKey').length === 1 && a.token === 'tok-owner-0123'), `plex channels: one channel an ask, at most four at a time (${most}), with the person’s token`);
+  check(grids.length === 13 && most > 4 && most <= 16 && grids.every(a => new URLSearchParams(a.q).getAll('channelGridKey').length === 1 && a.token === 'tok-owner-0123'), `plex channels: one channel an ask, at most sixteen at a time (${most}), with the person’s token`);
   const again = await whoM.run(friend, () => pl.liveChannels(pl.source(), 'News'));
   check(again.channels.every(c => c.later === false && c.now && c.now.title.startsWith('Show')) && asks.filter(a => a.path === '/grid').length === 13, 'plex channels: a guide is kept and given to the next list, a friend’s too, without asking again');
-  check((await whoM.run(owner, () => pl.guide(Array.from({ length: 40 }, () => ids[0])))).channels.length === 1, 'plex channels: one ask names a channel once, and at most 24');
+  check((await whoM.run(owner, () => pl.guide(Array.from({ length: 60 }, () => ids[0])))).channels.length === 1 && (await whoM.run(owner, () => pl.guide([...ids, ...ids.map(x => `${x}0`), ...Array.from({ length: 40 }, (_, k) => `live.c${k}`)]))).channels.length === 13,
+    'plex channels: one ask names a channel once, and only channels of the lineup');
+  // The Live TV page's grid: a list with each channel's programmes (as kept), and a stretch asked for as the page moves on.
+  const gl = await whoM.run(owner, () => pl.liveChannels(pl.source(), 'News', { grid: true }));
+  check(gl.channels.length === 13 && gl.channels.every(c => Array.isArray(c.airs) && c.airs.length === 2 && c.airs[0].t.startsWith('Show g') && c.airs[1].t === 'After' && c.airs[0].e === c.airs[1].b) && !('airs' in again.channels[0]),
+    'plex channels: the grid’s list carries each channel’s programmes as kept (and only the grid’s)');
+  const n0 = Date.now(), before2 = asks.length;
+  const sp = await whoM.run(owner, () => pl.guide(ids.slice(0, 2), { from: n0 + 26 * 3600e3, to: n0 + 30 * 3600e3 }));
+  const spAsks = asks.slice(before2).filter(a => a.path === '/grid');
+  check(sp.channels.length === 2 && sp.channels.every(c => Array.isArray(c.airs) && c.airs.length === 0) && spAsks.length >= 2 && spAsks.every(a => new URLSearchParams(a.q).get('date') !== new Date(n0).toISOString().slice(0, 10)),
+    `plex channels: a later stretch asks for the days it falls on, one channel an ask (${spAsks.map(a => new URLSearchParams(a.q).get('date')).join(' ')})`);
+  const far = await whoM.run(owner, () => pl.guide(ids.slice(0, 1), { from: n0 - 9 * 86400e3, to: n0 + 9 * 86400e3 }));
+  check(far.channels.length === 1 && asks.slice(before2).filter(a => a.path === '/grid').length <= spAsks.length + 4, 'plex channels: a stretch is two days at most an ask, from a day back at most');
   whoM.run(owner, () => pl.toggleFavorite(ids[0], true));
   const favs = [await whoM.run(owner, () => pl.liveGroups(pl.source())), await whoM.run(friend, () => pl.liveGroups(pl.source()))];
   check(favs[0].favorites === 1 && favs[1].favorites === 0, 'plex channels: favourites are each person’s own');

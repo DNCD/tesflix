@@ -7,15 +7,15 @@
 // end comes into view. Prime Video's category chips sit over it.
 import { $, esc } from './util.js';
 import { PLAY_DARK, api, clock, toast } from './core.js';
-import { fitGuide } from './cards.js';
+import { EPG_HALF as HALF, EPG_PPM as PPM, epgDay, epgDragged, epgHead, epgHours, epgNow, epgPin, epgPlace, epgStep, epgWatch, fitGuide } from './cards.js';
 
-const PPM = 8, HALF = 30 * 60e3, DAY = 864e5, SPAN = 12 * 3600e3;
+const SPAN = 12 * 3600e3;
 let off = 0; // (the server's clock less this screen's: what is on is worked out on the server's)
 export const nowMs = () => Date.now() + off;
 /** The server's time as it answered (each answer of a live page carries it). */
 export const setNow = (n) => { if (Number(n) > 0) off = Number(n) - Date.now(); };
 
-const dayWord = (ms) => { const d = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(nowMs()).setHours(0, 0, 0, 0)) / DAY); return d <= 0 ? 'Today' : d === 1 ? 'Tomorrow' : new Date(ms).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
+const dayWord = (ms) => epgDay(ms, nowMs());
 /** When an event starts, said plainly: "6:30 PM", "Tomorrow 2:30 AM", "Thu, Dec 10 7:00 PM". */
 export const whenText = (ms) => { const w = dayWord(ms); return w === 'Today' ? clock(ms) : `${w} ${clock(ms)}`; };
 // (…and inside a sentence: "Starts tomorrow 2:30 AM".)
@@ -66,7 +66,6 @@ let G = null; // what is drawn: {chip, chips, rows, page, more, t0, end, loading
 let kept = null; // where the channels were scrolled to, {chip, top}: the guide opens there again
 const x = (ms) => Math.round((ms - G.t0) / 60e3 * PPM);
 const on = (a) => a.b <= nowMs() && a.e > nowMs();
-const ARROW = (d) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 
 function cell(s, a, i, all) {
   const live = on(a), until = all[i + 1] ? Math.min(a.e, all[i + 1].b) : a.e, l = live ? 0 : Math.max(0, x(a.b)), r = Math.min(x(G.end), x(until));
@@ -78,30 +77,12 @@ function rowHtml(s) {
   const airs = (s.airs || []).filter(q => q.e > G.t0 && q.b < G.end);
   return `<div class="epg-row" data-row="${esc(s.id)}" data-st="${esc(s.name)}"><div class="epg-chan"><a class="chan-logo" href="#/prime/live" ${tap} aria-label="${esc(`${s.name}, ${t}`)}">${s.logo ? `<img loading="lazy" src="${esc(s.logo)}" alt="">` : `<span>${esc(s.name.slice(0, 6))}</span>`}</a><a class="chan-thumb" href="#/prime/live" ${tap} tabindex="-1" aria-hidden="true">${a && a.pic ? `<img loading="lazy" src="${esc(a.pic)}" alt="">` : ''}<i class="epg-prog" data-w="${pctOf(a)}"></i></a></div><div class="epg-line" data-wide="1">${airs.map((q, i) => cell(s, q, i, airs)).join('')}</div></div>`;
 }
-// Sizes and places are set from here (the page's rules allow no styles written into the markup).
-function place(root) {
-  const W = x(G.end);
-  root.querySelectorAll('[data-wide]').forEach(e => { e.style.width = `${W}px`; });
-  root.querySelectorAll('.epg-cell[data-cl]').forEach(e => { e.style.left = `${e.dataset.cl}px`; e.style.width = `${e.dataset.cw}px`; });
-  root.querySelectorAll('.epg-hours span[data-cl]').forEach(e => { e.style.left = `${e.dataset.cl}px`; });
-}
-// A programme partly off the left keeps its words in view: they are moved to the box's visible end.
-function pin(sc) {
-  const s = sc.scrollLeft;
-  sc.querySelectorAll('.epg-cell').forEach((c) => {
-    const d = s - Number(c.dataset.cl), w = Number(c.dataset.cw), v = d > 0 && d < w - 70 ? Math.round(d) : 0;
-    if ((c.pinned || 0) === v) return;
-    c.pinned = v;
-    const t = c.firstElementChild; t.style.transform = v ? `translateX(${v}px)` : ''; t.style.maxWidth = v ? `${w - v}px` : '';
-  });
-}
-function placeNow() {
-  const n = $('pv-now'), t = $('pv-now-tag'), px = x(nowMs());
-  const sc = $('pv-in'), gone = !!sc && px < sc.scrollLeft;
-  if (n) { n.style.left = `calc(var(--epg-left) + ${px}px)`; n.hidden = gone; }
-  if (t) { t.style.left = `${px}px`; t.hidden = gone; }
-}
-const hoursHtml = () => { let h = ''; for (let t = Math.ceil(G.t0 / HALF) * HALF; t < G.end; t += HALF) h += `<span data-cl="${x(t)}">${esc(clock(t))}</span>`; return h; };
+// (The guide's parts are the app's own: public/cards.js.)
+const IDS = { in: 'pv-in', now: 'pv-now', tag: 'pv-now-tag', hours: 'pv-hours', live: 'pv-golive', day: 'pv-day' };
+const place = (root) => epgPlace(root, x(G.end));
+const pin = epgPin;
+const placeNow = () => epgNow(IDS, x(nowMs()));
+const hoursHtml = () => epgHours(G.t0, G.end, x);
 const chipsHtml = () => (G.chips.length ? `<nav class="chips pv-cats" aria-label="Kinds of channel">${G.chips.map(c => `<button class="chip${c.id === G.chip ? ' on' : ''}" type="button" data-chip="${esc(c.id)}"${c.id === G.chip ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${esc(c.label)}</button>`).join('')}</nav>` : '');
 
 /** The guide's place on the Live TV page (its chips and its grid), for prime.js to put after the events; `note`, the page's
@@ -123,24 +104,12 @@ function drawGuide() {
   G.end = spanEnd();
   G.sig = sigNow();
   if (!G.rows.length) { el.innerHTML = `<p class="muted">${G.chip === 'favorites' ? 'No favorite channels yet. Add them with the heart in Prime Video’s own guide.' : 'No free channels of this kind are on right now.'}</p>`; return; }
-  el.innerHTML = `<div class="epg glass pv-epg"><div class="epg-head"><div class="epg-ctl"><span class="epg-day" id="pv-day">Today</span><button class="epg-live" id="pv-golive" type="button" data-epg-live="1" hidden>LIVE</button><button class="epg-arrow" type="button" data-epg="-1" aria-label="Earlier" disabled>${ARROW('M15 6l-6 6 6 6')}</button><button class="epg-arrow" type="button" data-epg="1" aria-label="Later">${ARROW('M9 6l6 6-6 6')}</button></div><div class="epg-hours"><div class="epg-line" id="pv-hours" data-wide="1">${hoursHtml()}<b class="epg-now-tag" id="pv-now-tag" aria-label="Now"></b></div></div></div><div class="epg-in" id="pv-in"><div class="epg-rows">${G.rows.map(rowHtml).join('')}<i class="epg-now" id="pv-now"></i></div><div class="pv-tail" id="pv-gend"></div></div></div>`;
+  el.innerHTML = `<div class="epg glass pv-epg">${epgHead(IDS, hoursHtml())}<div class="epg-in" id="pv-in"><div class="epg-rows">${G.rows.map(rowHtml).join('')}<i class="epg-now" id="pv-now"></i></div><div class="pv-tail" id="pv-gend"></div></div></div>`;
   place(el); placeNow();
   fitGuide();
   const sc = $('pv-in');
   if (kept && kept.chip === G.chip) sc.scrollTop = kept.top;
-  let pinning = false, x0 = 0;
-  sc.addEventListener('scroll', () => {
-    kept = { chip: G.chip, top: sc.scrollTop };
-    if (sc.scrollLeft === x0) return; // (up and down: nothing here moves)
-    x0 = sc.scrollLeft;
-    if (!pinning) { pinning = true; requestAnimationFrame(() => { pinning = false; pin(sc); }); }
-    $('pv-hours').style.transform = `translateX(${-sc.scrollLeft}px)`;
-    placeNow();
-    el.querySelector('[data-epg="-1"]').disabled = sc.scrollLeft < 4;
-    $('pv-golive').hidden = sc.scrollLeft < 4; // (moved on from now: one press comes back to what is on)
-    el.querySelector('[data-epg="1"]').disabled = sc.scrollLeft > sc.scrollWidth - sc.clientWidth - 4;
-    $('pv-day').textContent = dayWord(G.t0 + sc.scrollLeft / PPM * 60e3);
-  }, { passive: true });
+  epgWatch(el, IDS, { t0: () => G.t0, now: nowMs, placeNow, any: () => { kept = { chip: G.chip, top: sc.scrollTop }; } });
   // More channels as the end of the list comes into view, as Prime Video's own guide has them.
   if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver((es, io) => {
     if (!es.some(e => e.isIntersecting) || !$('pv-now') || !G) return;
@@ -199,18 +168,13 @@ async function pickChip(id) {
 }
 
 // ---- What a tap does in the guide (prime.js plays what has data-play) ------------------------------------------
-// Dragging the guide sideways with a mouse (a finger scrolls it by itself); a drag is not taken for a tap.
-let drag = null, dragged = false;
-document.addEventListener('pointerdown', (e) => { const sc = e.target.closest && e.target.closest('#pv-in'); dragged = false; if (sc && e.pointerType === 'mouse' && !e.target.closest('.epg-chan')) drag = { sc, x: e.clientX, at: sc.scrollLeft }; });
-document.addEventListener('pointermove', (e) => { if (!drag) return; const d = e.clientX - drag.x; if (Math.abs(d) > 6) dragged = true; if (dragged) drag.sc.scrollLeft = drag.at - d; });
-document.addEventListener('pointerup', () => { drag = null; });
+// (A mouse drags the guide sideways: public/cards.js. A drag is not taken for a tap.)
 /** A tap on the Prime Video page that is the guide's or a live card's own (true when it was): a chip, the arrows, a later
  *  programme or an event not yet begun. */
 export function liveTap(e) {
-  if (dragged) { dragged = false; e.preventDefault(); return true; }
+  if (epgDragged()) { e.preventDefault(); return true; }
   const c = e.target.closest('[data-chip]'); if (c) { e.preventDefault(); pickChip(c.dataset.chip); return true; }
-  if (e.target.closest('[data-epg-live]')) { const sc = $('pv-in'); if (sc) sc.scrollTo({ left: 0, behavior: 'smooth' }); return true; }
-  const n = e.target.closest('[data-epg]'); if (n) { const sc = $('pv-in'); if (sc) sc.scrollBy({ left: Number(n.dataset.epg) * 60 * PPM, behavior: 'smooth' }); return true; }
+  if (epgStep(e, $('pv-in'))) return true;
   const l = e.target.closest('[data-later]');
   if (l && Number(l.dataset.later) <= nowMs() && l.closest('[data-row]')) { // (it has begun since the guide was drawn: it plays)
     const row = l.closest('[data-row]'); l.dataset.play = row.dataset.row; l.dataset.st = row.dataset.st || ''; l.removeAttribute('data-later'); l.classList.add('on');

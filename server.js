@@ -1970,11 +1970,14 @@ app.get('/api/src/:sk/subs/:id/:sub', wrap(async (req, res) => {
 
 // Live TV as one list, every provider a person has added together ("tv" stands where one source's id would).
 app.get('/api/src/tv/live/groups', wrap(async (req, res) => res.json(await sources.liveGroupsAll())));
-app.get('/api/src/tv/live/channels', wrap(async (req, res) => res.json(await sources.liveChannelsAll(str(req.query.group, 200)))));
+// (?grid=1: each channel with its programmes, as the Live TV page's grid draws them.)
+app.get('/api/src/tv/live/channels', wrap(async (req, res) => res.json(await sources.liveChannelsAll(str(req.query.group, 200), { grid: req.query.grid === '1' }))));
 app.get('/api/src/:sk/live/groups', wrap(async (req, res) => res.json(await sources.liveGroups(sk(req)))));
-app.get('/api/src/:sk/live/channels', wrap(async (req, res) => res.json(await sources.liveChannels(sk(req), str(req.query.group, 200)))));
-// Now and next for the channels in view that came without them (`later`, lib/plexlive.js): ?ids=live.a,live.b (at most 24).
-app.get('/api/src/:sk/live/guide', wrap(async (req, res) => res.json(await sources.liveGuide(sk(req), str(req.query.ids, 3000).split(',').filter(Boolean).slice(0, 24)))));
+app.get('/api/src/:sk/live/channels', wrap(async (req, res) => res.json(await sources.liveChannels(sk(req), str(req.query.group, 200), { grid: req.query.grid === '1' }))));
+// The guide for the channels drawn that came without it (`later`, lib/plexlive.js): ?ids=live.a,live.b (at most 48), and
+// for a stretch of the grid &from=&to= (ms): its programmes.
+app.get('/api/src/:sk/live/guide', wrap(async (req, res) => res.json(await sources.liveGuide(sk(req), str(req.query.ids, 6000).split(',').filter(Boolean).slice(0, 48),
+  { from: Number(req.query.from) || 0, to: Number(req.query.to) || 0 }))));
 app.post('/api/src/:sk/live/fav', wrap(async (req, res) => {
   const b = req.body || {};
   sources.favorite(sk(req), str(b.id, 100), !!b.on);
