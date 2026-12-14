@@ -58,6 +58,55 @@ const isParam = (t, hevc) => hevc ? t >= 32 && t <= 34 : t === 7 || t === 8;
 const isPicture = (t, hevc) => hevc ? t < 32 : t >= 1 && t <= 5;
 const isIdr = (t, hevc) => hevc ? t >= 16 && t <= 21 : t === 5;
 
+/** The controller that plays: the first connected one with the standard layout, else the first connected one. */
+export function pickPad(list) {
+  return list.find(p => p && p.connected && p.mapping === 'standard') || list.find(p => p && p.connected) || null;
+}
+const canBuzz = (p) => !!(p && p.connected && p.vibrationActuator && typeof p.vibrationActuator.playEffect === 'function');
+
+/**
+ * Rumble on the controller. Games send it as changes (on, off), some many times a second; an effect only lasts as
+ * long as asked, so a held one is renewed until it's turned off. `pads()`: the controllers there are.
+ *   set(l, r, lt, rt, now)  what the game asks for, 0-255 (the triggers' motors: undefined when it has none);
+ *                           played only when it differs from what is held
+ *   tick(now)               renews a held one (call it often)
+ *   stop()                  ends it (the stream ended)
+ * The controller that plays, if it can vibrate; otherwise the first that can. Its trigger motors where it has them
+ * and the game sends them. A controller or browser that can't vibrate: nothing happens.
+ */
+export function rumbler(pads, { lastsMs = 150, renewMs = 100 } = {}) {
+  let held = [0, 0, null, null], at = -Infinity, padIndex = -1;
+  const level = (v) => Math.max(0, Math.min(255, Math.round(Number(v) || 0)));
+  const on = () => held.some(v => v > 0);
+  const choose = () => { const list = pads(), p = pickPad(list); return canBuzz(p) ? p : list.find(canBuzz) || null; };
+  const quiet = (p) => { try { const a = p.vibrationActuator, r = a.reset ? a.reset() : a.playEffect('dual-rumble', { duration: 0, strongMagnitude: 0, weakMagnitude: 0 }); if (r && r.catch) r.catch(() => {}); } catch {} };
+  function play(now) {
+    at = now;
+    const p = choose();
+    if (padIndex >= 0 && (!p || p.index !== padIndex)) { const old = pads().find(x => x && x.index === padIndex); if (canBuzz(old)) quiet(old); } // (another controller took over)
+    padIndex = p ? p.index : -1;
+    if (!p) return;
+    if (!on()) return quiet(p);
+    const [l, r, lt, rt] = held, act = p.vibrationActuator;
+    const triggers = lt !== null && act.effects && [...act.effects].includes('trigger-rumble');
+    const o = { duration: lastsMs, startDelay: 0, strongMagnitude: l / 255, weakMagnitude: r / 255 };
+    if (triggers) { o.leftTrigger = lt / 255; o.rightTrigger = rt / 255; }
+    try { const x = act.playEffect(triggers ? 'trigger-rumble' : 'dual-rumble', o); if (x && x.catch) x.catch(() => {}); } catch {}
+  }
+  return {
+    set(l, r, lt, rt, now) {
+      const t = lt != null || rt != null;
+      const next = [level(l), level(r), t ? level(lt) : null, t ? level(rt) : null];
+      if (next.every((v, i) => v === held[i])) return false;
+      held = next;
+      play(now);
+      return true;
+    },
+    tick(now) { if (on() && now - at > renewMs) play(now); },
+    stop() { if (on()) { held = [0, 0, null, null]; play(at); } padIndex = -1; },
+  };
+}
+
 /**
  * Start a game stream into `canvas`.
  * opts: {kind, id, height, fps, kbps, hevc, auto (the server fits the picture to the connection as it goes), car, onState(text|null), onEnd(reason, error), onMenu(),
@@ -85,6 +134,7 @@ export function playGame(canvas, opts) {
     clearInterval(padTimer);
     clearInterval(telTimer);
     clearInterval(pingTimer);
+    buzz.stop();
     try { ws.close(); } catch {}
     try { decoder && decoder.state !== 'closed' && decoder.close(); } catch {}
     try { audioDec && audioDec.state !== 'closed' && audioDec.close(); } catch {}
@@ -257,7 +307,7 @@ export function playGame(canvas, opts) {
       else if (m.t === 'quality') { quality = m; }
       else if (m.t === 'connected') state('Starting…');
       else if (m.t === 'audio') { audioCfg = { channels: m.channels || 2, rate: m.rate || 48000 }; }
-      else if (m.t === 'rumble') rumble(m.l, m.r);
+      else if (m.t === 'rumble') buzz.set(m.l, m.r, m.lt, m.rt, at);
       else if (m.t === 'slow') { if (opts.onSlow) opts.onSlow(); }
       else if (m.t === 'psn') state('Reaching your PlayStation through PlayStation Network…'); // (a console away from the server: up to a minute)
       else if (m.t === 'waiting') state('Waiting for the PlayStation to finish the last session…');
@@ -276,20 +326,9 @@ export function playGame(canvas, opts) {
   let lastSent = '', lastAt = 0, comboSince = 0, menuOpen = false;
   const pad = new DataView(new ArrayBuffer(17));
   pad.setUint8(0, 1);
-  // Rumble comes as changes (on, off), and an effect only lasts as long as asked:
-  // keep a rumble going until it's turned off.
-  let rumbleLR = [0, 0], rumbleAt = 0;
-  function rumble(l, r) { rumbleLR = [l || 0, r || 0]; playRumble(); }
-  function playRumble() {
-    rumbleAt = performance.now();
-    const gp = activePad();
-    const act = gp && gp.vibrationActuator;
-    if (act && act.playEffect) act.playEffect('dual-rumble', { duration: 150, strongMagnitude: rumbleLR[0] / 255, weakMagnitude: rumbleLR[1] / 255 }).catch(() => {});
-  }
-  function activePad() {
-    const list = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
-    return list.find(p => p.connected && p.mapping === 'standard') || list.find(p => p.connected) || null;
-  }
+  const allPads = () => navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  const buzz = rumbler(allPads);
+  function activePad() { return pickPad(allPads()); }
   const axis = (v) => Math.max(-32767, Math.min(32767, Math.round((v || 0) * 32767)));
   // The on-screen touch controller (see setTouch), combined with a paired one.
   const touch = { buttons: 0, l2: 0, r2: 0, lx: 0, ly: 0, rx: 0, ry: 0 };
@@ -343,7 +382,7 @@ export function playGame(canvas, opts) {
     lastTick = now;
     if (late > tel.stallMax) tel.stallMax = late;
     readPad();
-    if ((rumbleLR[0] || rumbleLR[1]) && now - rumbleAt > 100) playRumble();
+    buzz.tick(now);
   }, 8);
 
   return {

@@ -151,6 +151,120 @@ ok(JSON.stringify(svcFigures({ t: 'svc', rttMs: 3.14159, lostPct: 0.5, host: '19
   await a.close(); await b.close();
 }
 
+// ---- the game page's rumble (public/game.js rumbler) ----
+{
+  const { rumbler, pickPad } = await import('../public/game.js');
+  const fakePad = (index, { mapping = 'standard', can = true, effects } = {}) => {
+    const calls = [];
+    const act = can ? { playEffect: (type, o) => { calls.push({ type, ...o }); return Promise.resolve('complete'); }, reset: () => { calls.push({ type: 'reset' }); return Promise.resolve('complete'); } } : null;
+    if (act && effects) act.effects = effects;
+    return { index, connected: true, mapping, calls, vibrationActuator: act };
+  };
+  let pads = [fakePad(0)];
+  const r = rumbler(() => pads);
+  const p0 = pads[0];
+  ok(r.set(200, 100, undefined, undefined, 0) && p0.calls.length === 1 && p0.calls[0].type === 'dual-rumble' && Math.abs(p0.calls[0].strongMagnitude - 200 / 255) < 1e-9 && Math.abs(p0.calls[0].weakMagnitude - 100 / 255) < 1e-9 && p0.calls[0].duration === 150,
+    'rumble: played at once, the left as the strong motor');
+  for (let t = 1; t <= 60; t++) r.set(200, 100, undefined, undefined, t); // (a game sending the same, over and over)
+  ok(p0.calls.length === 1, 'rumble: the same again is not played again');
+  r.tick(90);
+  ok(p0.calls.length === 1, 'rumble: not renewed before 100 ms');
+  r.tick(101);
+  r.tick(150);
+  r.tick(202);
+  ok(p0.calls.length === 3 && p0.calls[2].strongMagnitude === p0.calls[0].strongMagnitude, 'rumble: a held one is renewed until it is turned off');
+  r.set(0, 0, undefined, undefined, 210);
+  r.tick(400);
+  ok(p0.calls.length === 4 && p0.calls[3].type === 'reset', 'rumble: zeros stop it, and nothing more is played');
+  r.set(0, 0, undefined, undefined, 410);
+  ok(p0.calls.length === 4, 'rumble: zeros again: nothing');
+
+  // A controller that can't vibrate plays the game: one that can takes the rumble. None can: nothing, and nothing breaks.
+  pads = [fakePad(0, { can: false }), fakePad(1, { mapping: '' })];
+  const r2 = rumbler(() => pads);
+  r2.set(50, 60, undefined, undefined, 0);
+  ok(pickPad(pads) === pads[0] && pads[1].calls.length === 1 && pads[1].calls[0].type === 'dual-rumble', 'rumble: the controller that plays can’t vibrate: the first that can does');
+  pads = [fakePad(0, { can: false })];
+  const r3 = rumbler(() => pads);
+  let threw = false;
+  try { r3.set(255, 255, 0, 0, 0); r3.tick(500); r3.stop(); } catch { threw = true; }
+  ok(!threw, 'rumble: no controller that can vibrate: nothing happens');
+
+  // The triggers' motors, where the controller has them and the game sends them.
+  pads = [fakePad(0, { effects: ['dual-rumble', 'trigger-rumble'] })];
+  const r4 = rumbler(() => pads);
+  r4.set(10, 20, 51, 255, 0);
+  const c = pads[0].calls[0];
+  ok(c.type === 'trigger-rumble' && Math.abs(c.leftTrigger - 0.2) < 1e-9 && c.rightTrigger === 1 && Math.abs(c.strongMagnitude - 10 / 255) < 1e-9, 'rumble: the triggers’ motors where the controller has them');
+  r4.set(10, 20, undefined, undefined, 5);
+  ok(pads[0].calls[1].type === 'dual-rumble' && !('leftTrigger' in pads[0].calls[1]), '…and the two main motors when the game sends no triggers');
+  pads = [fakePad(0, { effects: ['dual-rumble'] })];
+  const r5 = rumbler(() => pads);
+  r5.set(10, 20, 51, 255, 0);
+  ok(pads[0].calls[0].type === 'dual-rumble' && !('leftTrigger' in pads[0].calls[0]), 'rumble: a controller without trigger motors gets the main ones');
+
+  // The stream ends: it stops; nothing is played after.
+  pads = [fakePad(0)];
+  const r6 = rumbler(() => pads);
+  r6.set(100, 100, undefined, undefined, 0);
+  r6.stop();
+  r6.tick(1000);
+  ok(pads[0].calls.length === 2 && pads[0].calls[1].type === 'reset', 'rumble: stopped when the stream ends');
+  const r7 = rumbler(() => pads);
+  r7.stop();
+  ok(pads[0].calls.length === 2, 'rumble: nothing held at the end: nothing played');
+
+  // Another controller takes over while it rumbles: the first is stopped, the new one carries on.
+  const a = fakePad(0), b = fakePad(1);
+  pads = [a, b];
+  const r8 = rumbler(() => pads);
+  r8.set(90, 90, undefined, undefined, 0);
+  pads = [b, a]; a.mapping = ''; // (the first now plays second)
+  r8.tick(120);
+  ok(a.calls.length === 2 && a.calls[1].type === 'reset' && b.calls.length === 1 && b.calls[0].type === 'dual-rumble', 'rumble: moves with the controller that plays');
+}
+
+// ---- GeForce NOW's vibration on the page's own connection (public/gfn-stream.js), with a stand-in for the browser ----
+{
+  const saved = { WebSocket: globalThis.WebSocket, location: globalThis.location, RTCPeerConnection: globalThis.RTCPeerConnection, RTCRtpReceiver: globalThis.RTCRtpReceiver, addEventListener: globalThis.addEventListener, removeEventListener: globalThis.removeEventListener };
+  const toServer = [], listeners = {};
+  class FakeSocket { constructor() { this.readyState = 0; FakeSocket.last = this; setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); }, 0); } send(d) { toServer.push(JSON.parse(d)); } close() {} }
+  class FakeChannel { constructor(label) { this.label = label; this.readyState = 'open'; this.sent = []; } send(d) { this.sent.push(Buffer.from(d)); } }
+  class FakePeer { constructor() { this.channels = []; FakePeer.last = this; } createDataChannel(l) { const c = new FakeChannel(l); this.channels.push(c); return c; } async setRemoteDescription() {} getTransceivers() { return []; } async createAnswer() { return { type: 'answer', sdp: 'v=0' }; } async setLocalDescription(d) { this.localDescription = d; } close() {} }
+  function FakeReceiver() {}
+  FakeReceiver.prototype.createEncodedStreams = () => ({});
+  Object.assign(globalThis, { WebSocket: FakeSocket, location: { protocol: 'http:', host: 'x' }, RTCPeerConnection: FakePeer, RTCRtpReceiver: FakeReceiver,
+    addEventListener: (t, f) => { (listeners[t] ||= []).push(f); }, removeEventListener: (t, f) => { listeners[t] = (listeners[t] || []).filter(x => x !== f); } });
+  try {
+    const { gfnSocket } = await import('../public/gfn-stream.js');
+    const s = gfnSocket(), events = [];
+    s.onmessage = (e) => { if (typeof e.data === 'string') events.push(JSON.parse(e.data)); };
+    await wait(5);
+    FakeSocket.last.onmessage({ data: JSON.stringify({ t: 'offer', sdp: 'v=0' }) });
+    await wait(5);
+    const input = FakePeer.last.channels.find(c => c.label === 'input_channel_v1');
+    input.onmessage({ data: new Uint8Array([0x0e, 0x02, 3, 0]).buffer }); // (the rig's version: 3)
+    ok(input.sent.length === 1 && input.sent[0][0] === 0x23 && input.sent[0].subarray(9).toString('hex') === '220d0000000100', `gfn: vibration is asked for once the rig has said its version (${input.sent.map(b => b.toString('hex'))})`);
+    const u16 = (...v) => Buffer.concat(v.map(n => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }));
+    const msg = (b) => input.onmessage({ data: new Uint8Array(b).buffer });
+    msg(Buffer.concat([u16(267), u16(2, 8), u16(0, 65535, 0, 40)]));
+    ok(events.some(e => e.t === 'rumble' && e.l === 255 && e.r === 0), 'gfn: the rig’s vibration reaches the game page as a rumble event');
+    await wait(80);
+    const last = events.filter(e => e.t === 'rumble').pop();
+    ok(last && last.l === 0 && last.r === 0, 'gfn: …and stops when its time is up');
+    for (let i = 0; i < 25; i++) msg(Buffer.concat([Buffer.from([0x99, i]), Buffer.alloc(100, 0xab)]));
+    const logged = toServer.filter(m => m.t === 'input');
+    ok(logged.length === 20 && logged[0].n === 102 && logged[0].hex.length === 128 && logged[0].hex.startsWith('9900ab') && logged[19].hex.startsWith('9913'), `gfn: the first 20 messages not understood go to the session’s log, 64 bytes each (${logged.length})`);
+    (listeners.gamepadconnected || []).forEach(f => f({ gamepad: { vibrationActuator: {} } }));
+    (listeners.gamepadconnected || []).forEach(f => f({ gamepad: { vibrationActuator: null } }));
+    ok(input.sent.length === 2, 'gfn: asked again when a controller that can vibrate connects (not for one that can’t)');
+    s.close();
+    ok(!(listeners.gamepadconnected || []).length, 'gfn: closed, it no longer listens for controllers');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
+  }
+}
+
 fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true });
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log('game delay: all good');

@@ -179,6 +179,28 @@ player2.emit('message', Buffer.from([5, 1, 0, 2, 0, 0, 0, 0, 0]), true);
 ok(toGame.length === 4 && toGame[3][0] === 5, 'a PC’s mouse from the rear gets through');
 player2.emit('message', Buffer.from('{"cmd":"quit"}'), false);
 ok(!asked.some(a => a.includes('quit')), '…but never a command to quit');
+// Rumble goes to the screen whose controller has the game.
+const rumbles = (w) => w.got.filter(x => typeof x === 'string' && x.startsWith('{"t":"rumble"')).map(x => JSON.parse(x));
+const R1 = '{"t":"rumble","l":100,"r":50}', R2 = '{"t":"rumble","l":200,"r":0,"lt":10,"rt":0}';
+carWs.send(R1);
+ok(rumbles(carWs).length === 1 && rumbles(carWs)[0].l === 100 && !rumbles(player2).length && !rumbles(watcher).length, 'rumble: the front has the game: the front’s controller vibrates');
+player2.emit('message', pad(1), true);
+ok(rumbles(carWs).length === 2 && rumbles(carWs)[1].l === 0 && rumbles(carWs)[1].r === 0 && rumbles(player2).length === 1 && rumbles(player2)[0].l === 100, 'rumble: the rear takes the game: it stops in front and goes on in the rear');
+carWs.send(R2);
+ok(rumbles(carWs).length === 2 && rumbles(player2).length === 2 && rumbles(player2)[1].l === 200 && rumbles(player2)[1].lt === 10 && !rumbles(watcher).length, 'rumble: the rear has the game: only its screen gets it (not the front, not a screen only watching)');
+player2.emit('message', pad(0), true); // (the rear letting go: it still has the game)
+carWs.send('{"t":"rumble","l":0,"r":0}');
+ok(rumbles(player2).length === 3 && rumbles(player2)[2].l === 0 && rumbles(carWs).length === 2, 'rumble: …and its stop');
+carWs.emit('message', pad(4), true);
+ok(rumbles(carWs).length === 2, 'rumble: the front taking the game back with nothing held: nothing sent');
+carWs.send(R1);
+player2.emit('message', pad(1), true);
+ok(rumbles(player2).length === 4 && rumbles(player2)[3].l === 100 && rumbles(carWs).length === 4 && rumbles(carWs)[3].l === 0, 'rumble: taken again while it rumbles: handed over');
+player2.close(1000);
+ok(rumbles(carWs).length === 5 && rumbles(carWs)[4].l === 100, 'rumble: the rear screen leaving while it has the game: the front carries the rumble on');
+const gone = rumbles(player2).length;
+carWs.send(R2);
+ok(rumbles(carWs).length === 6 && rumbles(carWs)[5].l === 200 && rumbles(player2).length === gone, 'rumble: …and gets what follows');
 
 carWs.send(JSON.stringify({ t: 'quit', error: false }));
 ok(JSON.parse(watcher.got[watcher.got.length - 1]).t === 'quit', 'the game ending is passed on');
