@@ -2417,6 +2417,8 @@ body.flat .glass-btn.bt-white { background-color: var(--fg) !important; }
 .epg-new { flex: none; padding: 0 6px; border: 1.5px solid rgba(245,245,247,.6); border-radius: 6px; font-size: 15px; font-weight: 700; line-height: 19px; color: var(--fg); }
 .ltv-none .epg-title { color: var(--fg-2); font-weight: 600; }
 .epg-skc { position: absolute; top: 8px; bottom: 8px; margin-left: 6px; border-radius: 14px; }
+/* (A row far off screen in a long list: empty, at a row's height, until it comes near again. livetv.js) */
+.ltv-shell { height: 113px; }
 @media (max-width: 1100px) {
   .ltv-epg { --epg-left: 136px; }
   .ltv-epg .epg-chan { gap: 2px; padding-right: 4px; }

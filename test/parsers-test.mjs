@@ -1983,6 +1983,30 @@ lines
   check(favs[0].favorites === 1 && favs[1].favorites === 0, 'plex channels: favourites are each person’s own');
   const sent = JSON.stringify([og, fg, list, gd, again, favs, await whoM.run(owner, () => pl.search('channel 1'))]);
   check(!/tok-(owner|friend)/.test(sent) && !sent.includes('X-Plex-Token'), 'plex channels: nothing the page is sent carries a token');
+  // Live TV's All: a provider of 200 channels (one listed twice, every tenth in a group the owner hides, one sharing a name
+  // with a Plex channel), then Plex Channels, handed out a part at a time.
+  {
+    const srcM = await import('../lib/sources.js');
+    const big = Array.from({ length: 200 }, (_, k) => ({ id: `b${k}`, name: k === 7 ? 'Channel 10' : `Big ${k}`, logo: null, group: k % 2 ? 'A' : 'B', groups: [k % 2 ? 'A' : 'B', ...(k % 10 === 3 ? ['Secret'] : [])], epg: null, num: k + 1, url: `http://tv.test/${k}.ts` }));
+    big.splice(50, 0, { ...big[40], group: 'B', groups: ['B'] }); // (a channel listed twice, in two groups)
+    fs.mkdirSync(path.join(config.settings.configDir, 'iptv'), { recursive: true });
+    fs.writeFileSync(path.join(config.settings.configDir, 'iptv', 'big01.json'), JSON.stringify({ loadedAt: Date.now(), live: big, vod: [], series: [], guide: null }));
+    config.update({ sources: [{ id: 'big01', kind: 'm3u', name: 'Big list', url: 'http://tv.test/list.m3u', hiddenGroups: ['Secret'], librariesChosen: true, shownSections: [] }] });
+    const got = [], firsts = [];
+    let at = 0, parts = 0, total = -1;
+    while (at !== null && parts < 20) {
+      const r = await whoM.run(owner, () => srcM.liveAllPart(at, { grid: true }));
+      got.push(...r.channels); firsts.push(r.channels.length); total = r.total; at = r.next; parts++;
+    }
+    const want = [...big.filter((c, k, a) => a.findIndex(q => q.id === c.id) === k && !c.groups.includes('Secret')).map(c => `big01|live.${c.id}`), ...pl.parseLineup(lineupOf(), feature, featured).live.map(c => `plexlive|live.${c.id}`)];
+    const keys = got.map(c => `${c.sk}|${c.id}`);
+    check(keys.join() === want.join() && new Set(keys).size === keys.length && total === want.length, `live tv all: the provider’s channels in its order then Plex’s in its lineup’s, each once, none of a hidden group (${keys.length} of ${want.length})`);
+    check(parts === Math.ceil(want.length / srcM.ALL_PART) && firsts.slice(0, -1).every(n => n === srcM.ALL_PART) && got.every(c => Array.isArray(c.airs)), `live tv all: handed out ${srcM.ALL_PART} at a time, the parts joining up (${firsts.join(' + ')})`);
+    check(got.filter(c => c.name === 'Channel 10').map(c => c.from).join() === 'Big list,Plex Channels' && !got.some(c => c.name === 'Big 1' && c.from), 'live tv all: a channel names its provider where another in the whole list shares its name');
+    const gAll = await whoM.run(owner, () => srcM.liveGroupsAll());
+    check(gAll.all === want.length, `live tv all: its count beside the groups (${gAll.all})`);
+    config.update({ sources: [] });
+  }
   const loc = await whoM.run(friend, () => pl.locate(ids[0]));
   check(loc.url.startsWith('https://epg.provider.plex.tv/library/parts/') && loc.url.includes('tok-friend-0088') && loc.live, 'plex channels: a channel’s list is asked for with the person’s own token (handed only to the relay: lib/sources.js)');
   const err = await whoM.run(ended, () => pl.liveGroups()).then(() => null, e => e);

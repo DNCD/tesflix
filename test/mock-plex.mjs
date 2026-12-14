@@ -151,25 +151,28 @@ const EPG_CHANNELS = [
 ];
 // MOCK_EPG_MANY=1 (for looking at the Live TV page, not for the tests, whose counts are of the five above): 64 more channels
 // across five categories, half with white logos made for a dark page and half with dark or coloured ones, and a guide for any
-// day, the same schedule however it is asked (episodes with their season and number, films with their year, some first airings).
-const MANY = !!process.env.MOCK_EPG_MANY;
+// day, the same schedule however it is asked (episodes with their season and number, films with their year, some first airings;
+// the NFL channels' seasons are years, as Plex's are). MOCK_EPG_MANY=<a number over 1>: that many more (700, as Plex's lineup).
+const MANY = !!process.env.MOCK_EPG_MANY, MANY_N = Number(process.env.MOCK_EPG_MANY) > 1 ? Number(process.env.MOCK_EPG_MANY) : 64;
 const SHOWS = ['Murder, She Wrote', 'The Price Is Right', 'Forensic Files', 'Baywatch', 'Hell’s Kitchen', 'Unsolved Mysteries', 'Top Gear', 'Antiques Roadshow', 'MythBusters', 'Bob Ross: The Joy of Painting'];
 const FILMS = [['The Great Escape', 1963], ['Rocky', 1976], ['Heat', 1995], ['Galaxy Quest', 1999], ['Arrival', 2016], ['Jaws', 1975]];
 const NAMES = ['NFL Channel', 'At the Movies', 'News Now', 'Crime 360', 'Kitchen TV', 'Retro Rerun', 'Game Show Central', 'Westerns', 'Kids Club', 'Nature Hour', 'Laugh Track', 'Sci-Fi Vault', 'Classic TV', 'Travel Plus', 'Weather Live', 'Docs Daily'];
 const CATS = ['genre_news', 'genre_movies', 'genre_classics', 'genre_comedy', 'genre_kids'];
-if (MANY) for (let k = 0; k < 64; k++) {
+if (MANY) for (let k = 0; k < MANY_N; k++) {
   const n = String(10 + k), look = k % 2 ? 'w' : k % 4 ? 'd' : 'c';
-  EPG_CHANNELS.push(epgCh(n, `${NAMES[k % NAMES.length]}${k >= NAMES.length ? ` ${Math.floor(k / NAMES.length) + 1}` : ''}`, [CATS[k % 5], ...(k % 7 ? [] : [CATS[(k + 2) % 5]])], { vcn: String(1000 + k), thumb: `http://127.0.0.1:${port}/epg-pic/${look}-${n}.svg` }));
+  EPG_CHANNELS.push(epgCh(n, `${NAMES[k % NAMES.length]}${k >= NAMES.length ? ` ${Math.floor(k / NAMES.length) + 1}` : ''}`, [CATS[k % 5], ...(k % 7 ? [] : [CATS[(k + 2) % 5]])], { vcn: String(1000 + k), gridKey: `many-${n}`, thumb: `http://127.0.0.1:${port}/epg-pic/${look}-${n}.svg` }));
 }
 // A channel's schedule from a month before the stand-in started: programmes of set lengths, one after the other, the same on every ask.
 const LENS = [30, 60, 30, 90, 60, 120, 30, 45, 15, 60], SINCE = (Math.floor(Date.now() / 864e5) - 30) * 86400;
 function schedule(n, from, to) {
   const out = [];
   let t = SINCE - (n % 4) * 900, k = n;
+  const nfl = (n - 10) % NAMES.length === 0;
   while (t < to) {
     const len = LENS[k % LENS.length] * 60, kind = k % 5;
     if (t + len > from) {
-      const p = kind === 3 ? { type: 'movie', title: FILMS[k % FILMS.length][0], year: FILMS[k % FILMS.length][1] }
+      const p = nfl && kind !== 4 ? { type: 'episode', title: `Week ${k % 18 + 1}`, grandparentTitle: 'NFL Game Replay', parentIndex: 2025, index: 100 + k % 60 }
+        : kind === 3 ? { type: 'movie', title: FILMS[k % FILMS.length][0], year: FILMS[k % FILMS.length][1] }
         : kind === 4 ? { type: 'show', title: `${NAMES[n % NAMES.length]} Live` }
         : { type: 'episode', title: `Episode ${k % 22 + 1}`, grandparentTitle: SHOWS[(k + n) % SHOWS.length], parentIndex: k % 9 + 1, index: k % 22 + 1 };
       out.push({ ...p, Media: [{ beginsAt: t, endsAt: t + len, ...(kind !== 3 && k % 7 === 0 ? { premiere: true } : {}) }] });
@@ -191,8 +194,8 @@ app.get('/epg/lineups/plex/channels', (req, res) => res.json({ MediaContainer: {
 app.get('/epg/lineups/plex/channels/featured', (req, res) => res.json({ MediaContainer: { Channel: MANY ? EPG_CHANNELS.slice(5, 13) : [EPG_CHANNELS[1]] } }));
 app.get('/epg/grid', (req, res) => {
   if (String(req.query.channelGridKey || '').includes(',')) return res.status(400).end(); // (one channel an ask, as Plex's)
-  const many = MANY && /(\d\d)$/.exec(String(req.query.channelGridKey || ''));
-  if (many && Number(many[1]) >= 10) { // (one UTC day of the channel's schedule, a moment later, as Plex's take some tens of ms)
+  const many = MANY && /^many-(\d+)$/.exec(String(req.query.channelGridKey || ''));
+  if (many) { // (one UTC day of the channel's schedule, a moment later, as Plex's take some tens of ms)
     const from = Date.parse(String(req.query.date)) / 1000;
     return setTimeout(() => res.json({ MediaContainer: { Metadata: Number.isNaN(from) ? [] : schedule(Number(many[1]), from, from + 86400).filter(p => p.Media[0].beginsAt >= from) } }), 30 + Math.random() * 120);
   }

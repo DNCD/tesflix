@@ -249,7 +249,10 @@ ok(/\/api\/src\/plex-friendown01x\/img/.test((h.body.continue[0] || {}).thumb ||
   const gl = (await owner.req('GET', '/api/src/tv/live/channels?group=News&grid=1')).body.channels[0] || {}, ga = gl.airs || [];
   ok(ga.length === 2 && ga[0].t === 'Mock Morning' && ga[0].se === 1 && ga[0].ep === 4 && ga[1].t === 'Mock Film' && ga[1].y === 1999 && !('airs' in again),
     `…the Live TV page’s grid has its programmes, with an episode’s season and number and a film’s year (${ga.map(a => [a.t, a.se, a.ep, a.y].filter(Boolean).join(' ')).join(', ')})`);
-  const n0 = Date.now(), sp = (await owner.req('GET', `/api/src/plexlive/live/guide?ids=${encodeURIComponent(ch.id)}&from=${n0 - 1800e3}&to=${n0 + 3 * 3600e3}`)).body.channels[0] || {};
+  const all = (await owner.req('GET', `/api/src/tv/live/channels?group=${encodeURIComponent(':all')}&grid=1&start=0`)).body, ga2 = (await owner.req('GET', '/api/src/tv/live/groups')).body;
+  ok((all.channels || []).map(c => c.name).join() === 'Mock News,Mock Movies,Odd Channel' && all.total === 3 && all.next === null && ga2.all === 3,
+    `…All: every channel once, in the lineup’s own order, with its count (${(all.channels || []).map(c => c.name).join()})`);
+  const n0 = Date.now(), sp =(await owner.req('GET', `/api/src/plexlive/live/guide?ids=${encodeURIComponent(ch.id)}&from=${n0 - 1800e3}&to=${n0 + 3 * 3600e3}`)).body.channels[0] || {};
   ok((sp.airs || []).map(a => a.t).join() === 'Mock Morning,Mock Film', '…and a stretch of the grid asked for as the page moves on');
   before = (await epg()).length;
   const pic = await owner.req('GET', `${ch.logo}&w=176&h=176`, null, true);
@@ -268,7 +271,7 @@ ok(/\/api\/src\/plex-friendown01x\/img/.test((h.body.continue[0] || {}).thumb ||
   ok((await owner.req('POST', '/api/src/plexlive/live/fav', { id: ch.id, on: true })).status === 200, '…the owner keeps it as a favourite');
   const og = (await owner.req('GET', '/api/src/tv/live/groups')).body, ofav = (await owner.req('GET', `/api/src/tv/live/channels?group=${encodeURIComponent(':fav')}`)).body;
   ok(og.favorites === 1 && og.recent === 1 && ofav.channels.map(c => c.name).join() === 'Mock News', '…in Favorites, and in Recent from its playing');
-  const sent = JSON.stringify([info, g, news, gd, again, gl, sp, it, og, ofav,(await owner.req('GET', '/api/session')).body]);
+  const sent = JSON.stringify([info, g, news, gd, again, gl, all, sp, it, og, ofav,(await owner.req('GET', '/api/session')).body]);
   ok(!sent.includes('mock-token') && !sent.includes('X-Plex-Token'), 'nothing the page is sent carries the Plex token');
   // Jamie: their own switch, their own sign-in, their own favourites and groups.
   ok((await car.req('POST', '/api/plexlive/enable', {})).body.on === true, 'Jamie turns on their own Plex Channels');

@@ -126,10 +126,11 @@ export function epgPlace(root, W) {
   root.querySelectorAll('.epg-line [data-cw]').forEach(e => { e.style.left = `${e.dataset.cl}px`; e.style.width = `${e.dataset.cw}px`; });
   root.querySelectorAll('.epg-hours span[data-cl]').forEach(e => { e.style.left = `${e.dataset.cl}px`; });
 }
-/** A programme partly off the left keeps its words in view: they are moved to the box's visible end. */
-export function epgPin(sc) {
+/** A programme partly off the left keeps its words in view: they are moved to the box's visible end. `root`: only the
+ *  programmes in it (a row), where the guide is long. */
+export function epgPin(sc, root = sc) {
   const s = sc.scrollLeft;
-  sc.querySelectorAll('.epg-cell').forEach((c) => {
+  root.querySelectorAll('.epg-cell').forEach((c) => {
     const d = s - Number(c.dataset.cl), w = Number(c.dataset.cw), v = d > 0 && d < w - 70 ? Math.round(d) : 0;
     if ((c.pinned || 0) === v) return;
     c.pinned = v;
@@ -145,7 +146,7 @@ export function epgNow(ids, px) {
 }
 /** Moving sideways: the times follow, the words keep in view, the line at now, the arrows, back to now and the day.
  *  `ids`: {in, hours, live, day}; `o`: {t0(), now() (the clocks), placeNow(), more() (more can come past the end),
- *  any() (after any move), side(sc) (after one sideways)}. */
+ *  any() (after any move), side(sc) (after one sideways), pin() (the words kept in view its own way: a long guide's)}. */
 export function epgWatch(el, ids, o) {
   const sc = $(ids.in);
   let pinning = false, x0 = 0;
@@ -154,7 +155,7 @@ export function epgWatch(el, ids, o) {
     if (o.any) o.any();
     if (sc.scrollLeft === x0) return; // (up and down: nothing here moves)
     x0 = sc.scrollLeft;
-    if (!pinning) { pinning = true; requestAnimationFrame(() => { pinning = false; epgPin(sc); }); }
+    if (!pinning) { pinning = true; requestAnimationFrame(() => { pinning = false; if (o.pin) o.pin(); else epgPin(sc); }); }
     $(ids.hours).style.transform = `translateX(${-sc.scrollLeft}px)`;
     o.placeNow();
     el.querySelector('[data-epg="-1"]').disabled = sc.scrollLeft < 4;

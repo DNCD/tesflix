@@ -1970,8 +1970,9 @@ app.get('/api/src/:sk/subs/:id/:sub', wrap(async (req, res) => {
 
 // Live TV as one list, every provider a person has added together ("tv" stands where one source's id would).
 app.get('/api/src/tv/live/groups', wrap(async (req, res) => res.json(await sources.liveGroupsAll())));
-// (?grid=1: each channel with its programmes, as the Live TV page's grid draws them.)
-app.get('/api/src/tv/live/channels', wrap(async (req, res) => res.json(await sources.liveChannelsAll(str(req.query.group, 200), { grid: req.query.grid === '1' }))));
+// (?grid=1: each channel with its programmes, as the Live TV page's grid draws them. group=:all is every channel, a part
+// at a time from &start=: {channels, total, next}.)
+app.get('/api/src/tv/live/channels', wrap(async (req, res) => res.json(await sources.liveChannelsAll(str(req.query.group, 200), { grid: req.query.grid === '1', start: Number(req.query.start) || 0 }))));
 app.get('/api/src/:sk/live/groups', wrap(async (req, res) => res.json(await sources.liveGroups(sk(req)))));
 app.get('/api/src/:sk/live/channels', wrap(async (req, res) => res.json(await sources.liveChannels(sk(req), str(req.query.group, 200), { grid: req.query.grid === '1' }))));
 // The guide for the channels drawn that came without it (`later`, lib/plexlive.js): ?ids=live.a,live.b (at most 48), and
