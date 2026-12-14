@@ -283,6 +283,7 @@ Add it under Settings → Sources → Watch and scan the code with your phone. E
 - **One list:** everything you add shows together in Live TV. Groups with the same name are one group, and Favorites and Recent hold channels from all of them.
 - **Channel groups** in a source's settings choose which of its groups show. **Refresh lineup** reads the provider's list again.
 - **Friends:** a friend's provider has to be on the internet. Their channels play through your server's internet, as their other video does. Declining a friend removes the Live TV they added.
+- **Plex Channels:** Plex's free channels, with your own Plex sign-in. Add it under Settings → Sources → Watch; its categories are groups in Live TV. Each person turns on their own, friends too.
 
 ## Stremio
 

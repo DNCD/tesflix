@@ -222,6 +222,60 @@ ok(/\/api\/src\/plex-friendown01x\/img/.test((h.body.continue[0] || {}).thumb ||
   ok((await owner.req('POST', `/api/sources/${theirs.id}/remove`, {})).status === 200, 'the owner removes their own');
   ok((await car.req('POST', `/api/sources/${mine.id}/remove`, {})).status === 200 && !(await car.req('GET', '/api/sources')).body.sources.some(x => x.kind === 'm3u'), 'Jamie removes theirs');
 }
+// Plex Channels (lib/plexlive.js): Plex's free channels on the Live TV page, each person's own switch, read with their own
+// Plex sign-in. The stand-in Plex answers as Plex's channel service (run-friends.mjs: PLEX_EPG_URL) and keeps every ask
+// with its token and whether TesFlix or ffmpeg made it.
+{
+  const epg = async () => (await seenOf()).epg;
+  const mineOf = async (who) => ((await who.req('GET', '/api/sources')).body.sources || []).find(x => x.id === 'plexlive');
+  ok(!(await mineOf(owner)) && !(await mineOf(car)), 'Plex Channels is off for each person until they turn it on');
+  ok((await owner.req('POST', '/api/plexlive/enable', { on: true })).body.on === true, 'the owner turns on Plex Channels');
+  const info = await mineOf(owner);
+  ok(!!info && info.live === true && info.kindLabel === 'Plex Channels' && !(await mineOf(car)), '…a Live TV source of theirs, not Jamie’s');
+  let before = (await epg()).length;
+  const g = (await owner.req('GET', '/api/src/tv/live/groups')).body;
+  let asked = (await epg()).slice(before);
+  ok(g.groups.map(x => `${x.name} ${x.count}`).join() === 'Featured 1,Movies 1,News 1,Classics 1,Other 1', `…Plex’s categories are its groups, in Plex’s order (${g.groups.map(x => `${x.name} ${x.count}`).join()})`);
+  ok(asked.some(a => a.path === '/epg/lineups/plex/channels' && a.token === 'mock-token') && asked.filter(a => a.path === '/epg/').every(a => a.token === ''), '…the lineup asked with the owner’s Plex token (the categories need none)');
+  const news = (await owner.req('GET', '/api/src/tv/live/channels?group=News')).body;
+  const ch = news.channels[0] || {};
+  ok(news.channels.length === 1 && ch.name === 'Mock News' && ch.sk === 'plexlive' && ch.later === true && ch.now === null, '…News holds one channel (the one with DRM and the hidden one are left out), its guide still to come');
+  before = (await epg()).length;
+  const gd = (await owner.req('GET', `/api/src/plexlive/live/guide?ids=${encodeURIComponent(ch.id)}`)).body.channels[0] || {};
+  const grids = (await epg()).slice(before).filter(a => a.path === '/epg/grid');
+  ok(gd.now && gd.now.title === 'Mock Morning' && gd.next && gd.next.title === 'Mock Film' && grids.length === 1 && grids[0].token === 'mock-token', '…its guide once it is in view: now (a show by its name) and next, one ask with the owner’s token');
+  const again = (await owner.req('GET', '/api/src/tv/live/channels?group=News')).body.channels[0] || {};
+  ok(again.later === false && again.now && again.now.title === 'Mock Morning', '…kept: the list has it from then on');
+  before = (await epg()).length;
+  const pic = await owner.req('GET', `${ch.logo}&w=176&h=176`, null, true);
+  ok(pic.status === 200 && /^image\//.test(pic.headers.get('content-type')) && (await epg()).slice(before).every(a => a.token === ''), '…its logo loads, and no token goes with it');
+  before = (await epg()).length;
+  const st = await owner.req('GET', `/api/stream/plexlive/${encodeURIComponent(ch.id)}?t=0`, null, true);
+  let bytes = 0;
+  if (st.status === 200) { const rd = st.body.getReader(); while (bytes < 20000) { const x = await rd.read(); if (x.done) break; bytes += x.value.length; } await rd.cancel().catch(() => {}); } else await st.body.cancel().catch(() => {});
+  const plays = (await epg()).slice(before), media = plays.filter(a => /^\/epg(-ads)?\/(library|seg)\//.test(a.path));
+  ok(st.status === 200 && bytes > 0, `…a channel plays (${st.status}, ${bytes} bytes)`);
+  ok(plays.some(a => a.path === '/epg/library/parts/p01.m3u8' && a.token === 'mock-token') && plays.filter(a => /^\/epg\/library\/parts\/p01\/\d+\.m3u8$/.test(a.path)).every(a => a.token === 'mock-token' && a.path === plays.find(b => /^\/epg\/library\/parts\/p01\/\d+\.m3u8$/.test(b.path)).path) && plays.some(a => a.path.startsWith('/epg-ads/seg/')),
+    '…its list asked with the owner’s token, one picture size picked, its pieces with no file ending read');
+  ok(media.length > 0 && media.every(a => a.ua.startsWith('TesFlix')), `…every part of it fetched by TesFlix’s relay, never by ffmpeg, whose command line would carry the token (${[...new Set(media.map(a => a.ua.split('/')[0]))].join(', ')})`);
+  const it = (await owner.req('GET', `/api/src/plexlive/item/${encodeURIComponent(ch.id)}?q=1080`)).body;
+  ok(it.live === true && it.guided === true && it.title === 'Mock Morning' && it.station === 'Mock News', '…the player says what is on');
+  ok((await owner.req('POST', '/api/src/plexlive/live/fav', { id: ch.id, on: true })).status === 200, '…the owner keeps it as a favourite');
+  const og = (await owner.req('GET', '/api/src/tv/live/groups')).body, ofav = (await owner.req('GET', `/api/src/tv/live/channels?group=${encodeURIComponent(':fav')}`)).body;
+  ok(og.favorites === 1 && og.recent === 1 && ofav.channels.map(c => c.name).join() === 'Mock News', '…in Favorites, and in Recent from its playing');
+  const sent = JSON.stringify([info, g, news, gd, again, it, og, ofav, (await owner.req('GET', '/api/session')).body]);
+  ok(!sent.includes('mock-token') && !sent.includes('X-Plex-Token'), 'nothing the page is sent carries the Plex token');
+  // Jamie: their own switch, their own sign-in, their own favourites and groups.
+  ok((await car.req('POST', '/api/plexlive/enable', {})).body.on === true, 'Jamie turns on their own Plex Channels');
+  before = (await epg()).length;
+  const jg = (await car.req('GET', '/api/src/tv/live/groups')).body;
+  asked = (await epg()).slice(before).filter(a => a.path === '/epg/lineups/plex/channels');
+  ok(asked.length === 1 && asked[0].token === 'tok-friend1' && jg.favorites === 0 && jg.recent === 0, '…read with Jamie’s own Plex sign-in, without the owner’s favourites or recent channels');
+  ok((await car.req('POST', '/api/sources/plexlive', { hiddenGroups: ['Other'] })).status === 200 && !(await car.req('GET', '/api/src/tv/live/groups')).body.groups.some(x => x.name === 'Other')
+    && (await owner.req('GET', '/api/src/tv/live/groups')).body.groups.some(x => x.name === 'Other'), '…Jamie hides a group of theirs, and the owner’s stays');
+  ok((await car.req('POST', '/api/plexlive/enable', { on: false })).body.on === false && !(await mineOf(car)) && (await car.req('GET', '/api/src/plexlive/live/groups')).status === 404 && !!(await mineOf(owner)), '…and turns theirs off; the owner’s stays on');
+  await owner.req('POST', '/api/plexlive/enable', { on: false }); // (as the checks after this expect)
+}
 
 // What a friend can't do.
 for (const [m, p] of [['GET', '/api/games'], ['POST', '/api/sources/plex'], ['GET', '/api/friends'], ['GET', '/api/access'], ['POST', '/api/pair'], ['GET', '/api/diag'], ['POST', '/api/sources/youtube/remove'],

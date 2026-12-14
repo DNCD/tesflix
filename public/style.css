@@ -600,6 +600,9 @@ body:has(#yt-body)::after { content: ''; position: fixed; inset: 0; z-index: -1;
 .chan-text .next { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar-prog { height: 4px; background: rgba(255,255,255,.16); border-radius: 2px; margin: 8px 0; max-width: 460px; }
 .bar-prog i { display: block; height: 100%; background: var(--fg); border-radius: 2px; }
+/* A row whose now and next come later (Plex Channels): placeholders on the lines they will take, and an empty bar keeps its room. */
+.chan-text .sk-line { display: inline-block; vertical-align: middle; }
+.bar-prog:empty { visibility: hidden; }
 .star { flex: 0 0 80px; border: 0; border-left: 1px solid var(--line); background: transparent; font-size: 30px; color: var(--fg-3); }
 .star.on { color: var(--star); }
 

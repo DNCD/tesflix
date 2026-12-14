@@ -59,7 +59,7 @@ const isLibrary = (a) => !!a.sk && isLibraryKind((sources().find(x => x.id === a
 // A library on a Plex server a friend shares (lib/sources.js: `shared`) sits in a group of its own, under the person's own.
 const isShared = (a) => !!a.sk && !!(sources().find(x => x.id === a.sk) || {}).shared;
 // A library wears its source's mark (Plex's, Jellyfin's), else the plain icon of its kind.
-const sourceMark = (kind) => (kind === 'plex' || kind === 'jellyfin' ? BRAND[kind] : '');
+const sourceMark = (kind) => (kind === 'plex' || kind === 'jellyfin' ? BRAND[kind] : kind === 'plexlive' ? BRAND.plex : ''); // (Plex Channels: Plex's mark)
 export const MAX_PINS = 3;
 /** Every app this person has: [{id, sk, kind, name, small, href, icon}] (sk: the source of a library). The id is what chrome() is told is current. */
 export function dockApps() {

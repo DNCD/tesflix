@@ -14,6 +14,7 @@ import * as auth from './lib/auth.js';
 import * as plex from './lib/plex.js';
 import * as jf from './lib/jellyfin.js';
 import * as iptv from './lib/iptv.js';
+import * as plexlive from './lib/plexlive.js';
 import * as sources from './lib/sources.js';
 import * as pairing from './lib/pairing.js';
 import * as remote from './lib/remote.js';
@@ -1292,7 +1293,7 @@ plex.setOnUnlinked(() => tell({
 // the server. (Their Plex and YouTube sign-ins go in lib/friends.js.) Switched back on, they sign in to each again.
 friends.setOnGone((uid) => {
   const steps = [['Spotify', () => spotify.signOut(uid)], ['Twitch', () => twitch.forget(uid)], ['YouTube', () => youtube.forget(uid)], ['YouTube TV', () => { ytv.forget(uid); ytvplay.forget(uid); }], ['Stremio', () => stremio.forget(uid)], ['Xbox', () => xbox.forget(uid)],
-    ['GeForce NOW', () => gfn.forget(uid)], ['PlayStation', () => ps.forget(uid)], ['Netflix', () => netflix.forget(uid)], ['Amazon Prime Video', () => { prime.forget(uid); primeplay.forget(uid); }], ['Apple TV', () => appletv.forget(uid)], ...[...WEB.values()].map(s => [s.name, () => s.forget(uid)]), ['Live TV', () => sources.dropPerson(uid)], ['browser', () => browser.drop(uid)], ['notices', () => notices.forget(uid)], ['warm-ups', () => warm.forget(uid)]];
+    ['GeForce NOW', () => gfn.forget(uid)], ['PlayStation', () => ps.forget(uid)], ['Netflix', () => netflix.forget(uid)], ['Amazon Prime Video', () => { prime.forget(uid); primeplay.forget(uid); }], ['Apple TV', () => appletv.forget(uid)], ...[...WEB.values()].map(s => [s.name, () => s.forget(uid)]), ['Live TV', () => sources.dropPerson(uid)], ['Plex Channels', () => plexlive.forget(uid)], ['browser', () => browser.drop(uid)], ['notices', () => notices.forget(uid)], ['warm-ups', () => warm.forget(uid)]];
   for (const [name, fn] of steps) { try { fn(); } catch (err) { console.warn(`Forgetting a friend: ${name} failed (${err.message})`); } }
 });
 // A service ended someone's saved sign-in (lib/notices.js): their screens are told at once, and the owner, for their
@@ -1719,6 +1720,8 @@ app.get('/api/stremio/streams/:id', stremioOn((req) => stremio.streamChoices(str
 app.post('/api/stremio/stream', stremioOn(async (req) => { const { id, key } = req.body || {}; stremio.choose(str(id, 700), str(key, 120)); return { ok: true }; }));
 
 // Twitch (lib/twitch.js): nobody signs in; the channels a person follows are kept here.
+// Plex Channels (lib/plexlive.js): each person's own switch, read with their own Plex sign-in. {on: false} turns theirs off.
+app.post('/api/plexlive/enable', wrap(async (req, res) => { plexlive.setEnabled((req.body || {}).on !== false); res.json({ ok: true, on: plexlive.enabled() }); }));
 app.post('/api/twitch/enable', wrap(async (req, res) => { twitch.setEnabled((req.body || {}).on !== false); res.json({ ok: true, on: twitch.enabled() }); })); // (each person's own: {on: false} turns theirs off)
 const twitchOn = (fn) => wrap(async (req, res) => { if (!twitch.enabled()) return res.status(404).json({ error: 'Twitch isn’t turned on', code: 'NO_SOURCE' }); res.json(await fn(req)); });
 app.get('/api/twitch/status', twitchOn(async () => ({ signedIn: twitch.signedIn(), account: twitch.account() })));
@@ -1970,6 +1973,8 @@ app.get('/api/src/tv/live/groups', wrap(async (req, res) => res.json(await sourc
 app.get('/api/src/tv/live/channels', wrap(async (req, res) => res.json(await sources.liveChannelsAll(str(req.query.group, 200)))));
 app.get('/api/src/:sk/live/groups', wrap(async (req, res) => res.json(await sources.liveGroups(sk(req)))));
 app.get('/api/src/:sk/live/channels', wrap(async (req, res) => res.json(await sources.liveChannels(sk(req), str(req.query.group, 200)))));
+// Now and next for the channels in view that came without them (`later`, lib/plexlive.js): ?ids=live.a,live.b (at most 24).
+app.get('/api/src/:sk/live/guide', wrap(async (req, res) => res.json(await sources.liveGuide(sk(req), str(req.query.ids, 3000).split(',').filter(Boolean).slice(0, 24)))));
 app.post('/api/src/:sk/live/fav', wrap(async (req, res) => {
   const b = req.body || {};
   sources.favorite(sk(req), str(b.id, 100), !!b.on);
@@ -2047,6 +2052,7 @@ app.get('/api/diag/sources', wrap(async (req, res) => {
   const timed = async (fn) => { const t0 = Date.now(); try { const detail = await Promise.race([fn(), new Promise((_, no) => setTimeout(() => no(new Error('no answer in 15 s')), 15000))]); return { ok: true, ms: Date.now() - t0, detail: detail || '' }; } catch (err) { return { ok: false, ms: Date.now() - t0, detail: String(err.message || err).slice(0, 160) }; } };
   const out = [];
   for (const s of sources.all()) {
+    if (s.kind === 'plexlive') { out.push({ name: s.name, kind: s.kind, ...(await timed(async () => `${(await plexlive.summary()).channels} channels`)) }); continue; } // (its lineup: Plex's channel service answering)
     if (s.kind === 'youtube') { out.push({ name: 'YouTube', kind: 'youtube', ...(await timed(async () => { const f = await youtube.feed('home'); return f.signedOut ? 'not signed in (search and Live still work)' : (f.items || []).length ? `${f.items.length} videos on Home` : ''; })) }); continue; }
     out.push({ name: s.name, kind: s.kind, ...(await timed(async () => { sources.homeChanged(s.id); const h = await sources.home(s.id); return h.stale ? 'slow: answered from the last copy' : `${(h.sections || []).length} ${(h.sections || []).length === 1 ? 'library' : 'libraries'}`; })) });
   }

@@ -32,6 +32,9 @@ ff(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24', '-f', 'lavfi', '-i', 
   '-t', '60', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-c:a', 'ac3', '-ac', '6', files[102].file]);
 
 for (const id of [302, 303, 304]) ff(['-f', 'lavfi', '-i', `sine=frequency=${files[id].hz}:sample_rate=44100`, '-t', String(files[id].dur), ...(files[id].file.endsWith('.flac') ? [] : ['-c:a', 'aac']), files[id].file]);
+// A live channel's pieces, for the stand-in of Plex's free channels below (2 s each).
+ff(['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=400:sample_rate=48000', '-t', '20', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2',
+  '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_playlist_type', 'vod', '-hls_segment_filename', path.join(dir, 'live%d.ts'), path.join(dir, 'live.m3u8')]);
 
 const app = express();
 const seen = { tokenless: 0, ranges: 0, timeline: [] };
@@ -128,6 +131,53 @@ app.get('/discover/hubs/sections/home', (req, res) => {
     { hubIdentifier: 'home.watchlist', title: 'Your Watchlist', Metadata: items('watchlist', 6) },
   ] } });
 });
+// Plex's free channels (lib/plexlive.js; the server runs with PLEX_EPG_URL=<this>/epg), roughly as its channel service
+// answers: the categories (no token needed), a lineup of five for the owner's token or Jamie's (one with DRM and one hidden,
+// both left out by TesFlix; one in no category), the Featured lineup, a guide around now (one channel and one day an ask),
+// and each channel's list: two picture sizes on this host carrying the token as Plex's do, whose pieces are served from
+// another path with no file ending, as Plex's advertisement pieces are. Every ask is kept (`/_seen` → epg) with its token
+// and who made it (ffmpeg's own name, or TesFlix's relay).
+seen.epg = [];
+const EPG_TOKENS = ['mock-token', 'tok-friend1'];
+const epgToken = (req) => String(req.get('X-Plex-Token') || req.query['X-Plex-Token'] || '');
+const epgCh = (n, title, genres, extra = {}) => ({ id: `mock${n}-66635fc0ca7b22f4c3a2d7${n}`, gridKey: `66635fc0ca7b22f4c3a2d7${n}`, slug: title.toLowerCase().replace(/\W+/g, '-'), title, vcn: '000', hidden: false, isHd: false, language: 'en',
+  thumb: `http://127.0.0.1:${port}/epg-pic/${n}.svg`, genreRatingKeys: genres, Media: [{ drm: false, container: 'mpegts', protocol: 'hls', videoCodec: 'h264', Part: [{ id: `p${n}`, key: `/library/parts/p${n}.m3u8` }] }], ...extra });
+const EPG_CHANNELS = [
+  epgCh('01', 'Mock News', ['genre_news']),
+  epgCh('02', 'Mock Movies', ['genre_movies', 'genre_classics']),
+  epgCh('03', 'Locked Channel', ['genre_news'], { Media: [{ drm: true, protocol: 'hls', Part: [{ key: '/library/parts/p03.m3u8' }] }] }),
+  epgCh('04', 'Hidden Channel', ['genre_news'], { hidden: true }),
+  epgCh('05', 'Odd Channel', []),
+];
+app.use(['/epg', '/epg-ads', '/epg-pic'], (req, res, next) => {
+  seen.epg.push({ path: req.baseUrl + req.path, token: epgToken(req), ua: String(req.get('user-agent') || '') });
+  if (req.baseUrl === '/epg' && req.path !== '/' && !EPG_TOKENS.includes(epgToken(req))) return res.status(401).json({ Error: { code: 1001, message: 'You must provide a token!' } });
+  next();
+});
+app.get('/epg', (req, res) => res.json({ MediaProvider: { Feature: [{ type: 'search' }, { type: 'grid', key: '/grid',
+  PromotedGridChannelFilter: [{ identifier: 'featured', key: '/lineups/plex/channels/featured', title: 'Featured' }],
+  GridChannelFilter: [{ genreRatingKey: 'genre_movies', identifier: 'movies', key: '/lineups/plex/channels?genre=movies', title: 'Movies' }, { genreRatingKey: 'genre_news', identifier: 'news', key: '/lineups/plex/channels?genre=news', title: 'News' }, { genreRatingKey: 'genre_classics', identifier: 'classics', key: '/lineups/plex/channels?genre=classics', title: 'Classics' }] }] } }));
+app.get('/epg/lineups/plex/channels', (req, res) => res.json({ MediaContainer: { size: EPG_CHANNELS.length, Channel: EPG_CHANNELS } }));
+app.get('/epg/lineups/plex/channels/featured', (req, res) => res.json({ MediaContainer: { Channel: [EPG_CHANNELS[1]] } }));
+app.get('/epg/grid', (req, res) => {
+  if (String(req.query.channelGridKey || '').includes(',')) return res.status(400).end(); // (one channel an ask, as Plex's)
+  const now = Math.floor(Date.now() / 1000), today = new Date().toISOString().slice(0, 10);
+  if (req.query.date !== today) return res.json({ MediaContainer: { Metadata: [] } });
+  res.json({ MediaContainer: { Metadata: [
+    { type: 'episode', title: 'Episode 4', grandparentTitle: 'Mock Morning', parentIndex: 1, index: 4, Media: [{ beginsAt: now - 1800, endsAt: now + 1800 }] },
+    { type: 'movie', title: 'Mock Film', year: 1999, Media: [{ beginsAt: now + 1800, endsAt: now + 7200 }] },
+  ] } });
+});
+app.get('/epg/library/parts/:file', (req, res) => {
+  const t = encodeURIComponent(epgToken(req)), p = req.params.file.replace(/\.m3u8$/, '');
+  res.type('application/vnd.apple.mpegurl').send(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.64001e,mp4a.40.2"\n${p}/360.m3u8?X-Plex-Token=${t}\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"\n${p}/1080.m3u8?X-Plex-Token=${t}\n`);
+});
+app.get('/epg/library/parts/:part/:size.m3u8', (req, res) => {
+  const list = fs.readFileSync(path.join(dir, 'live.m3u8'), 'utf8').replace(/^live(\d+)\.ts$/gm, `http://127.0.0.1:${port}/epg-ads/seg/$1`);
+  res.type('application/vnd.apple.mpegurl').send(list);
+});
+app.get('/epg-ads/seg/:n', (req, res) => res.type('video/mp2t').sendFile(path.join(dir, `live${Number(req.params.n)}.ts`)));
+app.get('/epg-pic/:name', (req, res) => res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="120" height="120" fill="#e5a00d"/></svg>`));
 app.get('/discover/img/:name', (req, res) => {
   if (tv(req) !== 'mock-token') return res.status(401).end();
   res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#345"/><text x="10" y="150" fill="#fff">${req.params.name.replace(/[<&]/g, '')}</text></svg>`);

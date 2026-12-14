@@ -85,6 +85,11 @@ export const TOUR = [
 // 2026-12-08d, and the rear screen's of 2026-12-03 were taken out on 2026-12-11: the first meant nothing to someone
 // new, the second was said again, with allowing, by 2026-12-08c.)
 export const RELEASES = [
+  { id: '2026-12-14b', when: 'December 14', items: [
+    { title: 'Plex Channels', service: true, svc: 'plexlive', icon: ICONS.liveTv, text: 'Plex’s free live channels, in Live TV, with your Plex sign-in.',
+      next: () => !has('plex') ? null : has('plexlive') ? { label: 'Open', go: '#/tv', on: true }
+        : { label: 'Turn on', run: async () => { await api('/api/plexlive/enable', { body: { on: true } }); await reloadSession(); return '#/tv'; } } }, // (each person's own, with their own Plex sign-in, friends too)
+  ] },
   { id: '2026-12-14', when: 'December 14', items: [
     { title: 'Crunchyroll', service: true, svc: 'crunchyroll', icon: ICONS.crunchyroll, text: 'Anime from your own Crunchyroll account, in HD.',
       next: () => !session.crunchyrollOk ? null : session.crunchyroll ? { label: 'Open', go: '#/w/crunchyroll', on: true } : { label: 'Add Crunchyroll', go: '#/w/crunchyroll' } }, // (each person's own, friends too; hidden when the server has it off)

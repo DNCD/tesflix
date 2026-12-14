@@ -1874,5 +1874,91 @@ lines
   globalThis.fetch = realFetch;
   fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
 }
+// Plex Channels (lib/plexlive.js): the lineup and its categories, what is left out, the guide, and each person's own token.
+// A made-up channel service: no network.
+{
+  const os = await import('node:os'), path = await import('node:path'), config = await import('../lib/config.js');
+  const pl = await import('../lib/plexlive.js'), whoM = await import('../lib/who.js');
+  const feature = { MediaProvider: { Feature: [{ type: 'search' }, { type: 'grid', PromotedGridChannelFilter: [{ identifier: 'featured', key: '/lineups/plex/channels/featured', title: 'Featured' }],
+    GridChannelFilter: [{ genreRatingKey: 'genre_movies', title: 'Movies' }, { genreRatingKey: 'genre_news', title: 'News' }, { genreRatingKey: 'genre_none', title: 'Empty' }] }] } };
+  const ch = (n, extra = {}) => ({ id: `c${n}-66635fc0ca7b22f4c3a2d7${String(n).padStart(2, '0')}`, gridKey: `g${n}`, title: `Channel ${n}`, vcn: '000', hidden: false, thumb: `https://provider-static.plex.tv/epg/${n}.png`,
+    genreRatingKeys: ['genre_news'], Media: [{ drm: false, protocol: 'hls', Part: [{ key: `/library/parts/p${n}.m3u8` }] }], ...extra });
+  const lineupOf = () => ({ MediaContainer: { Channel: [
+    ch(1, { genreRatingKeys: ['genre_movies', 'genre_news'], vcn: '012' }), ch(2, { Media: [{ drm: true, protocol: 'hls', Part: [{ key: '/library/parts/p2.m3u8' }] }] }), ch(3, { hidden: true }),
+    ch(4, { genreRatingKeys: [] }), ch(5, { Media: [{ drm: false, protocol: 'hls', Part: [{ key: 'https://elsewhere.test/x.m3u8' }] }] }), ch(1), ...Array.from({ length: 12 }, (_, i) => ch(10 + i)),
+  ] } });
+  const featured = { MediaContainer: { Channel: [ch(4)] } };
+  // The parser alone.
+  const l = pl.parseLineup(lineupOf(), feature, featured);
+  check(l.live.map(c => c.name).slice(0, 2).join() === 'Channel 1,Channel 4' && l.live.length === 14, `plex channels: a channel with DRM, a hidden one, one whose list is elsewhere and one listed twice are left out (${l.live.length})`);
+  check(l.live[0].groups.join() === 'Movies,News' && l.live[0].num === 12 && l.live[1].groups.join() === 'Featured' && l.order.join() === 'Featured,Movies,News,Empty', 'plex channels: categories by genre in Plex’s order, Featured first from its own lineup, the channel number kept');
+  check(pl.parseLineup(lineupOf(), null, null).live.find(c => c.name === 'Channel 4').groups.join() === 'Other' && pl.parseLineup({}, feature, null).live.length === 0, 'plex channels: without categories a channel is under Other; an empty answer is no channels');
+  const T = 1765700000;
+  const grid = pl.parseGrid({ MediaContainer: { Metadata: [
+    { type: 'movie', title: 'Late Film', Media: [{ beginsAt: T + 3600, endsAt: T + 7200 }] },
+    { type: 'episode', title: 'Pilot', grandparentTitle: 'The Show', Media: [{ beginsAt: T, endsAt: T + 1800 }, { beginsAt: T + 1800, endsAt: T + 3600 }] },
+    { type: 'movie', title: 'Broken', Media: [{ beginsAt: T + 100, endsAt: T + 100 }] }, { type: 'movie', title: '', Media: [{ beginsAt: T, endsAt: T + 60 }] },
+  ] } });
+  check(grid.map(p => `${p.title}@${(p.start / 1000) - T}`).join() === 'The Show@0,The Show@1800,Late Film@3600' && grid[0].stop === (T + 1800) * 1000, 'plex channels: a guide in order, an episode by its show’s name, each airing once, none without a title or a length');
+  // Each person's own: their token, their favourites; nothing of the token in what the page is sent; failures said by side and step.
+  const was = config.settings.configDir, realFetch = globalThis.fetch;
+  config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-plexlive-'));
+  config.load();
+  config.update({ plex: { token: 'tok-owner-0123', user: 'owner' }, friends: { 88: { token: 'tok-friend-0088', username: 'f88' }, 99: { token: 'tok-ended-0099', username: 'f99' } },
+    plexLive: { people: { owner: { on: true }, 'f:88': { on: true }, 'f:99': { on: true } } } });
+  const asks = [];
+  let inFlight = 0, most = 0;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async (u, init = {}) => {
+    const url = new URL(String(u)), token = (init.headers || {})['X-Plex-Token'] || '';
+    asks.push({ path: url.pathname, token, q: url.search });
+    if (url.origin !== 'https://epg.provider.plex.tv') throw new Error(`no network in this test: ${u}`);
+    if (url.pathname !== '/' && token === 'tok-ended-0099') return json({ Error: { message: 'You must provide a token!' } }, 401);
+    if (url.pathname === '/') return json(feature);
+    if (url.pathname === '/lineups/plex/channels') return json(lineupOf());
+    if (url.pathname === '/lineups/plex/channels/featured') return json(featured);
+    if (url.pathname === '/grid') {
+      inFlight++; most = Math.max(most, inFlight);
+      await new Promise(r => setTimeout(r, 20));
+      inFlight--;
+      const now = Math.floor(Date.now() / 1000);
+      return json(url.searchParams.get('date') !== new Date().toISOString().slice(0, 10) ? { MediaContainer: {} } : { MediaContainer: { Metadata: [
+        { type: 'episode', title: 'E1', grandparentTitle: `Show ${url.searchParams.get('channelGridKey')}`, Media: [{ beginsAt: now - 600, endsAt: now + 600 }] },
+        { type: 'movie', title: 'After', Media: [{ beginsAt: now + 600, endsAt: now + 4200 }] }] } });
+    }
+    return json({}, 404);
+  };
+  const owner = whoM.OWNER, friend = whoM.make('friend', '88', null), ended = whoM.make('friend', '99', null);
+  const og = await whoM.run(owner, () => pl.liveGroups());
+  const fg = await whoM.run(friend, () => pl.liveGroups());
+  const lineupAsks = asks.filter(a => a.path === '/lineups/plex/channels');
+  check(lineupAsks.map(a => a.token).join() === 'tok-owner-0123,tok-friend-0088' && asks.filter(a => a.path === '/').every(a => !a.token), 'plex channels: each person’s lineup is asked with their own Plex token (the categories with none)');
+  check(og.groups.map(g => `${g.name} ${g.count}`).join() === 'Featured 1,Movies 1,News 13' && fg.groups.length === 3, `plex channels: groups with their counts, an empty category left out (${og.groups.map(g => `${g.name} ${g.count}`).join()})`);
+  const list = await whoM.run(owner, () => pl.liveChannels(pl.source(), 'News'));
+  check(list.channels.length === 13 && list.channels.every(c => c.later === true && c.now === null && c.sk === 'plexlive' && /^live\.c\d+-/.test(c.id) && /^\/api\/src\/plexlive\/img\?u=/.test(c.logo)), 'plex channels: a group’s channels come at once, each guide to come (none asked for yet)');
+  check(asks.filter(a => a.path === '/grid').length === 0, 'plex channels: drawing a list asks for no guide');
+  const ids = list.channels.map(c => c.id);
+  const gd = await whoM.run(owner, () => pl.guide([...ids, 'live.nothing']));
+  const grids = asks.filter(a => a.path === '/grid');
+  check(gd.channels.length === 13 && gd.channels.every(c => c.now && c.now.title.startsWith('Show g') && c.next && c.next.title === 'After'), 'plex channels: the guide for the channels in view: now and next of each');
+  check(grids.length === 13 && most <= 4 && grids.every(a => new URLSearchParams(a.q).getAll('channelGridKey').length === 1 && a.token === 'tok-owner-0123'), `plex channels: one channel an ask, at most four at a time (${most}), with the person’s token`);
+  const again = await whoM.run(friend, () => pl.liveChannels(pl.source(), 'News'));
+  check(again.channels.every(c => c.later === false && c.now && c.now.title.startsWith('Show')) && asks.filter(a => a.path === '/grid').length === 13, 'plex channels: a guide is kept and given to the next list, a friend’s too, without asking again');
+  check((await whoM.run(owner, () => pl.guide(Array.from({ length: 40 }, () => ids[0])))).channels.length === 1, 'plex channels: one ask names a channel once, and at most 24');
+  whoM.run(owner, () => pl.toggleFavorite(ids[0], true));
+  const favs = [await whoM.run(owner, () => pl.liveGroups(pl.source())), await whoM.run(friend, () => pl.liveGroups(pl.source()))];
+  check(favs[0].favorites === 1 && favs[1].favorites === 0, 'plex channels: favourites are each person’s own');
+  const sent = JSON.stringify([og, fg, list, gd, again, favs, await whoM.run(owner, () => pl.search('channel 1'))]);
+  check(!/tok-(owner|friend)/.test(sent) && !sent.includes('X-Plex-Token'), 'plex channels: nothing the page is sent carries a token');
+  const loc = await whoM.run(friend, () => pl.locate(ids[0]));
+  check(loc.url.startsWith('https://epg.provider.plex.tv/library/parts/') && loc.url.includes('tok-friend-0088') && loc.live, 'plex channels: a channel’s list is asked for with the person’s own token (handed only to the relay: lib/sources.js)');
+  const err = await whoM.run(ended, () => pl.liveGroups()).then(() => null, e => e);
+  check(err && err.status === 401 && /^Plex didn’t take your sign-in/.test(err.message) && /\(listing Plex’s channels\)$/.test(err.raw) && !/tok-|https?:/.test(`${err.message} ${err.raw}`), `plex channels: a refusal says which side and which step, never a token or an address (${err && err.raw})`);
+  pl.forget('88');
+  check(Object.keys(config.get().plexLive.people).sort().join() === 'f:99,owner', 'plex channels: a friend who is gone takes what was kept for them');
+  check(friendAllowed('POST', '/api/plexlive/enable') && friendAllowed('GET', '/api/src/plexlive/live/guide') && friendAllowed('POST', '/api/sources/plexlive') && !friendAllowed('POST', '/api/sources/plexlive/remove'), 'friends: may switch their own Plex Channels, read its guide and hide its groups');
+  globalThis.fetch = realFetch;
+  fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
+}
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

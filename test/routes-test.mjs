@@ -160,8 +160,8 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     'GET /api/sources', 'POST /api/sources/:sk', 'GET /api/sources/:sk/libraries', 'POST /api/sources/:sk/libraries', 'POST /api/sources/:sk/streams/remove', 'POST /api/sources/:sk/refresh', 'POST /api/sources/:sk/remove', // (their own Live TV's: eight hex digits)
     'GET /api/stream/:sk/:id', 'GET /api/src/netflix/home', 'GET /api/src/prime/home', 'GET /api/src/prime/search', 'GET /api/src/appletv/home', 'GET /api/src/appletv/search', 'GET /api/src/netflix/item/:id', 'GET /api/src/netflix/next/:id', 'POST /api/src/netflix/progress',
     'GET /api/src/ytv/item/:id', 'GET /api/src/ytv/next/:id', 'POST /api/src/ytv/progress', 'GET /api/src/prime/item/:id', 'GET /api/src/prime/next/:id', 'GET /api/src/appletv/next/:id', 'GET /api/src/appletv/item/:id',
-    ...svc('/api/src/:sk', ['home', 'section/:key', 'section/:key/:what', 'search', 'children/:id', 'item/:id', 'next/:id', 'music/:key', 'music/:key/:what', 'mpl/:id', 'tracks/:id', 'img', 'subs/:id/:sub', 'live/groups', 'live/channels'], ['progress', 'watched', 'live/fav']),
-    'GET /api/src/tv/live/groups', 'GET /api/src/tv/live/channels',
+    ...svc('/api/src/:sk', ['home', 'section/:key', 'section/:key/:what', 'search', 'children/:id', 'item/:id', 'next/:id', 'music/:key', 'music/:key/:what', 'mpl/:id', 'tracks/:id', 'img', 'subs/:id/:sub', 'live/groups', 'live/channels', 'live/guide'], ['progress', 'watched', 'live/fav']),
+    'GET /api/src/tv/live/groups', 'GET /api/src/tv/live/channels', 'POST /api/plexlive/enable', // (Plex Channels: their own switch)
     ...svc('/api/yt', ['status', 'signin', 'music-rate/:id', 'live', 'live/:cat', 'feed/:kind'], ['signin', 'signout', 'enable', 'warm', 'music', 'music-rate', 'music-warm']),
     ...svc('/api/ytv', ['status', 'signin', 'guide', 'home', 'play', 'category', 'library'], ['signin', 'signout', 'open', 'leave']),
     ...svc('/api/prime', ['signin', 'status', 'home', 'more', 'row', 'guide', 'search', 'subs'], ['signin', 'signout', 'open', 'seek', 'control', 'subs']),

@@ -90,7 +90,7 @@ Run the server against the Plex stand-in with a config folder holding `tesflix.j
 
 ```
 CONFIG_DIR=<that folder> PLEX_URL=http://127.0.0.1:32499 PLEX_TV_URL=http://127.0.0.1:32499/tv PLEX_DISCOVER_URL=http://127.0.0.1:32499/discover \
-  PORT=8097 ACCESS_CODE=DEV node server.js
+  PLEX_EPG_URL=http://127.0.0.1:32499/epg PORT=8097 ACCESS_CODE=DEV node server.js
 node test/friends-test.mjs   # friends, Plex Home profiles and Plex's transcoder, end to end
 ```
 
