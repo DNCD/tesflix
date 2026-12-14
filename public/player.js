@@ -279,6 +279,18 @@ export function followPlace(y, now) {
   if (!y || !Number.isFinite(y.t) || !Number.isFinite(y.at)) return null;
   return { t: y.playing ? y.t + (now - y.at) / 1000 * (y.rate || 1) : y.t, playing: !!y.playing };
 }
+/** Where a stream asked for at `asked` begins (`from`: its X-Start). A recording of a service's own player on the server (a
+ * film of Netflix's or Crunchyroll's: `realtime` with `liveSeek`, not live) starts where that player is, which need not be
+ * where it was asked for: the service may have gone on to its next episode by itself. Waited for at the place asked, its
+ * sound was let go as too early and the player stayed "buffering" for good (2026-12-14). Anything else: where it was asked. */
+export const recordedFrom = (asked, from, { realtime, liveSeek, live } = {}) => {
+  const s = from === null || from === undefined || from === '' ? NaN : Number(from);
+  return realtime && liveSeek && !live && Number.isFinite(s) && Math.abs(s - asked) > 2 ? s : asked;
+};
+/** How far the film's time is from its stream's on the main screen (its report's `sync.shift`): a film recorded on the server
+ * and moved there keeps its stream (_rebase), so a follower, which plays that stream on its own clock, adds this to show the
+ * film's time and its subtitles. 0 for anything else. */
+export const filmShift = (st) => { const s = st && st.sync ? Number(st.sync.shift) : 0; return Number.isFinite(s) ? s : 0; };
 // A source recorded live on the server (Spotify's one player: lib/spotify.js) is followed on its stream's own clock, which
 // counts only the sound recorded (a pause or a move adds none), not on the song's: a move re-times the main screen's
 // clock (_rebase) and not the stream.
@@ -771,6 +783,7 @@ export class Player extends EventTarget {
       // is 1.2 s of silence, so it starts on less, and waits for more only after a gap.
       this.realtime = res.headers.get('X-Realtime') === '1';
       this.duration = this.live ? 0 : (Number(res.headers.get('X-Duration')) || this.duration);
+      this.target = recordedFrom(start, res.headers.get('X-Start'), this); // (a recording of a service's own player: from where it really is)
       this.height = Number(res.headers.get('X-Height')) || 0;
       this.stats.mode = res.headers.get('X-Video') || '';
       this._emit('info');
@@ -835,7 +848,10 @@ export class Player extends EventTarget {
     if (!err.fatal && !this.destroyed && !err.restart && this._resume()) return;
     if (!err.fatal && this.retries < MAX_RETRIES && !this.destroyed) {
       this.retries++;
-      const at = this.currentTime;
+      // (A following player asks again where the screen it follows is now: its own place may be in a stream of that screen's
+      // that has ended, which the server still holds for a while. Asked there, it played the same second over and over, 2026-12-14.)
+      const f = this.followFn ? this.followFn() : null;
+      const at = f && Number.isFinite(f.t) ? f.t : this.currentTime;
       this.stats.reconnects++;
       console.warn(`stream interrupted (${err.message}); reconnecting at ${at.toFixed(1)} s`);
       setTimeout(() => { if (!this.destroyed) this._open(at); }, 800 * this.retries);

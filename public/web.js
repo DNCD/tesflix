@@ -3,7 +3,7 @@
 // signing in on the live picture here; a screen with a keyboard of its own gets that form in the card instead. Signed in: the service's rows in TesFlix's own design, and the service's
 // own page (a live picture of it, in a Chrome on the server) for anything they don't cover. A film that starts
 // is handed to the vehicle's own player.
-import { $, esc, filmLeft, goTo, isTesla, routeNow } from './util.js';
+import { $, esc, goTo, isTesla, leaveOnClose as watchClose, routeNow } from './util.js';
 import { backdrop, chrome, lastArt } from './app.js';
 import { api, hooks, reloadSession, signedOutBy, toast, view as page } from './core.js';
 import { closePlayer, current, netflixSync, openPlayer } from './playback.js';
@@ -303,20 +303,10 @@ async function begin(item, title = '', justHere = false, byId = false) {
 // page left with the player up), the film is left on the server, as Apple TV's is (public/appletv.js); while the service's
 // page of ours is up, its own loops do it and draw the page again. Its player going on to another source leaves it too.
 // A screen that lost it to another (a takeover) is answered "moved" and nothing is left (lib/players.js mayAct).
-let guard = null;
-function leaveOnClose(id) {
-  clearTimeout(guard);
-  const poll = async () => {
-    if (!watching || svc !== id) return; // (left already, or another service's page opened)
-    if (filmLeft({ sk: id, hidden: !$('player') || $('player').hidden, showing: current ? current.sk : '', starting, pageOwns: here() && !!page.querySelector('.wv, .nf') })) {
-      watching = false;
-      await api(`${base(id)}/leave`, { body: {} }).catch(() => {});
-      return;
-    }
-    guard = setTimeout(poll, 300);
-  };
-  guard = setTimeout(poll, 300);
-}
+const leaveOnClose = (id) => watchClose(id, {
+  watching: () => watching && svc === id, // (left already, or another service's page opened)
+  starting: () => starting, pageOwns: () => here() && !!page.querySelector('.wv, .nf'), showing: () => (current ? current.sk : ''),
+  leave: async () => { watching = false; await api(`${base(id)}/leave`, { body: {} }).catch(() => {}); } });
 
 // ---- The service's own page: a live picture of it ----
 async function live(signingIn, gate) {

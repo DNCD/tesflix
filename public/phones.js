@@ -150,7 +150,11 @@ function carState() {
     subId: current.sub, audio: current.audio, tracks: current.tracks,
     error: $('perror').hidden || !$('perror-text') ? '' : $('perror-text').textContent,
     // Exactly where it is, on its stream's own clock, at this moment of the server's: a following screen follows it (public/follow.js).
-    sync: { t: Math.round((player.currentTime - (player.tShift || 0)) * 1000) / 1000, playing: player.state === 'playing', rate: player.rate || 1, at: serverNow() },
+    // A film moved on the server (player.js _rebase: Netflix, Crunchyroll, …) keeps its stream, whose clock is then that far from
+    // the film's (`shift`): a follower shows the film's time and subtitles by it. While the move is under way the stream's last
+    // second is told, not the film's new place on the old reckoning (a follower jumped there, a second the stream never had).
+    sync: { t: Math.round((player.rebasing && Number.isFinite(player.rawHeld) ? player.rawHeld : player.currentTime - (player.tShift || 0)) * 1000) / 1000, playing: player.state === 'playing', rate: player.rate || 1, at: serverNow(),
+      ...(player.tShift ? { shift: Math.round(player.tShift * 1000) / 1000 } : {}) },
   };
 }
 

@@ -13,7 +13,7 @@
 // pick what plays for everyone (askWhere). The server checks the level on every command.
 // It follows only once the main screen has allowed it, on any network (askFollow); with more than one
 // main screen on, the person chooses (showPicker).
-import { FrameMeter, Player, audioContext, followPlace, followSongKey, followVolume, movedOnFrom, setMasterVolume, soundLines } from './player.js';
+import { FrameMeter, Player, audioContext, filmShift, followPlace, followSongKey, followVolume, movedOnFrom, setMasterVolume, soundLines } from './player.js';
 import { playGame } from './game.js';
 import { $, LEVEL_NAME, closeLockCard, drawFsBtn, enc, esc, fsToggle, levelChip, lockCard, onFsChange, pulseChip, queueRows, queueTo, routeNow, skipTally } from './util.js';
 import { carId, isRear, setScreenRole } from './phones.js';
@@ -448,7 +448,7 @@ const meter = new FrameMeter();
 function tick() {
   if (!view || view.hidden) return;
   if (st && st.view === 'music') return tickMusic();
-  const t = fp ? fp.currentTime : 0, d = (st && st.duration) || 0;
+  const t = fp ? fp.currentTime + filmShift(st) : 0, d = (st && st.duration) || 0; // (the film's time: the stream's, moved by the main screen's seeks, player.js filmShift)
   if (!seeking) {
     q('.f-time').textContent = st && st.live ? 'Live' : fmt(t);
     q('.f-dur').textContent = d && !(st && st.live) ? `−${fmt(Math.max(0, d - t))}` : '';

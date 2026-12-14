@@ -1482,11 +1482,24 @@ lines
     // A film started by its id is left when its player closes, wherever the screen is (public/web.js leaveOnClose).
     const { filmLeft } = await import('../public/util.js');
     const fl = (o) => filmLeft({ sk: 'crunchyroll', hidden: false, showing: 'crunchyroll', starting: false, pageOwns: false, ...o });
-    const webSrc = fs.readFileSync(new URL('../public/web.js', import.meta.url), 'utf8');
+    const src = (f) => fs.readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+    const webSrc = src('web.js'), nfSrc = src('netflix.js'), atvSrc = src('appletv.js'), utilSrc = src('util.js');
     check(fl({ hidden: true }) && !fl({ hidden: true, pageOwns: true }) && fl({ showing: 'plex' }) && fl({ showing: 'plex', pageOwns: true }) && !fl({}) && !fl({ pageOwns: true })
       && !fl({ hidden: true, starting: true }) && !fl({ showing: 'plex', starting: true })
-      && /openPlayer\(svc, 'film'\);\s*leaveOnClose\(id\);/.test(webSrc) && /filmLeft\(\{/.test(webSrc),
+      && /openPlayer\(svc, 'film'\);\s*leaveOnClose\(id\);/.test(webSrc) && /export function leaveOnClose[\s\S]{0,400}filmLeft\(\{/.test(utilSrc),
       'web services: a film is left when its player closes with no page of the service’s up to do it, or goes on to another source; never while one starts, and every start watches for it');
+    // Netflix and Apple TV started by id (a phone, Up Next, Play here) were left only from their own page: the same watch now (2026-12-14).
+    check(/openPlayer\('netflix', 'film'\);[\s\S]{0,400}leaveOnClose\('netflix', \{[\s\S]{0,300}\/api\/netflix\/leave/.test(nfSrc)
+      && /openPlayer\('appletv', r\.id, false, true\);[\s\S]{0,400}leaveOnClose\('appletv', \{[^}]*pageOwns: \(\) => false[\s\S]{0,200}\/api\/appletv\/leave/.test(atvSrc) && !/function watchLoop/.test(atvSrc),
+      'netflix, apple tv: a title started by id is left when its player closes or goes on to another source, wherever the screen is (not only from their own page)');
+    // A recording asked for again after the service's page went on to its next episode by itself: not moved to the old place (2026-12-14).
+    const { goesTo } = await import('../lib/webvideo.js');
+    const tab = { lenFor: 'www.crunchyroll.com/watch/E1' };
+    const g1 = goesTo(tab, 300, { t: 10, dur: 1430 }), g2 = goesTo(tab, 600, { t: 300, dur: 1430 });
+    tab.lenFor = 'www.crunchyroll.com/watch/E2';
+    const g3 = goesTo(tab, 1426, { t: 0.3, dur: 1430 }), g4 = goesTo(tab, 900, { t: 5, dur: 1430 });
+    check(g1 && g2 && !g3 && g4 && !goesTo({}, 1429.5, { t: 0.3, dur: 1430 }) && !goesTo({}, 300, { t: 10, dur: 1430, ad: { left: '0:30' } }) && !goesTo({}, 300, { t: 10, dur: 0 }),
+      'web services: a recording goes to the place asked, but not once the page went on to its next episode by itself since the last (it jumped to that one’s end), nor past the end, through an advert or with no length');
   }
   const down = nf.inputOf({ t: 'down', x: 99999, y: -5 }), key = nf.inputOf({ t: 'key', k: 'Enter' });
   check(down[0][0] === 'Input.dispatchMouseEvent' && down[0][1].x === 1279 && down[0][1].y === 0 && key.length === 3 && key[0][1].windowsVirtualKeyCode === 13 && nf.inputOf({ t: 'text', s: 'a' })[0][1].text === 'a'

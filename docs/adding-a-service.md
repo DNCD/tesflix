@@ -87,7 +87,7 @@ When the server stops, every web service's open film is left first, as a person 
 
 While a film is open in its tab, the person's other screens can still browse it if its `reader` has `readAt(path)`: a script that reads the rows of the page at `path` from any of its pages, asking only its own site with its app's sign-in (`lib/crunchyroll-home.js`). Its pages and search are then read in the film's own page, which is never moved. A reader that reads the page it is on (Paramount+'s) has none, and its own page is shown instead.
 
-A film started by its id (a phone, Up Next, Play here) is left when the vehicle's player closes, wherever the screen is (`leaveOnClose` in `public/web.js`).
+A film started by its id (a phone, Up Next, Play here) is left when the vehicle's player closes, wherever the screen is (`leaveOnClose` in `public/util.js`, as `public/web.js` uses it).
 
 ## 3. The routes
 

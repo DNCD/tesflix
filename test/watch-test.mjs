@@ -145,6 +145,14 @@ await car.req('POST', '/api/car/state', { car: CAR, state: { view: 'player', sk:
 await wait(300);
 const last = JSON.parse(heard.split('event: state\ndata: ').pop().split('\n')[0]);
 ok(last.view === 'player' && last.title === 'A film' && last.art === true && last.subs[0].label === 'English' && !('sk' in last) && !('id' in last) && !('thumb' in last), 'playing: title, state and its place, without the library’s ids or addresses');
+ok(last.sync && !('shift' in last.sync), '…a film never moved on the server: no shift');
+// A film recorded on the server and moved there keeps its stream: the device is told how far the film's time is from it (2026-12-14).
+await car.req('POST', '/api/car/state', { car: CAR, state: { view: 'player', sk: 'crunchyroll', id: 'film', title: 'Black Clover', state: 'playing', duration: 1430, sync: { t: 125.75, playing: true, rate: 1, at: Date.now(), shift: 1269.17 } } });
+await wait(300);
+const moved = JSON.parse(heard.split('event: state\ndata: ').pop().split('\n')[0]);
+ok(moved.sync && moved.sync.t === 125.75 && moved.sync.shift === 1269.17, `…moved on the server: its stream’s place and the shift to the film’s (${moved.sync && moved.sync.shift})`);
+await car.req('POST', '/api/car/state', { car: CAR, state: { view: 'player', sk: 'plex', id: '42', title: 'A film', sub: 'Plex', thumb: '/api/src/plex/img?thumb=%2Flibrary%2Fmetadata%2F42%2Fthumb', state: 'playing', duration: 600, tracks: { subs: [{ id: 3, label: 'English' }], audio: [] }, sync: { t: 0.5, playing: true, rate: 1, at: Date.now() } } });
+await wait(300);
 // Music: the vehicle's Now Playing (public/watch.js): the song, its place and Up next, each song's title, artist and length only.
 {
   const at = Date.now(), queue = Array.from({ length: 200 }, (_, k) => ({ title: `Song ${k}`, artist: 'An artist', duration: 200, id: `secret-${k}` }));

@@ -2,7 +2,7 @@
 // from the front, what is done at each size of difference, the volume slider's off and on, and
 // the audio clock's place staying whole through a new speed and a move.
 // Usage: node test/follow-sound-test.mjs   (part of npm test)
-import { followTrim, followHow, followVolume, followPlace, followSongKey, streamSecond, soundHeard, Player, TRIM_MAX, FOLLOW_VOL_MIN, _FollowClock, soundCapable, aacPlayable, copySound } from '../public/player.js';
+import { followTrim, followHow, followVolume, followPlace, followSongKey, streamSecond, soundHeard, recordedFrom, filmShift, Player, TRIM_MAX, FOLLOW_VOL_MIN, _FollowClock, soundCapable, aacPlayable, copySound } from '../public/player.js';
 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
@@ -123,6 +123,26 @@ ok(followSongKey(null) === '' && followSongKey({ view: 'browse' }) === '', 'noth
   T = pair.m + 0.3;
   ok(near(p.streamTime, pair.r + 0.2, 1e-6), 'at 1.5×, 0.3 s of the episode is 0.2 s of the stream');
   delete globalThis.window;
+}
+
+// ---- A film recorded on the server, asked for again after its service went on by itself (2026-12-14) ----
+{
+  const rec = { realtime: true, liveSeek: () => 0, live: false };
+  ok(recordedFrom(1428, '0.27', rec) === 0.27, 'a recording of a service’s player asked for at 1428 s that starts at 0.27 s (its next episode): its place is the stream’s');
+  ok(recordedFrom(100, '101.5', rec) === 100 && recordedFrom(100, null, rec) === 100 && recordedFrom(100, '', rec) === 100 && recordedFrom(100, 'x', rec) === 100, '…within 2 s, or with no start said: where it was asked');
+  ok(recordedFrom(1428, '0', { ...rec, live: true }) === 1428 && recordedFrom(1428, '0', { ...rec, realtime: false }) === 1428 && recordedFrom(1428, '0', { realtime: true, live: false }) === 1428,
+    '…never for a live channel, a stream that isn’t a recording, or a follower (no liveSeek: it keeps the stream’s own clock)');
+  ok(filmShift({ sync: { t: 120, shift: 1247.08 } }) === 1247.08 && filmShift({ sync: { t: 1 } }) === 0 && filmShift(null) === 0 && filmShift({ sync: { shift: 'x' } }) === 0,
+    'watch along: the film’s time is the stream’s plus the main screen’s shift once its film was moved on the server (none: as it is)');
+  // A follower whose stream ended (the main screen opened a new stream of the film) asks again where the main screen is, not at its own place.
+  const p = Object.create(Player.prototype), asked = [];
+  Object.assign(p, { retries: 0, destroyed: false, stats: { reconnects: 0 }, clock: { started: true, now: () => 156.8, latency: 0, rate: 1 }, followFn: () => ({ t: 1406.1, playing: true }),
+    _resume: () => false, _open: (t) => asked.push(t), _teardown() {}, _set() {} });
+  const warn = console.warn; console.warn = () => {};
+  p._fail(Object.assign(new Error('The video stopped. Try again.'), { fatal: false }));
+  await new Promise(r => setTimeout(r, 900));
+  console.warn = warn;
+  ok(asked.length === 1 && asked[0] === 1406.1, `a follower’s stream cut short: asked again where the main screen is (${asked[0]} s), not at its own 156.8 s, which only the ended stream held`);
 }
 
 // ---- Can this browser play it at all (a watch-along device: an older iPad has the picture's decoder, not the sound's) ----

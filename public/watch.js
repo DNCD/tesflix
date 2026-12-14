@@ -10,7 +10,7 @@
 // Its sound, for headphones: one button, off on every fresh page until the person taps it (stage 3).
 // (follow.js itself is part of the vehicle's whole app, which this page doesn't load: its view is drawn here with the
 // same markup and classes.)
-import { FrameMeter, Player, aacPlayable, audioContext, followPlace, movedOnFrom, setMasterVolume, soundCapable, soundLines, unlockAudio } from './player.js';
+import { FrameMeter, Player, aacPlayable, audioContext, filmShift, followPlace, movedOnFrom, setMasterVolume, soundCapable, soundLines, unlockAudio } from './player.js';
 import { CaptionLayer, SubLoader } from './captions.js';
 import { $, esc, enc, clean, pretty, drawFsBtn, fsCan, fsToggle, onFsChange, queueRows, queueTo, LEVEL_NAME, closeLockCard, levelChip, lockCard, pulseChip, ringedInitial, skipTally } from './util.js';
 import { PAUSE_SVG, PLAY_SVG, fmt, pref, prefs, toast } from './core.js';
@@ -303,7 +303,7 @@ const SHOW_STATS = /[?&]stats=1(&|$)/.test(location.search) || !!prefs().details
 setInterval(() => {
   if ($('wv').hidden || !st) return;
   if (st.view === 'music') return tickMusic();
-  const t = fp ? fp.currentTime : 0, d = st.duration || 0;
+  const t = fp ? fp.currentTime + filmShift(st) : 0, d = st.duration || 0; // (the film's time: the stream's, moved by the vehicle's seeks, player.js filmShift)
   if (!seeking) {
     $('wv-time').textContent = st.live ? 'Live' : fmt(t);
     $('wv-dur').textContent = d && !st.live ? `−${fmt(Math.max(0, d - t))}` : '';

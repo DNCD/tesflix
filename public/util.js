@@ -470,3 +470,17 @@ export function closeLockCard() { clearTimeout(lockTimer); removeEventListener('
  *  closed (`hidden`) while no page of the service's is up to do it (`pageOwns`: its own loops leave it and draw the page
  *  again), or its player gone on to another source (`showing`: the source the player shows). Never while one is starting. */
 export const filmLeft = ({ sk, hidden, showing, starting, pageOwns }) => !starting && (hidden ? !pageOwns : showing !== sk);
+/** Watch service `sk`'s film from its start until it is left (filmLeft), wherever the screen is, and then `leave()` it. The
+ *  service's page says the rest as functions: `watching()` (false once left, or another service's page took over), `starting()`,
+ *  `pageOwns()` and `showing()` (the source the vehicle's player shows). Every one-player service started by id uses it
+ *  (public/web.js, netflix.js, appletv.js): before, Netflix's and Apple TV's were left only from their own page. */
+const closeWatch = new Map();
+export function leaveOnClose(sk, { watching, starting, pageOwns, showing, leave }) {
+  clearTimeout(closeWatch.get(sk));
+  const poll = async () => {
+    if (!watching()) return;
+    if (filmLeft({ sk, hidden: !$('player') || $('player').hidden, showing: showing(), starting: starting(), pageOwns: pageOwns() })) { await leave(); return; }
+    closeWatch.set(sk, setTimeout(poll, 300));
+  };
+  closeWatch.set(sk, setTimeout(poll, 300));
+}
