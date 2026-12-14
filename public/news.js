@@ -5,7 +5,8 @@
 // of the releases from before them. Both stay in Settings → About.
 //
 // A release is a new source or a new kind of thing to do; one of `kind: 'improve'` is a handful of
-// improvements to what is already there, and its button says so. Never a fix.
+// improvements to what is already there, and its button says so. Never a fix. An item that is a new service says
+// so (`service: true`): the tip then reads "New service: Crunchyroll", where another one thing reads "New: …".
 // Add a release at the TOP, with an id later than every other (its date, YYYY-MM-DD).
 import { $, esc, goTo, routeNow } from './util.js';
 import { api, homeCache, reloadSession, session, sized, sources, toast } from './core.js';
@@ -84,20 +85,29 @@ export const TOUR = [
 // 2026-12-08d, and the rear screen's of 2026-12-03 were taken out on 2026-12-11: the first meant nothing to someone
 // new, the second was said again, with allowing, by 2026-12-08c.)
 export const RELEASES = [
+  { id: '2026-12-14b', when: 'December 14', items: [
+    { title: 'Plex Channels', service: true, svc: 'plexlive', icon: ICONS.liveTv, text: 'Plex’s free live channels, in Live TV, with your Plex sign-in.',
+      next: () => !has('plex') ? null : has('plexlive') ? { label: 'Open', go: '#/tv', on: true }
+        : { label: 'Turn on', run: async () => { await api('/api/plexlive/enable', { body: { on: true } }); await reloadSession(); return '#/tv'; } } }, // (each person's own, with their own Plex sign-in, friends too)
+  ] },
+  { id: '2026-12-14', when: 'December 14', items: [
+    { title: 'Crunchyroll', service: true, svc: 'crunchyroll', icon: ICONS.crunchyroll, text: 'Anime from your own Crunchyroll account, in HD.',
+      next: () => !session.crunchyrollOk ? null : session.crunchyroll ? { label: 'Open', go: '#/w/crunchyroll', on: true } : { label: 'Add Crunchyroll', go: '#/w/crunchyroll' } }, // (each person's own, friends too; hidden when the server has it off)
+  ] },
   { id: '2026-12-08c', when: 'December 8', items: [
     { title: 'Main and following screens', icon: ICONS.tv, text: 'Your other screens can follow what plays here, and you choose what each may do.',
       next: () => ({ label: 'Devices', go: '#/settings/devices' }) },
   ] },
   { id: '2026-12-08b', when: 'December 8', items: [
-    { title: 'Apple TV', svc: 'appletv', icon: ICONS.appletv, text: 'Shows and films from your Apple TV subscription, in standard definition.',
+    { title: 'Apple TV', service: true, svc: 'appletv', icon: ICONS.appletv, text: 'Shows and films from your Apple TV subscription, in standard definition.',
       next: () => !session.appletvOk ? null : session.appletv ? { label: 'Open', go: '#/appletv', on: true } : { label: 'Add Apple TV', go: '#/appletv' } }, // (each person's own, friends too; hidden when the server has it off. Dated the day it was listed: before that it was unlisted, so nobody was shown it)
   ] },
   { id: '2026-12-08', when: 'December 8', items: [
-    { title: 'Amazon Prime Video', svc: 'prime', icon: ICONS.prime, text: 'Films and shows included with your Prime membership, in standard definition.',
+    { title: 'Amazon Prime Video', service: true, svc: 'prime', icon: ICONS.prime, text: 'Films and shows included with your Prime membership, in standard definition.',
       next: () => !session.primeOk ? null : session.prime ? { label: 'Open', go: '#/prime', on: true } : { label: 'Add Prime Video', go: '#/prime' } }, // (each person's own, friends too; hidden when the server has it off. Dated the day it was listed, as Apple TV's)
   ] },
   { id: '2026-12-07', when: 'December 7', items: [
-    { title: 'YouTube TV', svc: 'ytv', icon: ICONS.tv, text: 'Live channels from your own YouTube TV plan, with a guide a week ahead.',
+    { title: 'YouTube TV', service: true, svc: 'ytv', icon: ICONS.tv, text: 'Live channels from your own YouTube TV plan, with a guide a week ahead.',
       next: () => !session.ytvOk ? null : session.ytv ? { label: 'Open', go: '#/ytv', on: true } : { label: 'Add YouTube TV', go: '#/ytv' } }, // (each person's own, friends too; hidden when the server has it off)
   ] },
   { id: '2026-12-05c', when: 'December 5', items: [
@@ -116,7 +126,7 @@ export const RELEASES = [
       next: () => ({ label: 'Go to Home', go: '#/' }) },
   ] },
   { id: '2026-12-03b', when: 'December 3', items: [
-    { title: 'Stremio', svc: 'stremio', icon: ICONS.stremio, text: 'Your Stremio add-ons and search, with your place shared with your other Stremio apps.',
+    { title: 'Stremio', service: true, svc: 'stremio', icon: ICONS.stremio, text: 'Your Stremio add-ons and search, with your place shared with your other Stremio apps.',
       next: () => has('stremio') ? { label: 'Open', go: '#/stremio', on: true } : { label: 'Sign in', go: '#/stremio-signin' } }, // (each person's own account, friends too)
   ] },
   { id: '2026-12-03', when: 'December 3', items: [
@@ -124,22 +134,22 @@ export const RELEASES = [
       next: () => ({ label: 'Phones', go: '#/settings/devices' }) },
   ] },
   { id: '2026-12-01', when: 'December 1', items: [
-    { title: 'GeForce NOW', svc: 'gfn', icon: ICONS.games, text: 'Play the games in your GeForce NOW library with a gamepad.',
+    { title: 'GeForce NOW', service: true, svc: 'gfn', icon: ICONS.games, text: 'Play the games in your GeForce NOW library with a gamepad.',
       next: () => session.gfn ? { label: 'Open', go: '#/games', on: true } : { label: 'Set up', go: '#/games/gfn' } }, // (each person's own NVIDIA account, friends too)
   ] },
   { id: '2026-11-30', when: 'November 30', items: [
-    { title: 'YouTube Music', svc: 'ytmusic', icon: NOTE, text: 'Your playlists, saved albums and Liked music, with your YouTube sign-in.',
+    { title: 'YouTube Music', service: true, svc: 'ytmusic', icon: NOTE, text: 'Your playlists, saved albums and Liked music, with your YouTube sign-in.',
       next: () => !has('youtube') ? null : has('ytmusic') ? { label: 'Open', go: '#/lib/ytmusic/library', on: true }
         : !has('youtube').signedIn ? { label: 'Sign in', go: '#/yt-signin' }
         : { label: 'Turn on', run: async () => { await api('/api/yt/music', { body: { on: true } }); await reloadSession(); return '#/lib/ytmusic/library'; } } },
-    { title: 'Twitch', svc: 'twitch', icon: ICONS.twitch, text: 'Live streams and past broadcasts; sign in to see the channels you follow.',
+    { title: 'Twitch', service: true, svc: 'twitch', icon: ICONS.twitch, text: 'Live streams and past broadcasts; sign in to see the channels you follow.',
       next: () => has('twitch') ? { label: 'Open', go: '#/twitch', on: true }
         : { label: 'Turn on', run: async () => { await api('/api/twitch/enable', { body: {} }); await reloadSession(); return '#/twitch'; } } },
-    { title: 'Xbox Cloud Gaming', svc: 'xbox', icon: ICONS.games, text: 'Play your Xbox account’s cloud games with a gamepad.',
+    { title: 'Xbox Cloud Gaming', service: true, svc: 'xbox', icon: ICONS.games, text: 'Play your Xbox account’s cloud games with a gamepad.',
       next: (ctx) => ctx.xbox || session.xbox ? { label: 'Open', go: '#/games', on: true } : { label: 'Set up', go: '#/games/xbox' } }, // (each person's own Xbox account, friends too)
   ] },
   { id: '2026-11-29', when: 'November 29', items: [
-    { title: 'Spotify', svc: 'spotify', icon: NOTE, text: 'Your playlists, albums and podcasts, with your own Spotify Premium account.',
+    { title: 'Spotify', service: true, svc: 'spotify', icon: NOTE, text: 'Your playlists, albums and podcasts, with your own Spotify Premium account.',
       next: () => has('spotify') ? { label: 'Open', go: '#/lib/spotify/library', on: true } : session.spotify ? { label: 'Sign in', go: '#/add/spotify' } : null },
   ] },
 ];
@@ -197,7 +207,7 @@ export function newsNow() {
   if (!items.length) return null;
   const n = items.length, improve = unseen.every(r => r.kind === 'improve');
   const title = improve ? `${n} improvement${n === 1 ? '' : 's'}` : n === 1 ? items[0].title : `${n} new things`;
-  return { key: RELEASES[0].id, items, n, title, text: !improve && n === 1 ? `New: ${items[0].title}` : title, when: unseen[0].when };
+  return { key: RELEASES[0].id, items, n, title, text: !improve && n === 1 ? `${items[0].service ? 'New service' : 'New'}: ${items[0].title}` : title, when: unseen[0].when };
 }
 /** A release's items as slides (the (i)). */
 export const openNewsItems = (items) => openSlides(items, 'What’s new');

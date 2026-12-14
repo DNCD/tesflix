@@ -87,6 +87,15 @@ http://p.test/bare/stream
   check(list.length === 2, `xmltv: keeps the 2 programmes in the window for wanted channels (${list.length})`);
   check(list[0] && list[0].title === 'News & Views' && list[0].start === Date.UTC(2026, 10, 27, 11, 30), 'xmltv: entities decoded, UTC time');
   check(list[1] && list[1].title === 'Weather' && list[1].start === Date.UTC(2026, 10, 27, 12, 30), 'xmltv: CDATA and -0500 offset');
+  // What the guide says under a name, where the file has it: season and episode (xmltv_ns counts from 0; or on-screen
+  // S05E12), and a first airing.
+  const p2 = xmltvParser(new Set(['b.us']), { now });
+  p2.take(`<tv><programme start="20261127113000 +0000" stop="20261127120000 +0000" channel="b.us"><title>A</title><episode-num system="dd_progid">EP1</episode-num><episode-num system="xmltv_ns">4.11.0/1</episode-num><new /></programme>
+<programme start="20261127120000 +0000" stop="20261127123000 +0000" channel="b.us"><title>B</title><episode-num system="onscreen">S02E03</episode-num></programme>
+<programme start="20261127123000 +0000" stop="20261127130000 +0000" channel="b.us"><title>C</title><episode-num system="xmltv_ns">.7.</episode-num></programme>
+<programme start="20261127130000 +0000" stop="20261127133000 +0000" channel="b.us"><title>D</title></programme></tv>`);
+  const said2 = (p2.done().get('b.us') || []).map(q => [q.title, q.season, q.episode, q.premiere].filter(v => v !== undefined).join(' ')).join(' | ');
+  check(said2 === 'A 5 12 true | B 2 3 | C 8 | D', `xmltv: season and episode, a first airing, where the guide has them (${said2})`);
   // A playing channel's programme, from that same guide list (lib/iptv.js guideAt), and from Xtream's short guide.
   const { guideAt } = await import('../lib/iptv.js');
   const on = guideAt(list, now), last = guideAt(list, Date.UTC(2026, 10, 27, 12, 45));
@@ -1309,6 +1318,176 @@ lines
     let sound = true; try { new Function('return ' + hu.READ_JS); } catch { sound = false; }
     check(sound, 'hulu: what it runs inside Hulu’s page is sound JavaScript');
   }
+  {
+    // Crunchyroll's pages, asked for from inside its page as its own app asks (lib/crunchyroll-home.js).
+    const cr = await import('../lib/crunchyroll-home.js');
+    const vm = await import('node:vm');
+    const pic = (h, kind = 'thumbnail', w = 1920, hh = 1080) => [[{ source: `https://www.crunchyroll.com/imgsrv/display/thumbnail/${w}x${hh}/catalog/crunchyroll/${h}.png`, type: kind, width: w, height: hh }]];
+    const series = (id, title, type = 'series') => ({ id, type, title, slug_title: title.toLowerCase().replace(/\W+/g, '-'), images: { poster_tall: pic(`${id.toLowerCase()}t`, 'poster_tall', 480, 720), poster_wide: pic(`${id.toLowerCase()}w`, 'poster_wide') } });
+    const episode = (id, series, title, extra = {}) => ({ id, type: 'episode', title, slug_title: title.toLowerCase().replace(/\W+/g, '-'), images: { thumbnail: pic(`${id.toLowerCase()}e`) },
+      episode_metadata: { series_id: series.id, series_title: series.title, duration_ms: 1440000, ...extra } });
+    const A = series('GAAAAAAA1', 'A Series'), B = series('GBBBBBBB2', 'B Series'), F = series('GFFFFFFF3', 'A Film', 'movie_listing'), C = series('GCCCCCCC4', 'C Series');
+    const feed = { type: 'HomeFeed', children: [
+      { type: 'HeroMediaCard', props: { contentId: A.id, title: 'A Series S2', description: 'About A.', wideImage: '/CurationAssets/A%20Series/KV-LTR.png', logoImage: '/CurationAssets/A%20Series/KV-Logo.png' } },
+      { type: 'HeroCollection', props: {}, children: [
+        { type: 'HeroMediaCard', props: { contentId: A.id, title: 'A Series S2', wideImage: '/CurationAssets/A%20Series/KV-LTR.png' } },
+        { type: 'HeroEventCard', props: { title: 'A sale', wideImage: '/CurationAssets/Sale/x.png' } },
+        { type: 'HeroMediaCard', props: { contentId: B.id, title: 'B Series', wideImage: 'https://evil.example/CurationAssets/b.png' } }] },
+      { type: 'PersonalizedCollection', props: { title: 'Picks', link: '/v1/personalization?vendor=thinkanalytics&collectionId=Curation_Collections%2FPicks' } },
+      { type: 'HistoryCollection', props: { title: 'Continue Watching' } },
+      { type: 'MangaCollection', props: { title: 'Manga' }, children: [{ type: 'MangaCard', props: { title: 'A Manga' } }] },
+      { type: 'GamesCollection', props: { title: 'Games' }, children: [{ type: 'GameCard', props: { title: 'A Game' } }] },
+      { type: 'GamePromoCard', props: { title: 'Promo', link: 'https://games.example/x' } },
+      { type: 'Banner', props: { title: 'Sale', link: 'https://www.crunchyroll.com/store' } },
+      { type: 'WatchlistCollection', props: { title: 'Your Watchlist' } },
+      { type: 'MusicVideoCollection', props: { title: 'Music' }, children: [{ type: 'MusicVideoCard', props: { title: 'A Song' } }] },
+      { type: 'NewsCollection', props: { title: 'News' } },
+      { type: 'RecentEpisodesCollection', props: { title: 'New Episodes', link: '/content/v2/discover/browse?n=100&sort_by=newly_added&type=episode' } }] };
+    const versions = [{ guid: 'GEP00010JAJP', audio_locale: 'ja-JP', original: true }, { guid: 'GEP00010ENUS', audio_locale: 'en-US', original: false }];
+    const answers = {
+      '/accounts/v1/me': { account_id: 'acct-not-shown', email: 'someone@example.com' },
+      [`/content/v2/cms/objects/${A.id},${B.id}?locale=en-US`]: { data: [A, B] },
+      '/content/v2/discover/acct-not-shown/history?n=50&locale=en-US': { total: 5, data: [
+        { panel: episode('GEP0000B3', B, 'B Three', { season_number: 2, episode: '3' }), playhead: 600, fully_watched: false },
+        { panel: episode('GEP0000A2', A, 'A Two'), playhead: 1430, fully_watched: false }, // (watched to its credits)
+        { panel: episode('GEP0000B2', B, 'B Two'), playhead: 300, fully_watched: false }, // (the same series, earlier: B Three is its latest)
+        { panel: episode('GEP0000C1', C, 'C One'), playhead: 30, fully_watched: false },
+        { panel: episode('GEP0000A1', A, 'A One'), playhead: 0, fully_watched: true }] },
+      '/content/v2/discover/acct-not-shown/watchlist?n=50&locale=en-US': { data: [{ panel: episode('GEP0000F1', A, 'A Next'), playhead: 0 }] },
+      '/content/v2/discover/acct-not-shown/watchlist?n=100&locale=en-US': { data: [{ panel: episode('GEP0000F1', A, 'A Next'), playhead: 0 }] },
+      '/personalization/v2/personalization?vendor=thinkanalytics&collectionId=Curation_Collections%2FPicks&locale=en-US': { recommendations: [C, F, C, { id: 'GMMMMMMM9', type: 'game', title: 'Not a Title' }, { ...series('bad-id', 'Bad') }] },
+      '/content/v2/discover/browse?n=100&sort_by=newly_added&type=episode&locale=en-US': { data: [episode('GEP00010PTBR', A, 'Ten', { versions }), episode('GEP00010ENUS', A, 'Ten', { versions }), episode('GEP00020ENUS', B, 'Twenty')] },
+      '/content/v2/discover/browse?n=100&type=series,movie_listing&sort_by=popularity&locale=en-US': { total: 2, data: [B, F] },
+      '/content/v2/discover/seasonal_tags?locale=en-US': { data: [{ id: 'winter-2027', localization: { title: 'Winter 2027' } }, { id: 'fall-2026', localization: { title: 'Fall 2026' } }, { id: 'summer-2026' }] },
+      '/content/v2/discover/browse?n=100&type=series,movie_listing&sort_by=popularity&seasonal_tag=winter-2027&locale=en-US': { data: [C] },
+      '/content/v2/discover/browse?n=100&type=series,movie_listing&sort_by=popularity&seasonal_tag=fall-2026&locale=en-US': { data: [A, B] },
+      '/content/v2/discover/search?q=a%20%22b%22&n=30&type=series,movie_listing&locale=en-US': { data: [{ type: 'series', items: [A, B] }, { type: 'movie_listing', items: [F] }, { type: 'episode', items: [episode('GEP0000A1', A, 'A One')] }] },
+    };
+    const run = async (pathname, { how = { auth: 'Bearer x', locale: 'en-US' }, refuse = false, empty = false, src = cr.READ_JS, renew = false } = {}) => {
+      const asked = [];
+      const fetch = async (u, o) => { asked.push([u, o && o.headers && o.headers.authorization]); if (renew && o.headers.authorization === 'Bearer x') { how.auth = 'Bearer y'; return { ok: false, status: 401, json: async () => null }; } const j = refuse ? null : u === '/f/v1/home?locale=en-US' ? (empty ? { type: 'HomeFeed', children: [] } : feed) : empty && /history|watchlist/.test(u) ? { data: [] } : answers[u]; return { ok: !!j, status: j ? 200 : 401, json: async () => JSON.parse(JSON.stringify(j)) }; };
+      const raw = await vm.runInNewContext(src, { fetch, location: { pathname }, window: { __tcCr: how }, setTimeout: (f) => f(), URLSearchParams, encodeURIComponent });
+      return { raw, asked };
+    };
+    const { raw, asked } = await run('/discover');
+    const h = cr.homeOf(raw);
+    check(asked.length && asked.every(([u, a]) => u.startsWith('/') && !u.startsWith('//') && a === 'Bearer x') && asked.filter(([u]) => u !== '/accounts/v1/me').every(([u]) => u.endsWith('locale=en-US'))
+      && !String(raw).includes('acct-not-shown') && !String(raw).includes('someone@') && !String(raw).includes('Bearer'),
+      'crunchyroll: its pages are asked of its own site, with the app’s own sign-in and language; the account’s id and the sign-in never leave the page');
+    check(h && h.rows.map(r => `${r.title}:${r.shape}:${r.items.length}`).join('|') === 'Continue Watching:wide:2|Watchlist:wide:1|Picks:poster:2|New Episodes:wide:2',
+      'crunchyroll: Continue Watching is Home’s first row, then the watchlist, then its own rows; manga, games, music videos, news and banners dropped');
+    check(h.rows[0].items.map(t => t.id).join('|') === '/watch/GEP0000B3/b-three|/watch/GEP0000C1/c-one' && h.rows[0].items[0].title === 'B Series' && h.rows[0].items[0].art.includes('/catalog/crunchyroll/gep0000b3e.png')
+      && h.rows[1].items[0].id === '/watch/GEP0000F1/a-next'
+      && h.rows[0].items[0].sub === 'S2 E3 · B Three' && h.rows[0].items[0].at === 600 && h.rows[0].items[0].len === 1440 && h.rows[0].items[1].sub === 'C One' && h.rows[2].items.every(t => !('sub' in t) && !('at' in t)),
+      'crunchyroll: Continue Watching is the episodes left partway, latest first, one a series, each opening its own episode (finished ones, and ones watched to their credits, left out)');
+    check(h.rows[2].items.map(t => `${t.id}:${t.kind}`).join('|') === '/series/GCCCCCCC4/c-series:show|/series/GFFFFFFF3/a-film:movie' && h.rows[2].items[0].art === 'https://imgsrv.crunchyroll.com/cdn-cgi/image/fit=contain%2Cformat=auto%2Cquality=85%2Cwidth=400/catalog/crunchyroll/gccccccc4t.png'
+      && h.rows[3].items.map(t => t.id).join('|') === '/watch/GEP00010JAJP/ten|/watch/GEP00020ENUS/twenty'
+      && cr.homeOf((await run('/discover', { how: { auth: 'Bearer x', locale: 'en-US', audio: 'en-US' } })).raw).rows[3].items[0].id === '/watch/GEP00010ENUS/ten'
+      && cr.homeOf((await run('/discover', { how: { auth: 'Bearer x', locale: 'en-US', audio: 'fr-FR' } })).raw).rows[3].items[0].id === '/watch/GEP00010JAJP/ten',
+      'crunchyroll: a row of series and films (repeats, other kinds and malformed ids dropped) as posters; new episodes one a series, each in the dub its app says the person prefers, else its original');
+    check(h.hero.length === 1 && h.hero[0].id === '/series/GAAAAAAA1/a-series' && h.hero[0].title === 'A Series S2' && h.hero[0].about === 'About A.'
+      && h.hero[0].art === 'https://imgsrv.crunchyroll.com/cdn-cgi/image/fit=contain%2Cformat=auto%2Cquality=85%2Cwidth=1920/CurationAssets/A%20Series/KV-LTR.png' && h.hero[0].logo.endsWith('width=600/CurationAssets/A%20Series/KV-Logo.png'),
+      'crunchyroll: its hero is its banner’s series (each once; an event, and a picture from elsewhere, dropped), with its logo');
+    const e = await run('/discover', { empty: true }), eh = cr.homeOf(e.raw);
+    check(eh && eh.rows.length === 0 && eh.hero.length === 0 && (await run('/discover', { refuse: true })).raw === null && (await run('/discover', { how: null })).raw === null && (await run('/discover', { how: null })).asked.length === 0,
+      'crunchyroll: an empty answer reads as no rows (no Continue Watching without history); a refusal reads as nothing, and before the app has asked anything, nothing is asked');
+    const pop = cr.homeOf((await run('/videos/popular')).raw), wl = cr.homeOf((await run('/watchlist')).raw), sim = cr.homeOf((await run('/simulcasts/seasons/winter-2027')).raw);
+    check(pop.rows.length === 1 && pop.rows[0].title === 'Popular' && pop.rows[0].items.length === 2 && wl.rows[0].title === 'Watchlist' && wl.rows[0].items.length === 1
+      && sim.rows.map(r => `${r.title}:${r.items.length}`).join('|') === 'Winter 2027:1|Fall 2026:2' && (await run('/series/GAAAAAAA1/a-series')).raw === null && (await run('/search')).raw === null,
+      'crunchyroll: Popular, the watchlist and a simulcast season (with the season before it) read as their rows; a title’s own page and search read as nothing');
+    const s = await run('/search', { src: cr.searchJs('a "b"') }), found = cr.foundOf(s.raw);
+    check(s.asked.length === 1 && found.map(t => `${t.title}:${t.tall}`).join('|') === 'A Series:true|B Series:true|A Film:true' && cr.foundOf(null).length === 0 && cr.foundOf('not json').length === 0,
+      'crunchyroll: search reads its series and films from its own search, with names and posters; nothing found reads as nothing');
+    // Read beside a film (reader.readAt, 2026-12-10): any of its pages from its player's own page, as on that page itself.
+    const watchAt = '/watch/G50UZ4E20/asta-and-yuno';
+    const same = async (p) => (await run(p)).raw === (await run(watchAt, { src: cr.readAt(p) })).raw;
+    const beside = await run(watchAt, { src: cr.readAt('/discover') });
+    check(await same('/discover') && await same('/videos/new') && await same('/videos/popular') && await same('/watchlist') && await same('/simulcast')
+      && cr.READ_JS === cr.readAt() && cr.homeOf(beside.raw).rows.length === 4 && beside.asked.every(([u, a]) => u.startsWith('/') && !u.startsWith('//') && a === 'Bearer x')
+      && (await run(watchAt)).raw === null && (await run(watchAt, { src: cr.readAt('/series/GAAAAAAA1/a-series') })).raw === null && (await run(watchAt, { src: cr.readAt('/discover'), how: null })).raw === null
+      && !/scroll|\.click\(|\.focus\(|dispatchEvent|history\.|location\.(assign|replace|reload|href\s*=)|innerWidth|requestFullscreen/.test(cr.readAt('/discover')),
+      'crunchyroll: beside a film, each of its pages reads from its player’s own page as it does on that page (its player’s page alone, a title’s page, or no sign-in noted read as nothing); nothing in the page is scrolled, pressed, moved or navigated');
+    const rn = await run(watchAt, { src: cr.readAt('/discover'), renew: true }), rs = await run(watchAt, { src: cr.searchJs('a "b"'), renew: true });
+    check(rn.raw === beside.raw && rs.raw === s.raw && rn.asked.some(([, a]) => a === 'Bearer x') && rn.asked.slice(-1)[0][1] === 'Bearer y' && rs.asked.map(([, a]) => a).join() === 'Bearer x,Bearer y'
+      && (await run(watchAt, { src: cr.readAt('/discover'), refuse: true })).raw === null,
+      'crunchyroll: a page asked just as its app’s sign-in ran out is asked again with the one its app renews it with (refused with no new one: nothing)');
+    const { rowsRead, heroesRead } = await import('../lib/webvideo.js');
+    const rr = rowsRead(h), hr = heroesRead(h);
+    check(rr[0].cw && rr[0].items[0].sub === 'S2 E3 · B Three' && rr[0].items[0].at === 600 && rr[0].items[0].len === 1440 && rr[0].items[0].tall === false && rr[2].items[0].tall === true && !('sub' in rr[2].items[0])
+      && hr[0].id === '/series/GAAAAAAA1/a-series' && hr[0].text === 'About A.',
+      'web services: rows read beside a film are the same as those read on the page (Continue Watching, which episode and how far, posters, its hero)');
+    const P ='https://www.crunchyroll.com/imgsrv/display/thumbnail/1920x1080/catalog/crunchyroll/abc123.png';
+    check(cr.pic(P, 800) === 'https://imgsrv.crunchyroll.com/cdn-cgi/image/fit=contain%2Cformat=auto%2Cquality=85%2Cwidth=800/catalog/crunchyroll/abc123.png'
+      && cr.pic('https://imgsrv.crunchyroll.com/cdn-cgi/image/width=480,blur=50/display/keyart/T001-base_asset_2x3-en-US', 400).endsWith('width=400/display/keyart/T001-base_asset_2x3-en-US')
+      && cr.pic(P.replace('www.crunchyroll.com', 'www.crunchyroll.com.evil.example'), 400) === '' && cr.pic(P.replace('https:', 'http:'), 400) === '' && cr.pic('//evil.example/CurationAssets/x.png', 400) === ''
+      && cr.pic('/CurationAssets/../admin/x.png', 400) === '' && cr.pic('/elsewhere/x.png', 400) === '' && cr.pic('https://imgsrv.crunchyroll.com:8443/catalog/crunchyroll/a.png', 400) === ''
+      && cr.linkOf('series', 'GAAAAAAA1', 'a-series') === '/series/GAAAAAAA1/a-series' && cr.linkOf('movie_listing', 'GFFFFFFF3', 'a-film--x-') === '/series/GFFFFFFF3/a-film--x-' && cr.linkOf('episode', 'GEP0000A1', '../x') === '/watch/GEP0000A1'
+      && cr.linkOf('game', 'GAAAAAAA1', 'x') === '' && cr.linkOf('series', '../GAAAAAAA1', 'x') === '' && cr.homeOf('not json') === null && cr.homeOf({ rows: [] }).rows.length === 0,
+      'crunchyroll: pictures only from its own picture server over https, at a width it makes; a title only by its own page’s address');
+    // Its player let go of by its own link before its page is put away (spec.letGo), and its cookie notice kept hidden (spec.hide).
+    const { WEB } = await import('../lib/webservices.js'), { hideJs } = await import('../lib/webvideo.js'), crs = WEB.get('crunchyroll');
+    const link = (href) => ({ href, clicked: 0, getAttribute: () => href, click() { this.clicked++; } });
+    const links = [link('/videos/new'), link('https://www.crunchyroll.com/discover'), link('/discover')];
+    const went = vm.runInNewContext(crs.SCRIPTS.LET_GO, { document: { querySelectorAll: () => links }, location: { href: 'https://www.crunchyroll.com/watch/GAAAAAAA1/x', origin: 'https://www.crunchyroll.com' }, URL });
+    const none = vm.runInNewContext(crs.SCRIPTS.LET_GO, { document: { querySelectorAll: () => [link('https://evil.example/discover')] }, location: { href: 'https://www.crunchyroll.com/watch/GAAAAAAA1/x', origin: 'https://www.crunchyroll.com' }, URL });
+    const added = []; const doc = { documentElement: { appendChild: (e) => added.push(e) }, head: null, getElementById: () => null, createElement: () => ({}), addEventListener: () => {} };
+    vm.runInNewContext(hideJs(crs.spec.hide), { document: doc, addEventListener: () => {} });
+    check(crs.spec.letGo === true && went === true && links[1].clicked === 1 && links[0].clicked + links[2].clicked === 0 && none === false
+      && added.length === 1 && added[0].id === 'tc-hide' && added[0].textContent === '#onetrust-consent-sdk { display: none !important; }' && !['disney', 'hbomax', 'paramount', 'hulu'].some(k => WEB.get(k).spec.letGo || WEB.get(k).spec.hide),
+      'crunchyroll: its player is left by its own link to its front page (no other) before its page is put away; its cookie notice is kept hidden, never agreed to; no other service does either');
+    const cbad = [['TAP_JS', cr.TAP_JS], ['READ_JS', cr.READ_JS], ['searchJs', cr.searchJs('a "b" \\ `c` ${d}')], ['hideJs', hideJs('#a, .b[x="y"]')], ...Object.entries(crs.SCRIPTS)].filter(([, src]) => { try { new Function('return ' + src); return false; } catch { return true; } }).map(([n]) => n);
+    check(!cbad.length, `crunchyroll: what it runs inside Crunchyroll’s page is sound JavaScript${cbad.length ? ' (not: ' + cbad.join(', ') + ')' : ''}`);
+    // Its player's own refusal (spec.refused): its dialog's title and description, as the page words them (seen 2026-12-10).
+    const { refusalJs, refusalOf, leaveFilms } = await import('../lib/webvideo.js');
+    const words = { t: { textContent: ' Stream Limit  Reached ' }, m: { textContent: 'Continue watching on this device by stopping an existing stream or upgrading your subscription.' } };
+    const overlay = (width) => ({ getBoundingClientRect: () => ({ width }), getAttribute: (a) => ({ 'aria-labelledby': 't', 'aria-describedby': 'm' })[a] || null, querySelector: () => null, querySelectorAll: () => [], textContent: 'Stream Limit Reached Continue… Try Again' });
+    const pageWith = (els) => ({ document: { querySelectorAll: (q) => (q === crs.spec.refused ? els : []), getElementById: (id) => words[id] || null } });
+    const said = refusalOf(vm.runInNewContext(refusalJs(crs.spec.refused), pageWith([overlay(0), overlay(960)])));
+    const plain = refusalOf(vm.runInNewContext(refusalJs('.x'), { document: { querySelectorAll: () => [{ getBoundingClientRect: () => ({ width: 9 }), getAttribute: () => null, querySelector: () => ({ textContent: 'Video unavailable' }), querySelectorAll: () => [{ textContent: 'Not in your region.' }] }], getElementById: () => null } }));
+    check(said === 'Stream Limit Reached. Continue watching on this device by stopping an existing stream or upgrading your subscription.' && plain === 'Video unavailable. Not in your region.'
+      && vm.runInNewContext(refusalJs(crs.spec.refused), pageWith([overlay(0)])) === null && refusalOf(null) === '' && refusalOf('not json') === '' && refusalOf({ head: 'x'.repeat(500) }).length === 120
+      && crs.SCRIPTS.WATCH.includes('error-overlay') && !['disney', 'hbomax', 'paramount', 'hulu'].some(k => WEB.get(k).spec.refused || WEB.get(k).SCRIPTS.WATCH.includes('aria-describedby')),
+      'crunchyroll: its player’s own refusal (“Stream Limit Reached”) is read in its own words, its heading and message; one not shown, or none, is nothing; only a service whose refusal has been seen looks for one');
+    // The server stopping: every service's films left at once, never waited for past the cap, never throwing.
+    const lcalled = [];
+    const lt0 = Date.now(), llate = await leaveFilms([{ leaveAll: () => { lcalled.push('a'); return new Promise(() => {}); } }, { leaveAll() { lcalled.push('b'); throw new Error('gone'); } }, { leaveAll: async () => { lcalled.push('c'); } }], 150);
+    const lt1 = Date.now() - lt0, lall = await leaveFilms([{ leaveAll: async () => {} }, { leaveAll: async () => {} }], 1000), lnone = await leaveFilms([], 1000);
+    check(llate === false && lt1 >= 140 && lt1 < 1000 && lcalled.join('') === 'abc' && lall === true && lnone === true && [...WEB.values()].every(s => typeof s.leaveAll === 'function'),
+      'web services: a server stopping leaves every one’s film at once, waits no longer than its cap (2 s on the server) whatever one does, and never throws');
+    // Play on a film's own page (PLAY_HERE): a link to another address there is its next episode, not this one's Play (2026-12-10).
+    const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
+    const el = (text, r, href) => { const e = { href, innerText: text, getAttribute: () => null, getBoundingClientRect: () => r }; e.closest = () => (href ? e : null); return e; };
+    const nextEp = el('Play Episode 2', box(1400, 700, 420, 240), 'https://www.crunchyroll.com/watch/GBBBBBBB2/next-one');
+    const ownBtn = el('Play', box(900, 500, 80, 80)), ownLink = el('Play', box(900, 500, 80, 80), 'https://www.crunchyroll.com/watch/GAAAAAAA1/x?t=0');
+    const pressAt = (src, els) => JSON.parse(vm.runInNewContext(src, { document: { querySelectorAll: () => els }, location: { href: 'https://www.crunchyroll.com/watch/GAAAAAAA1/x', pathname: '/watch/GAAAAAAA1/x' }, innerHeight: 1080, URL, JSON }) || 'null');
+    const at = (p) => (p ? `${p.x},${p.y}` : 'none');
+    const { PLAY_JS: crPlay, PLAY_HERE: crHere } = crs.SCRIPTS;
+    check(at(pressAt(crPlay, [ownBtn, nextEp])) === '1610,820' && at(pressAt(crHere, [ownBtn, nextEp])) === '940,540' && at(pressAt(crHere, [nextEp])) === 'none'
+      && at(pressAt(crPlay, [ownBtn])) === '940,540' && at(pressAt(crHere, [ownBtn])) === '940,540' && at(pressAt(crHere, [ownLink, nextEp])) === '940,540',
+      'web services: on a film’s own page a “Play Episode 2” link to another address is not taken for its Play (a title’s page still takes it); a Play button on the page itself is taken either way');
+    // The phone's sign-in form: a password box's own SHOW/HIDE (Crunchyroll's, read off its page with the box in focus, 2026-12-10) is no step, nor part of its label.
+    const { stepsOf } = await import('../lib/webvideo.js');
+    const crForm = stepsOf({ head: 'Log In', notes: [], fields: [{ i: 1, label: 'Email Address', kind: 'email', max: 0 }, { i: 2, label: 'Password SHOW', kind: 'password', max: 0 }],
+      buttons: [{ i: 3, text: 'SHOW', main: false }, { i: 4, text: 'LOG IN', main: true }, { i: 5, text: 'Hide', main: false }, { i: 6, text: 'Show more options', main: false }] });
+    check(crForm.fields.map(f => f.label).join('|') === 'Email Address|Password' && crForm.buttons.map(b => `${b.text}${b.main ? '*' : ''}`).join('|') === 'LOG IN*|Show more options',
+      'web services: a password box’s own SHOW or HIDE is not offered to the phone, and its word is not in the box’s label');
+    check(crs.spec.seekByPlayer === true && WEB.get('hulu').spec.seekByPlayer === true && !['disney', 'hbomax', 'paramount'].some(k => WEB.get(k).spec.seekByPlayer),
+      'crunchyroll: its film is moved with its own player’s bar, never by its video’s time (set back past what it had fetched, it stalled for good)');
+    // Browsing while a film plays: only a reader that reads any page from any other (readAt) is read beside the film.
+    // Paramount+'s READ_JS reads the page it is on (its address, and the row list its page writes): its own page is shown then.
+    const pp = WEB.get('paramount').spec.reader.READ_JS;
+    check(typeof crs.spec.reader.readAt === 'function' && typeof crs.spec.reader.searchJs === 'function' && ['disney', 'hbomax', 'paramount', 'hulu'].every(k => !(WEB.get(k).spec.reader || {}).readAt) // (Disney+ has a search of its own, asked only with no film open)
+      && /location\.pathname/.test(pp) && /collectionConfig/.test(pp),
+      'web services: Crunchyroll’s pages and search are read beside a film open in its tab; no other’s are (Paramount+’s reader reads the page it is on)');
+    // A film started by its id is left when its player closes, wherever the screen is (public/web.js leaveOnClose).
+    const { filmLeft } = await import('../public/util.js');
+    const fl = (o) => filmLeft({ sk: 'crunchyroll', hidden: false, showing: 'crunchyroll', starting: false, pageOwns: false, ...o });
+    const webSrc = fs.readFileSync(new URL('../public/web.js', import.meta.url), 'utf8');
+    check(fl({ hidden: true }) && !fl({ hidden: true, pageOwns: true }) && fl({ showing: 'plex' }) && fl({ showing: 'plex', pageOwns: true }) && !fl({}) && !fl({ pageOwns: true })
+      && !fl({ hidden: true, starting: true }) && !fl({ showing: 'plex', starting: true })
+      && /openPlayer\(svc, 'film'\);\s*leaveOnClose\(id\);/.test(webSrc) && /filmLeft\(\{/.test(webSrc),
+      'web services: a film is left when its player closes with no page of the service’s up to do it, or goes on to another source; never while one starts, and every start watches for it');
+  }
   const down = nf.inputOf({ t: 'down', x: 99999, y: -5 }), key = nf.inputOf({ t: 'key', k: 'Enter' });
   check(down[0][0] === 'Input.dispatchMouseEvent' && down[0][1].x === 1279 && down[0][1].y === 0 && key.length === 3 && key[0][1].windowsVirtualKeyCode === 13 && nf.inputOf({ t: 'text', s: 'a' })[0][1].text === 'a'
     && nf.inputOf({ t: 'text', s: 'x'.repeat(201) }).length === 0 && nf.inputOf({ t: 'key', k: 'F12' }).length === 0 && nf.inputOf({ t: 'run', js: 'alert(1)' }).length === 0 && nf.inputOf(null).length === 0,
@@ -1473,9 +1652,9 @@ lines
   check(rl.picAt('prime', amz) === amz && rl.picAt('appletv', mz) === mz && rl.picAt('netflix', 'https://occ-0-1.nflxso.net/a.jpg') !== ''
     && rl.picAt('prime', mz) === '' && rl.picAt('prime', 'http://m.media-amazon.com/a.jpg') === '' && rl.picAt('prime', 'https://m.media-amazon.com:8443/a.jpg') === '' && rl.picAt('prime', 'https://evil.example/m.media-amazon.com') === ''
     && rl.picAt('appletv', 'https://user:pw@is1-ssl.mzstatic.com/a.jpg') === '' && rl.picAt('plex', amz) === '' && rl.picAt('prime', 'https://10.0.0.1/a.jpg') === '', 'relayed: pictures only from each service’s own picture servers, over https');
-  const web = { disney: 'https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/0f1e/compose?width=800', hbomax: 'https://images.cdn.prd.api.discomax.com/a.jpeg?w=800', paramount: 'https://wwwimage-us.pplusstatic.com/thumbnails/photos/w800-q80/a.jpg', hulu: 'https://img.hulu.com/user/v3/artwork/abc' };
+  const web = { disney: 'https://disney.images.edge.bamgrid.com/ripcut-delivery/v2/variant/disney/0f1e/compose?width=800', hbomax: 'https://images.cdn.prd.api.discomax.com/a.jpeg?w=800', paramount: 'https://wwwimage-us.pplusstatic.com/thumbnails/photos/w800-q80/a.jpg', hulu: 'https://img.hulu.com/user/v3/artwork/abc', crunchyroll: 'https://imgsrv.crunchyroll.com/cdn-cgi/image/fit=contain%2Cwidth=800/catalog/crunchyroll/a.png' };
   check(Object.entries(web).every(([k, u]) => rl.picUrl(k, u).startsWith(`/api/src/${k}/img?u=`) && rl.picAt(k, u.replace(/^https:\/\/[^/]+/, 'https://evil.example')) === '' && rl.picAt(k, amz) === ''),
-    'relayed: Disney+, HBO Max, Paramount+ and Hulu pictures go through our address too (Up Next and phones draw only ours), from their own picture servers only');
+    'relayed: Disney+, HBO Max, Paramount+, Hulu and Crunchyroll pictures go through our address too (Up Next and phones draw only ours), from their own picture servers only');
   const pu = rl.picUrl('prime', amz);
   check(pu.startsWith('/api/src/prime/img?u=https%3A%2F%2Fm.media-amazon.com') && /^\/api\/src\/[A-Za-z0-9_-]{1,40}\/img\?[A-Za-z0-9%._~&=+:,;@!*()/-]{0,560}$/.test(pu) && rl.picUrl('prime', 'https://x.example/a.jpg') === '' && rl.picUrl('prime', `${amz}?${'a'.repeat(560)}`) === '',
     'relayed: our address for a picture is one Up Next takes (lib/remote.js okThumb), and none for anything else or too long');
@@ -1592,9 +1771,9 @@ lines
   }
   check(friendAllowed('GET', '/api/netflix/subs') && friendAllowed('POST', '/api/netflix/subs') && friendAllowed('GET', '/api/prime/subs') && friendAllowed('POST', '/api/prime/subs') && friendAllowed('GET', '/api/appletv/subs') && friendAllowed('POST', '/api/appletv/subs'),
     'friends: they choose subtitles on their own Netflix, Prime Video and Apple TV');
-  check(friendAllowed('GET', '/api/web/disney/home') && friendAllowed('POST', '/api/web/hulu/open') && friendAllowed('POST', '/api/web/hbomax/seek') && friendAllowed('GET', '/api/web/paramount/subs') && friendAllowed('POST', '/api/web/disney/signout')
+  check(friendAllowed('GET', '/api/web/disney/home') && friendAllowed('POST', '/api/web/hulu/open') && friendAllowed('POST', '/api/web/hbomax/seek') && friendAllowed('GET', '/api/web/paramount/subs') && friendAllowed('POST', '/api/web/disney/signout') && friendAllowed('GET', '/api/web/crunchyroll/search') && friendAllowed('POST', '/api/web/crunchyroll/open')
     && !friendAllowed('POST', '/api/web/disney/anything') && !friendAllowed('GET', '/api/web/../admin/home') && !friendAllowed('GET', '/api/web/disney/home/extra'),
-    'friends: they use their own Disney+, HBO Max, Paramount+ and Hulu, and nothing else under those addresses');
+    'friends: they use their own Disney+, HBO Max, Paramount+, Hulu and Crunchyroll, and nothing else under those addresses');
 }
 // YouTube subtitles (lib/youtube.js subtitle()): the server alone decides when YouTube is asked, however many screens ask.
 // YouTube's answers in the shapes it gives: a VTT, an empty 200, a 403, and the "Sorry" page with 429 (2026-12-08).
@@ -1701,6 +1880,171 @@ lines
   st.dropStreams(id);
   const e = await st.chosenStream(id);
   check(asks === 3 && e.url === 'https://cdn.test/a.mkv?sig=3', 'stremio stale: a stream chosen on the sheet after a refusal wins over the one remembered from it');
+  globalThis.fetch = realFetch;
+  fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
+}
+// The guides' scrolling sums (public/glide.js): a mouse drag's speed as it is let go, its glide, flicks adding up, the
+// middle button's speed, and when the button back to the top shows.
+{
+  const gl = await import('../public/glide.js');
+  const drag = Array.from({ length: 11 }, (_, i) => ({ t: 1000 + i * 10, x: i * 5, y: -i * 30 }));
+  const v = gl.flingVelocity(drag, 1100);
+  check(Math.abs(v.y + 3) < 1e-9 && Math.abs(v.x - 0.5) < 1e-9 && gl.flingVelocity(drag, 1200).y === 0 && gl.flingVelocity(drag.slice(0, 1), 1000).y === 0
+    && gl.flingVelocity([{ t: 0, x: 0, y: 0 }, ...drag.slice(5)], 1100).y === -3, 'guide glide: a drag’s speed from its last 100 ms; none once it was held still, or with one point');
+  let went = 0, speed = { x: 0, y: 3 }, ms = 0;
+  while (!gl.glideDone(speed) && ms < 20000) { const s = gl.glideStep(speed, 1000 / 60); went += s.dy; speed = s.v; ms += 1000 / 60; }
+  const two = gl.glideStep({ x: 0, y: 3 }, 2000 / 60), halves = gl.glideStep(gl.glideStep({ x: 0, y: 3 }, 1000 / 60).v, 1000 / 60).dy + gl.glideStep({ x: 0, y: 3 }, 1000 / 60).dy;
+  check(Math.abs(went - gl.glideReach({ x: 0, y: 3 }).y) < 25 && ms > 1000 && ms < 4000 && Math.abs(two.dy - halves) < 1e-6, `guide glide: it slows the same however its frames fall, and stops (${Math.round(went)} px in ${Math.round(ms)} ms from 3 px/ms)`);
+  const b = gl.boost({ x: 0, y: 4 }, { x: 0, y: 2 }), back = gl.boost({ x: 0, y: 4 }, { x: 0, y: -2 }), top = gl.boost({ x: 0, y: 25 }, { x: 0, y: 25 });
+  check(b.y === 6 && back.y === 4 && top.y === gl.MAX_SPEED && gl.boost({ x: 1, y: 0 }, null).x === 1, 'guide glide: a flick adds what is left of a glide going its way, not one going back, within a top speed');
+  check(gl.autoSpeed(10) === 0 && gl.autoSpeed(-12) === 0 && gl.autoSpeed(112) > 0 && gl.autoSpeed(-112) === -gl.autoSpeed(112) && gl.autoSpeed(5000) === 6, 'guide middle button: still near where it was pressed, faster further away, either way, within a top speed');
+  check(!gl.topShown(0, 800) && !gl.topShown(2400, 800) && gl.topShown(2401, 800) && !gl.topShown(5000, 0), 'guide: the button back to the top shows once the guide is three screens down');
+}
+
+// Plex Channels (lib/plexlive.js): the lineup and its categories, what is left out, the guide, and each person's own token.
+// A made-up channel service: no network.
+{
+  const os = await import('node:os'), path = await import('node:path'), config = await import('../lib/config.js');
+  const pl = await import('../lib/plexlive.js'), whoM = await import('../lib/who.js');
+  const feature = { MediaProvider: { Feature: [{ type: 'search' }, { type: 'grid', PromotedGridChannelFilter: [{ identifier: 'featured', key: '/lineups/plex/channels/featured', title: 'Featured' }],
+    GridChannelFilter: [{ genreRatingKey: 'genre_movies', title: 'Movies' }, { genreRatingKey: 'genre_news', title: 'News' }, { genreRatingKey: 'genre_none', title: 'Empty' }] }] } };
+  const ch = (n, extra = {}) => ({ id: `c${n}-66635fc0ca7b22f4c3a2d7${String(n).padStart(2, '0')}`, gridKey: `g${n}`, title: `Channel ${n}`, vcn: '000', hidden: false, thumb: `https://provider-static.plex.tv/epg/${n}.png`,
+    genreRatingKeys: ['genre_news'], Media: [{ drm: false, protocol: 'hls', Part: [{ key: `/library/parts/p${n}.m3u8` }] }], ...extra });
+  const lineupOf = () => ({ MediaContainer: { Channel: [
+    ch(1, { genreRatingKeys: ['genre_movies', 'genre_news'], vcn: '012' }), ch(2, { Media: [{ drm: true, protocol: 'hls', Part: [{ key: '/library/parts/p2.m3u8' }] }] }), ch(3, { hidden: true }),
+    ch(4, { genreRatingKeys: [] }), ch(5, { Media: [{ drm: false, protocol: 'hls', Part: [{ key: 'https://elsewhere.test/x.m3u8' }] }] }), ch(1), ...Array.from({ length: 12 }, (_, i) => ch(10 + i)),
+  ] } });
+  const featured = { MediaContainer: { Channel: [ch(4)] } };
+  // The parser alone.
+  const l = pl.parseLineup(lineupOf(), feature, featured);
+  check(l.live.map(c => c.name).slice(0, 2).join() === 'Channel 1,Channel 4' && l.live.length === 14, `plex channels: a channel with DRM, a hidden one, one whose list is elsewhere and one listed twice are left out (${l.live.length})`);
+  check(l.live[0].groups.join() === 'Movies,News' && l.live[0].num === 12 && l.live[1].groups.join() === 'Featured' && l.order.join() === 'Featured,Movies,News,Empty', 'plex channels: categories by genre in Plex’s order, Featured first from its own lineup, the channel number kept');
+  check(pl.parseLineup(lineupOf(), null, null).live.find(c => c.name === 'Channel 4').groups.join() === 'Other' && pl.parseLineup({}, feature, null).live.length === 0, 'plex channels: without categories a channel is under Other; an empty answer is no channels');
+  const T = 1765700000;
+  const grid = pl.parseGrid({ MediaContainer: { Metadata: [
+    { type: 'movie', title: 'Late Film', Media: [{ beginsAt: T + 3600, endsAt: T + 7200 }] },
+    { type: 'episode', title: 'Pilot', grandparentTitle: 'The Show', Media: [{ beginsAt: T, endsAt: T + 1800 }, { beginsAt: T + 1800, endsAt: T + 3600 }] },
+    { type: 'movie', title: 'Broken', Media: [{ beginsAt: T + 100, endsAt: T + 100 }] }, { type: 'movie', title: '', Media: [{ beginsAt: T, endsAt: T + 60 }] },
+  ] } });
+  check(grid.map(p => `${p.title}@${(p.start / 1000) - T}`).join() === 'The Show@0,The Show@1800,Late Film@3600' && grid[0].stop === (T + 1800) * 1000, 'plex channels: a guide in order, an episode by its show’s name, each airing once, none without a title or a length');
+  // What Plex's guide says under a name: an episode's season and number, a film's year, a first airing (per airing).
+  const more = pl.parseGrid({ MediaContainer: { Metadata: [
+    { type: 'episode', title: 'Pilot', grandparentTitle: 'The Show', parentIndex: 5, index: 12, year: 2020, Media: [{ beginsAt: T, endsAt: T + 1800, premiere: true }, { beginsAt: T + 7200, endsAt: T + 9000 }] },
+    { type: 'movie', title: 'Late Film', year: 1999, parentIndex: 3, Media: [{ beginsAt: T + 1800, endsAt: T + 7200 }] },
+    { type: 'episode', title: 'Odd', grandparentTitle: 'Odd Show', parentIndex: '', index: null, Media: [null, { beginsAt: T + 9000, endsAt: T + 9600 }] },
+    { type: 'show', title: 'News at Ten', year: 2024, Media: [{ beginsAt: T + 9600, endsAt: T + 12000 }] },
+  ] } });
+  const said = (p) => [p.title, p.season, p.episode, p.year, p.premiere].filter(v => v !== undefined).join(' ');
+  check(more.map(said).join(' | ') === 'The Show 5 12 true | Late Film 1999 | The Show 5 12 | Odd Show | News at Ten', `plex channels: season and episode of an episode, a film’s year, a first airing marked on that airing alone (${more.map(said).join(' | ')})`);
+  const iptvM = await import('../lib/iptv.js');
+  check(JSON.stringify(iptvM.airsOf(more, (T + 1800) * 1000, (T + 9000) * 1000)) === JSON.stringify([{ b: (T + 1800) * 1000, e: (T + 7200) * 1000, t: 'Late Film', y: 1999 }, { b: (T + 7200) * 1000, e: (T + 9000) * 1000, t: 'The Show', se: 5, ep: 12 }]),
+    'live tv: the grid’s programmes for a stretch, those overlapping it, with what is said under each name');
+  // Each person's own: their token, their favourites; nothing of the token in what the page is sent; failures said by side and step.
+  const was = config.settings.configDir, realFetch = globalThis.fetch;
+  config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-plexlive-'));
+  config.load();
+  config.update({ plex: { token: 'tok-owner-0123', user: 'owner' }, friends: { 88: { token: 'tok-friend-0088', username: 'f88' }, 99: { token: 'tok-ended-0099', username: 'f99' }, 77: { token: 'tok-gridless-0077', username: 'f77' } },
+    plexLive: { people: { owner: { on: true }, 'f:88': { on: true }, 'f:99': { on: true }, 'f:77': { on: true } } } });
+  const asks = [];
+  let inFlight = 0, most = 0;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async (u, init = {}) => {
+    const url = new URL(String(u)), token = (init.headers || {})['X-Plex-Token'] || '';
+    asks.push({ path: url.pathname, token, q: url.search });
+    if (url.origin !== 'https://epg.provider.plex.tv') throw new Error(`no network in this test: ${u}`);
+    if (url.pathname !== '/' && token === 'tok-ended-0099') return json({ Error: { message: 'You must provide a token!' } }, 401);
+    if (url.pathname === '/') return json(feature);
+    if (url.pathname === '/lineups/plex/channels') return json(lineupOf());
+    if (url.pathname === '/lineups/plex/channels/featured') return json(featured);
+    if (url.pathname === '/grid' && token === 'tok-gridless-0077') { await new Promise(r => setTimeout(r, 30)); return json({ Error: { message: 'You must provide a token!' } }, 401); } // (a person whose sign-in Plex refuses for guides)
+    if (url.pathname === '/grid') {
+      inFlight++; most = Math.max(most, inFlight);
+      await new Promise(r => setTimeout(r, 20));
+      inFlight--;
+      const now = Math.floor(Date.now() / 1000);
+      return json(url.searchParams.get('date') !== new Date().toISOString().slice(0, 10) ? { MediaContainer: {} } : { MediaContainer: { Metadata: [
+        { type: 'episode', title: 'E1', grandparentTitle: `Show ${url.searchParams.get('channelGridKey')}`, Media: [{ beginsAt: now - 600, endsAt: now + 600 }] },
+        { type: 'movie', title: 'After', Media: [{ beginsAt: now + 600, endsAt: now + 4200 }] }] } });
+    }
+    return json({}, 404);
+  };
+  const owner = whoM.OWNER, friend = whoM.make('friend', '88', null), ended = whoM.make('friend', '99', null), gridless = whoM.make('friend', '77', null);
+  const og = await whoM.run(owner, () => pl.liveGroups());
+  const fg = await whoM.run(friend, () => pl.liveGroups());
+  const lineupAsks = asks.filter(a => a.path === '/lineups/plex/channels');
+  check(lineupAsks.map(a => a.token).join() === 'tok-owner-0123,tok-friend-0088' && asks.filter(a => a.path === '/').every(a => !a.token), 'plex channels: each person’s lineup is asked with their own Plex token (the categories with none)');
+  check(og.groups.map(g => `${g.name} ${g.count}`).join() === 'Featured 1,Movies 1,News 13' && fg.groups.length === 3, `plex channels: groups with their counts, an empty category left out (${og.groups.map(g => `${g.name} ${g.count}`).join()})`);
+  const list = await whoM.run(owner, () => pl.liveChannels(pl.source(), 'News'));
+  check(list.channels.length === 13 && list.channels.every(c => c.later === true && c.now === null && c.sk === 'plexlive' && /^live\.c\d+-/.test(c.id) && /^\/api\/src\/plexlive\/img\?u=/.test(c.logo)), 'plex channels: a group’s channels come at once, each guide to come (none asked for yet)');
+  check(asks.filter(a => a.path === '/grid').length === 0, 'plex channels: drawing a list asks for no guide');
+  const ids = list.channels.map(c => c.id);
+  const gd = await whoM.run(owner, () => pl.guide([...ids, 'live.nothing']));
+  const grids = asks.filter(a => a.path === '/grid');
+  check(gd.channels.length === 13 && gd.channels.every(c => c.now && c.now.title.startsWith('Show g') && c.next && c.next.title === 'After'), 'plex channels: the guide for the channels in view: now and next of each');
+  check(grids.length === 13 && most > 4 && most <= 16 && grids.every(a => new URLSearchParams(a.q).getAll('channelGridKey').length === 1 && a.token === 'tok-owner-0123'), `plex channels: one channel an ask, at most sixteen at a time (${most}), with the person’s token`);
+  const again = await whoM.run(friend, () => pl.liveChannels(pl.source(), 'News'));
+  check(again.channels.every(c => c.later === false && c.now && c.now.title.startsWith('Show')) && asks.filter(a => a.path === '/grid').length === 13, 'plex channels: a guide is kept and given to the next list, a friend’s too, without asking again');
+  check((await whoM.run(owner, () => pl.guide(Array.from({ length: 60 }, () => ids[0])))).channels.length === 1 && (await whoM.run(owner, () => pl.guide([...ids, ...ids.map(x => `${x}0`), ...Array.from({ length: 40 }, (_, k) => `live.c${k}`)]))).channels.length === 13,
+    'plex channels: one ask names a channel once, and only channels of the lineup');
+  // The Live TV page's grid: a list with each channel's programmes (as kept), and a stretch asked for as the page moves on.
+  const gl = await whoM.run(owner, () => pl.liveChannels(pl.source(), 'News', { grid: true }));
+  check(gl.channels.length === 13 && gl.channels.every(c => Array.isArray(c.airs) && c.airs.length === 2 && c.airs[0].t.startsWith('Show g') && c.airs[1].t === 'After' && c.airs[0].e === c.airs[1].b) && !('airs' in again.channels[0]),
+    'plex channels: the grid’s list carries each channel’s programmes as kept (and only the grid’s)');
+  const n0 = Date.now(), before2 = asks.length;
+  const sp = await whoM.run(owner, () => pl.guide(ids.slice(0, 2), { from: n0 + 26 * 3600e3, to: n0 + 30 * 3600e3 }));
+  const spAsks = asks.slice(before2).filter(a => a.path === '/grid');
+  check(sp.channels.length === 2 && sp.channels.every(c => Array.isArray(c.airs) && c.airs.length === 0) && spAsks.length >= 2 && spAsks.every(a => new URLSearchParams(a.q).get('date') !== new Date(n0).toISOString().slice(0, 10)),
+    `plex channels: a later stretch asks for the days it falls on, one channel an ask (${spAsks.map(a => new URLSearchParams(a.q).get('date')).join(' ')})`);
+  const far = await whoM.run(owner, () => pl.guide(ids.slice(0, 1), { from: n0 - 9 * 86400e3, to: n0 + 9 * 86400e3 }));
+  check(far.channels.length === 1 && asks.slice(before2).filter(a => a.path === '/grid').length <= spAsks.length + 4, 'plex channels: a stretch is two days at most an ask, from a day back at most');
+  whoM.run(owner, () => pl.toggleFavorite(ids[0], true));
+  const favs = [await whoM.run(owner, () => pl.liveGroups(pl.source())), await whoM.run(friend, () => pl.liveGroups(pl.source()))];
+  check(favs[0].favorites === 1 && favs[1].favorites === 0, 'plex channels: favourites are each person’s own');
+  const sent = JSON.stringify([og, fg, list, gd, again, favs, await whoM.run(owner, () => pl.search('channel 1'))]);
+  check(!/tok-(owner|friend)/.test(sent) && !sent.includes('X-Plex-Token'), 'plex channels: nothing the page is sent carries a token');
+  // Only within the guide's window: a moment far off asks Plex for nothing (and keeps nothing).
+  const bare = ids[0].replace(/^live\./, ''), askedBefore = asks.filter(a => a.path === '/grid').length;
+  const far1 = await whoM.run(owner, () => pl.programmeAt(bare, 1e15)), far2 = await whoM.run(owner, () => pl.programmeAt(bare, Date.now() - 10 * 86400e3)), near = await whoM.run(owner, () => pl.programmeAt(bare, Date.now()));
+  check(far1 === null && far2 === null && asks.filter(a => a.path === '/grid').length === askedBefore && near && /^Show g/.test(near.title), 'plex channels: what was on at a moment outside the guide’s window is not asked of Plex');
+  // A refused sign-in is that person's: the next person's ask (and one waiting on it) goes with their own token.
+  const c4 = (await whoM.run(owner, () => pl.liveChannels(pl.source(), 'Featured'))).channels[0].id, gridAsks = () => asks.filter(a => a.path === '/grid' && new URLSearchParams(a.q).get('channelGridKey') === 'g4');
+  await whoM.run(gridless, () => pl.liveGroups()); // (their lineup read first, so their ask is the first out)
+  const [mine, theirs] = await Promise.all([whoM.run(gridless, () => pl.guide([c4])), whoM.run(owner, () => pl.guide([c4]))]);
+  const thenFriend = await whoM.run(friend, () => pl.guide([c4]));
+  const g4 = gridAsks().map(a => a.token.split('-')[1]);
+  check((mine.channels[0] || {}).now === null && (theirs.channels[0] || {}).now && (thenFriend.channels[0] || {}).now && g4[0] === 'gridless' && g4.filter(x => x === 'owner').length === 1 && !g4.includes('friend'),
+    `plex channels: one person’s refused sign-in leaves a channel’s guide to the next, who asks with their own (${g4.join(' then ')})`);
+  // Live TV's All: a provider of 200 channels (one listed twice, every tenth in a group the owner hides, one sharing a name
+  // with a Plex channel), then Plex Channels, handed out a part at a time.
+  {
+    const srcM = await import('../lib/sources.js');
+    const big = Array.from({ length: 200 }, (_, k) => ({ id: `b${k}`, name: k === 7 ? 'Channel 10' : `Big ${k}`, logo: null, group: k % 2 ? 'A' : 'B', groups: [k % 2 ? 'A' : 'B', ...(k % 10 === 3 ? ['Secret'] : [])], epg: null, num: k + 1, url: `http://tv.test/${k}.ts` }));
+    big.splice(50, 0, { ...big[40], group: 'B', groups: ['B'] }); // (a channel listed twice, in two groups)
+    fs.mkdirSync(path.join(config.settings.configDir, 'iptv'), { recursive: true });
+    fs.writeFileSync(path.join(config.settings.configDir, 'iptv', 'big01.json'), JSON.stringify({ loadedAt: Date.now(), live: big, vod: [], series: [], guide: null }));
+    config.update({ sources: [{ id: 'big01', kind: 'm3u', name: 'Big list', url: 'http://tv.test/list.m3u', hiddenGroups: ['Secret'], librariesChosen: true, shownSections: [] }] });
+    const got = [], firsts = [];
+    let at = 0, parts = 0, total = -1;
+    while (at !== null && parts < 20) {
+      const r = await whoM.run(owner, () => srcM.liveAllPart(at, { grid: true }));
+      got.push(...r.channels); firsts.push(r.channels.length); total = r.total; at = r.next; parts++;
+    }
+    const want = [...big.filter((c, k, a) => a.findIndex(q => q.id === c.id) === k && !c.groups.includes('Secret')).map(c => `big01|live.${c.id}`), ...pl.parseLineup(lineupOf(), feature, featured).live.map(c => `plexlive|live.${c.id}`)];
+    const keys = got.map(c => `${c.sk}|${c.id}`);
+    check(keys.join() === want.join() && new Set(keys).size === keys.length && total === want.length, `live tv all: the provider’s channels in its order then Plex’s in its lineup’s, each once, none of a hidden group (${keys.length} of ${want.length})`);
+    check(parts === Math.ceil(want.length / srcM.ALL_PART) && firsts.slice(0, -1).every(n => n === srcM.ALL_PART) && got.every(c => Array.isArray(c.airs)), `live tv all: handed out ${srcM.ALL_PART} at a time, the parts joining up (${firsts.join(' + ')})`);
+    check(got.filter(c => c.name === 'Channel 10').map(c => c.from).join() === 'Big list,Plex Channels' && !got.some(c => c.name === 'Big 1' && c.from), 'live tv all: a channel names its provider where another in the whole list shares its name');
+    const gAll = await whoM.run(owner, () => srcM.liveGroupsAll());
+    check(gAll.all === want.length, `live tv all: its count beside the groups (${gAll.all})`);
+    config.update({ sources: [] });
+  }
+  const loc = await whoM.run(friend, () => pl.locate(ids[0]));
+  check(loc.url.startsWith('https://epg.provider.plex.tv/library/parts/') && loc.url.includes('tok-friend-0088') && loc.live, 'plex channels: a channel’s list is asked for with the person’s own token (handed only to the relay: lib/sources.js)');
+  const err = await whoM.run(ended, () => pl.liveGroups()).then(() => null, e => e);
+  check(err && err.status === 401 && /^Plex didn’t take your sign-in/.test(err.message) && /\(listing Plex’s channels\)$/.test(err.raw) && !/tok-|https?:/.test(`${err.message} ${err.raw}`), `plex channels: a refusal says which side and which step, never a token or an address (${err && err.raw})`);
+  pl.forget('88');
+  check(Object.keys(config.get().plexLive.people).sort().join() === 'f:77,f:99,owner', 'plex channels: a friend who is gone takes what was kept for them');
+  check(friendAllowed('POST', '/api/plexlive/enable') && friendAllowed('GET', '/api/src/plexlive/live/guide') && friendAllowed('POST', '/api/sources/plexlive') && !friendAllowed('POST', '/api/sources/plexlive/remove'), 'friends: may switch their own Plex Channels, read its guide and hide its groups');
   globalThis.fetch = realFetch;
   fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
 }

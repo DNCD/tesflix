@@ -466,3 +466,7 @@ export function lockCard(anchor, text, { above = false } = {}) {
 }
 function closeOnTap(e) { if (lockEl && !lockEl.contains(e.target)) closeLockCard(); }
 export function closeLockCard() { clearTimeout(lockTimer); removeEventListener('pointerdown', closeOnTap, true); if (lockEl) { lockEl.remove(); lockEl = null; } }
+/** A film a service plays in the person's hidden Chrome (public/web.js): is it to be left on the server now? Its player
+ *  closed (`hidden`) while no page of the service's is up to do it (`pageOwns`: its own loops leave it and draw the page
+ *  again), or its player gone on to another source (`showing`: the source the player shows). Never while one is starting. */
+export const filmLeft = ({ sk, hidden, showing, starting, pageOwns }) => !starting && (hidden ? !pageOwns : showing !== sk);

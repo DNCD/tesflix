@@ -3,6 +3,7 @@
 import { copyOldKeys } from './rename.js'; // (first: it runs before anything reads this vehicle's storage)
 import { $ } from './util.js';
 import { routeNow } from './util.js';
+import './pics.js'; // (pictures that fail, and Live TV logos' tiles, everywhere)
 
 // This file loads before every other part of the app, so it imports none of them. What it
 // needs from them is filled in by app.js as it starts.
@@ -14,19 +15,7 @@ export const hooks = {
 };
 
 export const view = $('view');
-// No script lives in the markup (the server's content policy forbids it): a picture that
-// fails to load is swapped for its name here, and "Try again" reloads.
-document.addEventListener('error', (e) => {
-  const img = e.target;
-  if (!img || img.tagName !== 'IMG' || !img.dataset.onerr) return;
-  const how = img.dataset.onerr;
-  if (how === 'remove') return img.remove();
-  const el = document.createElement(how === 'h1' ? 'h1' : 'span');
-  if (how === 'noart') el.className = 'noart';
-  if (how === 'cwname') el.className = 'cw-name';
-  el.textContent = img.dataset.name || img.alt; // (a card's picture has no alt text: its name is written under it)
-  img.replaceWith(el);
-}, true);
+// (A picture that fails to load: public/pics.js.) "Try again" reloads.
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-reload]')) location.reload(); });
 export const fmt = (s) => {
   s = Math.max(0, Math.floor(s || 0));

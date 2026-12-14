@@ -15,6 +15,7 @@ import { $, esc, enc, drawFsBtn, fsCan, fsToggle, isTesla, onFsChange, onPhone, 
 import { allSections, api, forgetHome, hooks, liveSources, pref, prefs, reloadSession, sectionCache, session, sized, smooth, sourceName, sources, toast, view } from './core.js';
 import { BRAND, ICONS, isMark, logo } from './icons.js';
 import { itemHref, playHref } from './cards.js';
+import { logoAttrs, tileClass } from './pics.js';
 import { linkTimer, pairTimer, showAdd, showLibraries, showLogin, showPlexLink, signinTimer, showSpotifyAdd } from './setup.js';
 import { showHome } from './home.js';
 import { showCollection, showMovie, showSearch, showSection, showShow, stopWatchingEnd } from './library.js';
@@ -59,7 +60,7 @@ const isLibrary = (a) => !!a.sk && isLibraryKind((sources().find(x => x.id === a
 // A library on a Plex server a friend shares (lib/sources.js: `shared`) sits in a group of its own, under the person's own.
 const isShared = (a) => !!a.sk && !!(sources().find(x => x.id === a.sk) || {}).shared;
 // A library wears its source's mark (Plex's, Jellyfin's), else the plain icon of its kind.
-const sourceMark = (kind) => (kind === 'plex' || kind === 'jellyfin' ? BRAND[kind] : '');
+const sourceMark = (kind) => (kind === 'plex' || kind === 'jellyfin' ? BRAND[kind] : kind === 'plexlive' ? BRAND.plex : ''); // (Plex Channels: Plex's mark)
 export const MAX_PINS = 3;
 /** Every app this person has: [{id, sk, kind, name, small, href, icon}] (sk: the source of a library). The id is what chrome() is told is current. */
 export function dockApps() {
@@ -776,7 +777,7 @@ function dropRow(it, many) {
   const open = isChan ? playHref(it) : itemHref(it);
   const playable = isChan || !['show', 'season', 'playlist', 'collection', 'track', 'album', 'artist', 'mplaylist', 'podcast'].includes(it.type); // (music opens its page)
   return `<div class="sd-row" role="option">
-    <a class="sd-main" href="${open}"><span class="sd-thumb${it.type === 'video' ? ' wide' : ''}${isChan ? ' chan' : ''}">${thumb ? `<img src="${sized(thumb, it.type === 'video' ? 160 : 96, it.type === 'video' ? 90 : 144)}" alt="" loading="lazy">` : ''}</span>
+    <a class="sd-main" href="${open}"><span class="sd-thumb${it.type === 'video' ? ' wide' : ''}${isChan ? ` chan${tileClass(it)}" data-tile="` : ''}">${thumb ? `<img src="${sized(thumb, it.type === 'video' ? 160 : 96, it.type === 'video' ? 90 : 144)}" alt="" loading="lazy"${isChan ? logoAttrs(it) : ''}>` : ''}</span>
       <span class="sd-txt"><b>${esc(title)}</b><span>${esc(type)}</span>${where ? `<em>${esc(where)}</em>` : ''}</span></a>
     ${playable ? `<a class="sd-play" href="${playHref(it)}" aria-label="Play ${esc(title)}">${PLAY_RING}</a>` : ''}</div>`;
 }

@@ -23,10 +23,11 @@ const PORT = '18097', MOCK_PORT = '32599', MOCK = `http://127.0.0.1:${MOCK_PORT}
 const procs = [];
 const start = (file, env = {}, args = []) => {
   const p = spawn(process.execPath, [path.join(here, file), ...args], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '';
-  p.stdout.on('data', d => { out = (out + d).slice(-4000); });
-  p.stderr.on('data', d => { out = (out + d).slice(-4000); });
+  let out = '', all = '';
+  p.stdout.on('data', d => { out = (out + d).slice(-4000); all += d; });
+  p.stderr.on('data', d => { out = (out + d).slice(-4000); all += d; });
   p.log = () => out;
+  p.all = () => all;
   procs.push(p);
   return p;
 };
@@ -44,7 +45,7 @@ let code = 1;
 try {
   const mock = start('mock-plex.mjs', { MOCK_SHARED: '1' }, [MOCK_PORT]);
   await up(`${MOCK}/identity`, 'the Plex stand-in', mock);
-  const server = start('../server.js', { CONFIG_DIR: dir, PLEX_URL: MOCK, PLEX_TV_URL: `${MOCK}/tv`, PLEX_DISCOVER_URL: `${MOCK}/discover`, PORT, ACCESS_CODE: 'DEV', UPDATE_CHECK: '0', YTDLP_AUTOUPDATE: '0', PUBLIC_URL: '', NETGUARD_TEST_ALLOW: `127.0.0.1:${MOCK_PORT}` });
+  const server = start('../server.js', { CONFIG_DIR: dir, PLEX_URL: MOCK, PLEX_TV_URL: `${MOCK}/tv`, PLEX_DISCOVER_URL: `${MOCK}/discover`, PLEX_EPG_URL: `${MOCK}/epg`, PORT, ACCESS_CODE: 'DEV', UPDATE_CHECK: '0', YTDLP_AUTOUPDATE: '0', PUBLIC_URL: '', NETGUARD_TEST_ALLOW: `127.0.0.1:${MOCK_PORT}` });
   await up(`http://127.0.0.1:${PORT}/healthz`, 'the server', server);
   const test = spawn(process.execPath, [path.join(here, 'friends-test.mjs')], { stdio: 'inherit', env: { ...process.env, BASE: `http://127.0.0.1:${PORT}`, MOCK } });
   code = await new Promise(r => test.on('close', r));
@@ -56,7 +57,11 @@ try {
     const profile = !fs.existsSync(path.join(dir, 'browser', 'uuid-friend1')) && fs.existsSync(path.join(dir, 'browser', 'uuid-friend10', 'chrome', 'Cookies'));
     console.log(`${gone ? 'ok  ' : 'FAIL'} switched off, Jamie’s service sign-ins are gone and another person’s stay (${left})`);
     console.log(`${profile ? 'ok  ' : 'FAIL'} …and their Chrome profile on the server`);
-    if (!gone || !profile) code = 1;
+    const tv = Object.keys((cfg.plexLive || {}).people || {}).join(' '), tvGone = tv === 'owner';
+    console.log(`${tvGone ? 'ok  ' : 'FAIL'} …and what Plex Channels kept for them, the owner’s staying (${tv})`);
+    const tokens = ['mock-token', 'tok-friend1'].filter(t => server.all().includes(t)); // (the owner's Plex token and Jamie's)
+    console.log(`${tokens.length ? 'FAIL' : 'ok  '} the server’s log never carries a Plex token${tokens.length ? ` (${tokens.join(', ')})` : ''}`);
+    if (!gone || !profile || !tvGone || tokens.length) code = 1;
   }
   if (code) console.error(`\nserver log:\n${server.log()}`);
 } catch (err) { console.error(err.message); }

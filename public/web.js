@@ -1,9 +1,9 @@
-// Disney+, HBO Max, Prime Video, Paramount+, Hulu and Apple TV (lib/webservices.js), each played as Netflix is
+// Disney+, HBO Max, Prime Video, Paramount+, Hulu, Crunchyroll and Apple TV (lib/webservices.js), each played as Netflix is
 // (netflix.js). Signed out: a QR code, and the phone that scans it signs in on a form of ours (web-phone.js), or
 // signing in on the live picture here; a screen with a keyboard of its own gets that form in the card instead. Signed in: the service's rows in TesFlix's own design, and the service's
 // own page (a live picture of it, in a Chrome on the server) for anything they don't cover. A film that starts
 // is handed to the vehicle's own player.
-import { $, esc, goTo, isTesla, routeNow } from './util.js';
+import { $, esc, filmLeft, goTo, isTesla, routeNow } from './util.js';
 import { backdrop, chrome, lastArt } from './app.js';
 import { api, hooks, reloadSession, signedOutBy, toast, view as page } from './core.js';
 import { closePlayer, current, netflixSync, openPlayer } from './playback.js';
@@ -110,8 +110,8 @@ function head(tab) {
   <button class="chip" type="button" data-w-own>${esc(name)}’s page</button></div>`;
 }
 const tile = (t) => `<a class="card${t.tall ? '' : ' wide'} nfh-card" href="#/w/${esc(svc)}" data-w-play="${esc(t.id)}" aria-label="${esc(t.title)}">
-  <div class="art">${t.art ? `<img loading="lazy" src="${esc(t.art)}" alt="">` : `<span class="noart">${esc(t.title)}</span>`}</div>
-  ${t.title ? `<div class="s">${esc(t.title)}</div>` : ''}</a>`;
+  <div class="art">${t.art ? `<img loading="lazy" src="${esc(t.art)}" alt="">` : `<span class="noart">${esc(t.title)}</span>`}${t.at > 0 && t.len > 0 ? `<div class="prog"><i data-w="${Math.min(100, t.at / t.len * 100)}"></i></div>` : ''}</div>
+  ${t.sub ? `<div class="t">${esc(t.title)}</div><div class="s">${esc(t.sub)}</div>` : t.title ? `<div class="s">${esc(t.title)}</div>` : ''}</a>`;
 function wire(root) {
   root.addEventListener('click', (e) => {
     const p = e.target.closest('[data-w-play]'), t = e.target.closest('[data-w-tab]'), o = e.target.closest('[data-w-own]'), c = e.target.closest('[data-w-cat]'), g = e.target.closest('[data-w-pg]');
@@ -291,11 +291,31 @@ async function begin(item, title = '', justHere = false, byId = false) {
     const r = await api(`${base(svc)}/open`, { body: { id: String(item) }, timeout: 30000 });
     if (r && r.own) { watching = false; toast('Press Play on the page to start.'); live(false); return; }
     openPlayer(svc, 'film');
+    leaveOnClose(id);
   } catch (err) {
     watching = false;
     toast((err && err.message) || `${nameOf(svc)} didn’t open that.`);
     if (err && err.code === 'WEB_SIGNED_OUT') { await reloadSession().catch(() => {}); showWeb(svc); }
   } finally { starting = false; }
+}
+
+// Wherever the screen is when its player closes (a title started by id: a phone, Up Next, a takeover's Play here; or the
+// page left with the player up), the film is left on the server, as Apple TV's is (public/appletv.js); while the service's
+// page of ours is up, its own loops do it and draw the page again. Its player going on to another source leaves it too.
+// A screen that lost it to another (a takeover) is answered "moved" and nothing is left (lib/players.js mayAct).
+let guard = null;
+function leaveOnClose(id) {
+  clearTimeout(guard);
+  const poll = async () => {
+    if (!watching || svc !== id) return; // (left already, or another service's page opened)
+    if (filmLeft({ sk: id, hidden: !$('player') || $('player').hidden, showing: current ? current.sk : '', starting, pageOwns: here() && !!page.querySelector('.wv, .nf') })) {
+      watching = false;
+      await api(`${base(id)}/leave`, { body: {} }).catch(() => {});
+      return;
+    }
+    guard = setTimeout(poll, 300);
+  };
+  guard = setTimeout(poll, 300);
 }
 
 // ---- The service's own page: a live picture of it ----

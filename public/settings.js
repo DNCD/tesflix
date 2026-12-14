@@ -52,7 +52,7 @@ const GLYPH = { pc: PC_SVG, pad: PAD_SVG };
 export const svcTile = (svc) => { const t = svc.tile || {}; return `<span class="kind ${esc(t.cls || 'kind-plain')}">${BRAND[t.icon] || ICONS[t.icon] || GLYPH[t.icon] || esc(svc.name[0])}</span>`; };
 let srcTab = 'watch'; // (the tab of Sources last looked at, for as long as the page is open)
 export const kindTile = (s) => {
-  const [cls, logo] = s.kind === 'youtube' ? ['kind-youtube', BRAND.youtube] : s.kind === 'ytmusic' ? ['kind-youtube', BRAND.ytmusic] : s.kind === 'spotify' ? ['kind-spotify', BRAND.spotify] : s.kind === 'plex' ? ['kind-plex', BRAND.plex] : s.kind === 'jellyfin' ? ['kind-jellyfin', BRAND.jellyfin] : s.kind === 'twitch' ? ['kind-twitch', BRAND.twitch] : s.kind === 'stremio' ? ['kind-stremio', BRAND.stremio] : ['kind-xtream', BRAND.iptv];
+  const [cls, logo] = s.kind === 'youtube' ? ['kind-youtube', BRAND.youtube] : s.kind === 'ytmusic' ? ['kind-youtube', BRAND.ytmusic] : s.kind === 'spotify' ? ['kind-spotify', BRAND.spotify] : s.kind === 'plex' || s.kind === 'plexlive' ? ['kind-plex', BRAND.plex] : s.kind === 'jellyfin' ? ['kind-jellyfin', BRAND.jellyfin] : s.kind === 'twitch' ? ['kind-twitch', BRAND.twitch] : s.kind === 'stremio' ? ['kind-stremio', BRAND.stremio] : ['kind-xtream', BRAND.iptv];
   return `<span class="kind ${cls}">${logo}</span>`;
 };
 // What a friend's streams have sent: "4.2 GB this month in 6 sessions" (all time once there's an earlier month).
@@ -175,6 +175,9 @@ export async function showSettings(section = 'sources', arg) {
     const s = sources().find(x => x.id === arg);
     const rows = s.kind === 'spotify'
       ? '<button class="set-row hold" data-act="sp-signout"><span class="fill"></span><span class="lbl">Hold to sign out of Spotify</span></button>'
+      : s.kind === 'plexlive'
+      ? `<a class="set-row" href="#/settings/groups/${esc(s.id)}"><span class="set-label grow">Channel groups</span>${s.hiddenGroups ? `<span class="hint">${s.hiddenGroups} hidden</span>` : ''}${CHEVRON}</a>
+         <button class="set-row hold" data-act="plexlive-off"><span class="fill"></span><span class="lbl">Hold to turn off Plex Channels</span></button>`
       : s.kind === 'ytmusic'
       ? `${s.signedIn ? '' : '<a class="set-row act" href="#/yt-signin">Sign in to YouTube</a>'}
          <button class="set-row hold" data-act="ytm-off"><span class="fill"></span><span class="lbl">Hold to turn off YouTube Music</span></button>`
@@ -484,6 +487,10 @@ function wireSettings() {
   const gone = (msg) => async () => { toast(msg); await reloadSession(); goTo('#/settings/sources'); };
   if (sk === 'spotify') {
     holdButton(act('sp-signout'), async () => { forgetHome(); await api('/api/spotify/signout', { body: {} }).catch(err => toast(err.message)); await gone('Signed out of Spotify')(); });
+    return;
+  }
+  if (sk === 'plexlive') {
+    holdButton(act('plexlive-off'), async () => { forgetHome(); await api('/api/plexlive/enable', { body: { on: false } }).catch(err => toast(err.message)); await gone('Plex Channels turned off')(); });
     return;
   }
   if (sk === 'ytmusic') {

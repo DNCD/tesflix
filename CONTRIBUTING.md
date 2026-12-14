@@ -41,7 +41,7 @@ npm run names       # part of npm test: the old name is left only where ALLOW sa
 
 ## The pull request
 
-Every change comes as a pull request. Nobody pushes to the main branch.
+Every change comes as a pull request to the `dev` branch. Releases reach `main` from there.
 
 - **You tested it.** Fill in the template: what you ran, with what kind of account, and what you didn't run.
 - **We review that the code is sound and fits the project.** We take your word that it works.

@@ -27,10 +27,11 @@ The owners' guide is [`docs/settings.md`](settings.md). Keep it in step with thi
 | `YOUTUBETV` | on | `0` removes YouTube TV (each person signs in to their own account and plan; see [docs/settings.md](settings.md#youtube-tv)) |
 | `PRIMEVIDEO` | on | `0` removes Amazon Prime Video (each person signs in to their own membership; plays in SD, about 540p; see [docs/settings.md](settings.md#amazon-prime-video)) |
 | `APPLETV` | on | `0` removes Apple TV (each person signs in to their own Apple Account; needs an Apple TV subscription; plays in SD, about 480p; see [docs/settings.md](settings.md#apple-tv)) |
-| `DISNEYPLUS` | on | `0` removes Disney+ (each person signs in to their own account; plays in SD; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
-| `HBOMAX` | on | `0` removes HBO Max (each person signs in to their own account; plays in SD; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
-| `PARAMOUNTPLUS` | on | `0` removes Paramount+ (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
-| `HULU` | on | `0` removes Hulu (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-and-hulu)) |
+| `DISNEYPLUS` | on | `0` removes Disney+ (each person signs in to their own account; plays in SD; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
+| `HBOMAX` | on | `0` removes HBO Max (each person signs in to their own account; plays in SD; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
+| `PARAMOUNTPLUS` | on | `0` removes Paramount+ (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
+| `HULU` | on | `0` removes Hulu (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
+| `CRUNCHYROLL` | on | `0` removes Crunchyroll (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
 | `BROWSER_MEMORY_GB` | `8` | memory the hidden browsers may use at most: one for each person and each service of theirs that plays on its own web page, about 0.75 GB each while it runs |
 | `BROWSERS_PER_PERSON` | `3` | how many of those services one person plays at once, across their screens |
 
@@ -76,6 +77,8 @@ WebCodecs needs a secure page, so open `http://localhost:8099` (localhost counts
 
 ```
 node test/mock-plex.mjs      # Plex on :32499, plus plex.tv under /tv (sign-in, friends, Plex Home, transcoder)
+                             # MOCK_EPG_MANY=1: 64 more Plex Channels, a guide for any day, to look at Live TV (=700: that many)
+                             # (a playlist with a guide for it: /iptv/many.m3u, /iptv/guide.xml)
 node test/mock-media.mjs     # Jellyfin, Xtream, M3U and a live stream on :32500
 node test/flaky-proxy.mjs    # a proxy on :8794 that answers 502 on request, to try restarts and lost connections
 ```
@@ -89,7 +92,7 @@ Run the server against the Plex stand-in with a config folder holding `tesflix.j
 
 ```
 CONFIG_DIR=<that folder> PLEX_URL=http://127.0.0.1:32499 PLEX_TV_URL=http://127.0.0.1:32499/tv PLEX_DISCOVER_URL=http://127.0.0.1:32499/discover \
-  PORT=8097 ACCESS_CODE=DEV node server.js
+  PLEX_EPG_URL=http://127.0.0.1:32499/epg PORT=8097 ACCESS_CODE=DEV node server.js
 node test/friends-test.mjs   # friends, Plex Home profiles and Plex's transcoder, end to end
 ```
 
@@ -97,7 +100,9 @@ Other stand-in logins: Jellyfin `http://127.0.0.1:32500/jf`, Xtream `http://127.
 
 ## Ship it
 
-Push to `main`. GitHub Actions builds the image, tests it and publishes `ghcr.io/tesflix/tesflix:latest` (and `:sha-<7>`). A newer push cancels a running build. On Unraid: Docker → Check for Updates → Apply Update; `/healthz` shows the build.
+Work goes to the `dev` branch first. Each push there builds the image, runs the tests inside it and publishes it as `:dev`. A pull request from `dev` to `main` publishes `ghcr.io/tesflix/tesflix:latest`. A tag `v<x.y.z>` publishes that version, and every build also gets `:sha-<7>`.
+
+A push that only changes documents builds nothing. A newer push cancels a running build. On Unraid: Docker → Check for Updates → Apply Update; `/healthz` shows the build.
 
 ## Gotchas
 

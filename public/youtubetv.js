@@ -6,7 +6,7 @@ import { backdrop, chrome, codeTiles, lastArt } from './app.js';
 import { api, clock, pref, reloadSession, signedOutBy, toast, view } from './core.js';
 import { BRAND } from './icons.js';
 import { setupPage, waitLine } from './setup.js';
-import { fitGuide, skeletonChannels, skeletonWideCards } from './cards.js';
+import { EPG_HALF as HALF, EPG_PPM as PPM, epgDay, epgDragged, epgHead, epgHours, epgNow, epgPin, epgPlace, epgStep, epgWatch, fitGuide, skeletonChannels, skeletonWideCards } from './cards.js';
 import { handChannels, openPlayer } from './playback.js';
 import { stopMusic } from './music.js';
 import { mayPlay } from './takeover.js';
@@ -77,10 +77,9 @@ function noPlan(account) {
 // A row a channel: its mark, what is on as a picture, then time running left to right. The channel's part stays put
 // while the times move; a line marks now. A day is asked for at a time, and the next one as the end of this one nears,
 // a week in all (as far as YouTube TV's own guide goes).
-const PPM = 8, HALF = 30 * 60e3, DAY = 864e5, BATCH = 30;
+const BATCH = 30;
 const GROUPS = [['Sports', /football|soccer|basketball|hockey|baseball|sports|golf|tennis|racing|wrestling|boxing/i], ['News', /news/i], ['Comedy', /comedy|sitcom/i], ['Drama', /drama/i], ['Kids', /children|animat|kids|family/i], ['Documentary', /documentary|history|nature|science/i], ['Reality', /reality|game show|talk/i]];
 const kind1 = (k) => String(k || '').split(' • ')[0]; // (YouTube TV gives a programme several kinds: the first is shown, all are matched)
-const ARROW = (d) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const LOCK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 9V7a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2zm-8-2a3 3 0 0 1 6 0v2H9zm3 10.2a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4z"/></svg>';
 const favs = () => new Set(pref.get('ytvFavs', []));
 let G = null; // what is drawn: {rows, t0, end, days, loading, shown, group, now}
@@ -103,7 +102,7 @@ const now = () => Date.now() + (G ? G.off : 0); // (the server's clock: the vehi
 const x = (ms) => Math.round((ms - G.t0) / 60e3 * PPM);
 const onNow = (a) => a.b <= now() && a.e > now();
 const inGroup = (r) => { if (G.group === 'all') return true; if (G.group === 'fav') return favs().has(r.id); const g = GROUPS.find(q => q[0] === G.group), a = r.airs.find(onNow); return !!g && !!a && g[1].test(a.kind || ''); };
-const dayName = (ms) => { const d = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now()).setHours(0, 0, 0, 0)) / DAY); return d <= 0 ? 'Today' : d === 1 ? 'Tomorrow' : new Date(ms).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
+const dayName = (ms) => epgDay(ms, now());
 
 // `until`: when the next one starts. A programme that runs over (a game) is listed past it, and is cut there.
 function cell(a, i, all) {
@@ -116,31 +115,15 @@ function rowHtml(r) {
   const lock = a && a.locked, tap = lock ? 'data-locked="1"' : `data-play="${esc(r.play)}"`;
   return `<div class="epg-row" data-row="${esc(r.id)}"><div class="epg-chan"><a class="chan-logo" href="#/ytv/live" ${tap} data-t="${esc(r.name)}" aria-label="${esc(r.name)}">${r.logo ? `<img loading="lazy" src="${esc(r.logo)}" alt="">` : `<span>${esc(r.name.slice(0, 4))}</span>`}</a><a class="chan-thumb" href="#/ytv/live" ${tap} data-t="${esc(r.name)}" tabindex="-1" aria-hidden="true">${a && a.pic ? `<img loading="lazy" src="${esc(a.pic)}" alt="">` : ''}${lock ? `<span class="epg-lock" title="Not in your membership">${LOCK}</span>` : ''}<i class="epg-prog" data-w="${pct}"></i></a><button class="star${fav ? ' on' : ''}" type="button" data-fav="${esc(r.id)}" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${fav ? '★' : '☆'}</button></div><div class="epg-line" data-wide="1">${r.airs.map(cell).join('')}</div></div>`;
 }
-// Sizes and places are set from here (the page's rules allow no styles written into the markup).
+// (The guide's parts are the app's own: public/cards.js.)
+const IDS = { in: 'ytv-in', now: 'ytv-now', tag: 'ytv-now-tag', hours: 'ytv-hours', live: 'ytv-live', day: 'ytv-day' };
 function place(root) {
-  const W = x(G.end);
-  root.querySelectorAll('[data-wide]').forEach(e => { e.style.width = `${W}px`; });
-  root.querySelectorAll('.epg-cell[data-cl]').forEach(e => { e.style.left = `${e.dataset.cl}px`; e.style.width = `${e.dataset.cw}px`; });
+  epgPlace(root, x(G.end));
   root.querySelectorAll('.epg-prog[data-w]').forEach(e => { e.style.width = `${e.dataset.w}%`; });
-  root.querySelectorAll('.epg-hours span[data-cl]').forEach(e => { e.style.left = `${e.dataset.cl}px`; });
 }
-// A programme partly off the left keeps its words in view: they are moved to the box's visible end.
-function pin(sc) {
-  const s = sc.scrollLeft;
-  sc.querySelectorAll('.epg-cell').forEach((c) => {
-    const d = s - Number(c.dataset.cl), w = Number(c.dataset.cw), v = d > 0 && d < w - 70 ? Math.round(d) : 0;
-    if ((c.pinned || 0) === v) return;
-    c.pinned = v;
-    const t = c.firstElementChild; t.style.transform = v ? `translateX(${v}px)` : ''; t.style.maxWidth = v ? `${w - v}px` : '';
-  });
-}
-function placeNow() {
-  const n = $('ytv-now'), t = $('ytv-now-tag'), px = x(now());
-  const sc = $('ytv-in'), gone = !!sc && px < sc.scrollLeft; // (moved on past now: the line would show beside the channels' part)
-  if (n) { n.style.left = `calc(var(--epg-left) + ${px}px)`; n.hidden = gone; }
-  if (t) { t.style.left = `${px}px`; t.hidden = gone; }
-}
-const hoursHtml = () => { let h = ''; for (let t = Math.ceil(G.t0 / HALF) * HALF; t < G.end; t += HALF) h += `<span data-cl="${x(t)}">${esc(clock(t))}</span>`; return h; };
+const pin = epgPin;
+const placeNow = () => epgNow(IDS, x(now()));
+const hoursHtml = () => epgHours(G.t0, G.end, x);
 function drawGuide() {
   const el = $('ytv-guide'), rows = G.rows.filter(inGroup), count = (g) => G.rows.filter(r => { const a = r.airs.find(onNow); return a && g[1].test(a.kind || ''); }).length;
   const item = (k, label, n) => `<button class="rail-item${G.group === k ? ' on' : ''}" type="button" data-group="${k}">${label} <span>${n}</span></button>`;
@@ -148,25 +131,16 @@ function drawGuide() {
   if (!rows.length) { el.innerHTML = `<p class="muted">${G.group === 'fav' ? 'Tap ☆ on a channel to keep it here.' : 'Nothing of that kind is on now.'}</p>`; return; }
   const back = kept && kept.group === G.group ? kept.top : 0;
   G.shown = Math.min(rows.length, Math.max(BATCH, Math.ceil((back + innerHeight) / 100)));
-  el.innerHTML = `<div class="epg glass"><div class="epg-head"><div class="epg-ctl"><span class="epg-day" id="ytv-day">Today</span><button class="epg-live" id="ytv-live" type="button" data-epg-live="1" hidden>LIVE</button><button class="epg-arrow" type="button" data-epg="-1" aria-label="Earlier" disabled>${ARROW('M15 6l-6 6 6 6')}</button><button class="epg-arrow" type="button" data-epg="1" aria-label="Later">${ARROW('M9 6l6 6-6 6')}</button></div><div class="epg-hours"><div class="epg-line" id="ytv-hours" data-wide="1">${hoursHtml()}<b class="epg-now-tag" id="ytv-now-tag" aria-label="Now"></b></div></div></div><div class="epg-in" id="ytv-in"><div class="epg-rows">${rows.slice(0, G.shown).map(rowHtml).join('')}<i class="epg-now" id="ytv-now"></i></div><div class="grid-end" id="ytv-end"></div></div></div>`;
+  el.innerHTML = `<div class="epg glass">${epgHead(IDS, hoursHtml())}<div class="epg-in" id="ytv-in"><div class="epg-rows">${rows.slice(0, G.shown).map(rowHtml).join('')}<i class="epg-now" id="ytv-now"></i></div><div class="grid-end" id="ytv-end"></div></div></div>`;
   place(el); placeNow();
   fitGuide();
   const sc = $('ytv-in');
   sc.scrollTop = back;
-  let pinning = false, x0 = 0;
-  sc.addEventListener('scroll', () => {
-    kept = { group: G.group, top: sc.scrollTop };
-    if (sc.scrollLeft === x0) return; // (up and down: nothing here moves)
-    x0 = sc.scrollLeft;
-    if (!pinning) { pinning = true; requestAnimationFrame(() => { pinning = false; pin(sc); }); }
-    $('ytv-hours').style.transform = `translateX(${-sc.scrollLeft}px)`;
-    placeNow();
-    el.querySelector('[data-epg="-1"]').disabled = sc.scrollLeft < 4;
-    $('ytv-live').hidden = sc.scrollLeft < 4; // (moved on from now: one press comes back to what is live)
-    el.querySelector('[data-epg="1"]').disabled = !G.more && sc.scrollLeft > sc.scrollWidth - sc.clientWidth - 4;
-    $('ytv-day').textContent = dayName(G.t0 + sc.scrollLeft / PPM * 60e3);
-    if (G.more && !G.loading && sc.scrollLeft > sc.scrollWidth - sc.clientWidth * 2.5) moreDays();
-  }, { passive: true });
+  epgWatch(el, IDS, {
+    t0: () => G.t0, now, placeNow, more: () => G.more,
+    any: () => { kept = { group: G.group, top: sc.scrollTop }; },
+    side: () => { if (G.more && !G.loading && sc.scrollLeft > sc.scrollWidth - sc.clientWidth * 2.5) moreDays(); },
+  });
   // More channels as the end of the list comes into view.
   if (typeof IntersectionObserver !== 'undefined') new IntersectionObserver((es, io) => {
     if (!es.some(e => e.isIntersecting) || !$('ytv-now')) return;
@@ -220,17 +194,12 @@ async function libraryPage() {
 }
 
 // ---- What a tap does ---------------------------------------------------------------------------
-// Dragging the guide sideways with a mouse (a finger scrolls it by itself); a drag is not taken for a tap.
-let drag = null, dragged = false;
-document.addEventListener('pointerdown', (e) => { const sc = e.target.closest && e.target.closest('#ytv-in'); dragged = false; if (sc && e.pointerType === 'mouse' && !e.target.closest('.epg-chan')) drag = { sc, x: e.clientX, at: sc.scrollLeft }; });
-document.addEventListener('pointermove', (e) => { if (!drag) return; const d = e.clientX - drag.x; if (Math.abs(d) > 6) dragged = true; if (dragged) drag.sc.scrollLeft = drag.at - d; });
-document.addEventListener('pointerup', () => { drag = null; });
+// (A mouse drags the guide sideways: public/cards.js. A drag is not taken for a tap.)
 document.addEventListener('click', (e) => {
   if (!e.target.closest || !e.target.closest('.ytv')) return;
-  if (dragged) { dragged = false; e.preventDefault(); return; }
+  if (epgDragged()) { e.preventDefault(); return; }
   const g = e.target.closest('[data-group]'); if (g && G) { G.group = g.dataset.group; pref.set('ytvGroup', G.group); return drawGuide(); }
-  if (e.target.closest('[data-epg-live]')) { const sc = $('ytv-in'); if (sc) sc.scrollTo({ left: 0, behavior: 'smooth' }); return; }
-  const n = e.target.closest('[data-epg]'); if (n) { const sc = $('ytv-in'); if (sc) sc.scrollBy({ left: Number(n.dataset.epg) * 60 * PPM, behavior: 'smooth' }); return; }
+  if (epgStep(e, $('ytv-in'))) return;
   const f = e.target.closest('[data-fav]');
   if (f) { const s = favs(); if (s.has(f.dataset.fav)) s.delete(f.dataset.fav); else s.add(f.dataset.fav); pref.set('ytvFavs', [...s]); const on = s.has(f.dataset.fav); f.classList.toggle('on', on); f.textContent = on ? '★' : '☆'; f.setAttribute('aria-pressed', on); return; }
   if (e.target.closest('[data-locked]')) { e.preventDefault(); return toast('This channel isn’t in your YouTube TV membership. Add it at tv.youtube.com.'); }
