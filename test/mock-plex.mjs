@@ -159,7 +159,7 @@ const FILMS = [['The Great Escape', 1963], ['Rocky', 1976], ['Heat', 1995], ['Ga
 const NAMES = ['NFL Channel', 'At the Movies', 'News Now', 'Crime 360', 'Kitchen TV', 'Retro Rerun', 'Game Show Central', 'Westerns', 'Kids Club', 'Nature Hour', 'Laugh Track', 'Sci-Fi Vault', 'Classic TV', 'Travel Plus', 'Weather Live', 'Docs Daily'];
 const CATS = ['genre_news', 'genre_movies', 'genre_classics', 'genre_comedy', 'genre_kids'];
 if (MANY) for (let k = 0; k < MANY_N; k++) {
-  const n = String(10 + k), look = k % 2 ? 'w' : k % 4 ? 'd' : 'c';
+  const n = String(10 + k), look = k % 2 || k % NAMES.length === 0 ? 'w' : k % 4 ? 'd' : 'c'; // (the NFL channels' white, as Plex's)
   EPG_CHANNELS.push(epgCh(n, `${NAMES[k % NAMES.length]}${k >= NAMES.length ? ` ${Math.floor(k / NAMES.length) + 1}` : ''}`, [CATS[k % 5], ...(k % 7 ? [] : [CATS[(k + 2) % 5]])], { vcn: String(1000 + k), gridKey: `many-${n}`, thumb: `http://127.0.0.1:${port}/epg-pic/${look}-${n}.svg` }));
 }
 // A channel's schedule from a month before the stand-in started: programmes of set lengths, one after the other, the same on every ask.
@@ -314,7 +314,9 @@ app.get(['/library/sections/1/all', '/library/sections/7/all'], (req, res) => {
 });
 app.get('/search', (req, res) => {
   const q = String(req.query.query || '').toLowerCase();
-  res.json({ MediaContainer: { Metadata: many.filter(m => m.title.toLowerCase().includes(q)).slice(0, 20) } });
+  // (“nfl” also finds a title whose picture isn't there: its picture answers 404, as some of Stremio's do.)
+  const gone = q.includes('nfl') ? [{ ...meta(101), ratingKey: '1404', title: 'NFL Films Presents', thumb: '/library/metadata/1404/thumb/missing' }] : [];
+  res.json({ MediaContainer: { Metadata: [...gone, ...many.filter(m => m.title.toLowerCase().includes(q)).slice(0, 20)] } });
 });
 app.get(['/library/sections/1/firstCharacter', '/library/sections/7/firstCharacter'], (req, res) => {
   const counts = {};
@@ -341,6 +343,7 @@ app.get('/library/parts/:id/1/file', (req, res) => { if (req.headers.range) seen
 // the car asked for. Only the show (200) has a clear logo; the movie's is missing (404).
 app.get(/^\/photo\/:\/transcode$/, (req, res) => {
   const url = String(req.query.url || ''), w = Number(req.query.width) || 300, h = Number(req.query.height) || 450;
+  if (/\/missing$/.test(url)) return res.status(404).end(); // (a picture that isn't there)
   if (/clearLogo/.test(url)) {
     if (!/\/200\//.test(url)) return res.status(404).end();
     return res.type('svg').send(`<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="240"><text x="0" y="190" font-family="Impact, sans-serif" font-size="200" fill="#FFD60A" stroke="#000" stroke-width="6">MOCK SHOW</text></svg>`);

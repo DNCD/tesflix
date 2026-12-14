@@ -208,7 +208,7 @@ const PAGES = [
 
 // ---- Measured in the page (each runs in the page: no closures) -----------------------------------------------------------
 function measure(phone, hero) {
-  const W = innerWidth, H = innerHeight, out = { overflow: [], overlap: [], covered: [], pager: [], meta: [], logo: [], small: [], short: [], sd: [], brand: [], clip: [] };
+  const W = innerWidth, H = innerHeight, out = { overflow: [], overlap: [], covered: [], pager: [], meta: [], logo: [], small: [], short: [], sd: [], brand: [], clip: [], broken: [] };
   const name = (el) => { if (!el) return 'nothing'; const t = (el.textContent || '').trim().replace(/\s+/g, ' '); return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/)[0] : ''}${t ? ` “${t.slice(0, 24)}”` : el.getAttribute('aria-label') ? ` [${el.getAttribute('aria-label')}]` : ''}`; };
   const seen = (el) => { if (!el || !el.isConnected) return false; const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; for (let e = el; e && e.nodeType === 1; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) < 0.05) return false; } return !el.closest('.sr-only'); };
   const meets = (a, b, tol = 0.5) => a.left < b.right - tol && b.left < a.right - tol && a.top < b.bottom - tol && b.top < a.bottom - tol;
@@ -282,6 +282,8 @@ function measure(phone, hero) {
   }
   // No standard-definition marker on a browse page.
   for (const el of document.querySelectorAll('.pv-sd, .atv-tools, .pv-sd-note, .pv-sd-inline')) out.sd.push(name(el));
+  // No picture that didn't load shows the browser's broken-picture mark (public/pics.js hides it).
+  for (const img of document.querySelectorAll('.view img, .bar img, .dock img')) if (img.complete && img.getAttribute('src') && img.naturalWidth === 0 && seen(img)) out.broken.push(img.getAttribute('src').slice(0, 60));
   for (const el of document.querySelectorAll('.view *')) if (el.children.length === 0 && el.textContent.trim() === 'SD' && seen(el)) out.sd.push(name(el));
   return out;
 }
@@ -312,6 +314,7 @@ async function pages(tab) {
     none(m.covered, `${where} the billboard and the header’s parts not under the bar or the header at rest`);
     none(m.pager, `${where} the pager inside the screen${phone ? ', on Play’s line' : ''}`);
     none(m.sd, `${where} no SD marker`);
+    none(m.broken, `${where} no broken-picture mark`);
     if (pg.hero === 'nfh') none(m.clip, `${where} the hero’s words inside it`);
     if (pg.brand) none(m.brand, `${where} the billboard’s words under the service’s name`);
     if (phone) { none(m.meta, `${where} the billboard: three lines, its line on one line, no dot first, no kind`); none(m.logo, `${where} the logo inside its 260×60 box`); none(m.short, `${where} targets 44px or more`); none(m.small, `${where} words 15px or more`); }

@@ -1,7 +1,9 @@
 // Cards, tiles and the grey placeholders shown while a page loads.
 import { $, esc, enc } from './util.js';
-import { clock, fmt, left, sized, sources } from './core.js';
+import { clock, fmt, left, sized, smooth, sources } from './core.js';
+import { autoSpeed, boost, flingVelocity, glideDone, glideStep, topShown } from './glide.js';
 import { ICONS } from './icons.js';
+import { logoAttrs, tileClass } from './pics.js';
 
 // ---- Library ---------------------------------------------------------------
 
@@ -92,7 +94,7 @@ function shortCard(it) {
 export const shortsRow = (list) => list.length ? `<h2><span class="shorts-ico" aria-hidden="true">${ICONS.shorts}</span>Shorts</h2><div class="row">${list.map(shortCard).join('')}</div>` : '';
 
 export function channelTile(c) {
-  return `<a class="card chan" href="${playHref(c)}"><div class="art">${c.logo ? `<img loading="lazy" src="${sized(c.logo, 240, 240)}" alt="">` : `<span class="noart">${esc(c.name)}</span>`}</div>
+  return `<a class="card chan" href="${playHref(c)}"><div class="art${tileClass(c)}" data-tile>${c.logo ? `<img loading="lazy" src="${sized(c.logo, 240, 240)}" alt=""${logoAttrs(c)}>` : `<span class="noart">${esc(c.name)}</span>`}</div>
     <div class="t">${esc(c.name)}</div><div class="s">${esc(c.now ? c.now.title : '')}</div></a>`;
 }
 
@@ -117,9 +119,10 @@ const EPG_ARROW = (d) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="
 export const epgDay = (ms, now) => { const d = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 864e5); return d <= 0 ? 'Today' : d === 1 ? 'Tomorrow' : new Date(ms).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); };
 /** A mark each half hour from `t0` to `end` (`x` places a moment). */
 export const epgHours = (t0, end, x) => { let h = ''; for (let t = Math.ceil(t0 / EPG_HALF) * EPG_HALF; t < end; t += EPG_HALF) h += `<span data-cl="${x(t)}">${esc(clock(t))}</span>`; return h; };
-/** The top line: the day, back to now (there once the guide has moved on), earlier, later, and the times.
+/** The top line: the day, back to now (there once the guide has moved on), back to the top (there once it is three
+ *  screens down), earlier, later, and the times.
  *  `ids`: the page's own {day, live, hours, tag}. */
-export const epgHead = (ids, hours) => `<div class="epg-head"><div class="epg-ctl"><span class="epg-day" id="${ids.day}">Today</span><button class="epg-live" id="${ids.live}" type="button" data-epg-live="1" hidden>LIVE</button><button class="epg-arrow" type="button" data-epg="-1" aria-label="Earlier" disabled>${EPG_ARROW('M15 6l-6 6 6 6')}</button><button class="epg-arrow" type="button" data-epg="1" aria-label="Later">${EPG_ARROW('M9 6l6 6-6 6')}</button></div><div class="epg-hours"><div class="epg-line" id="${ids.hours}" data-wide="1">${hours}<b class="epg-now-tag" id="${ids.tag}" aria-label="Now"></b></div></div></div>`;
+export const epgHead = (ids, hours) => `<div class="epg-head"><div class="epg-ctl"><span class="epg-day" id="${ids.day}">Today</span><button class="epg-live" id="${ids.live}" type="button" data-epg-live="1" hidden>LIVE</button><button class="epg-arrow epg-top" type="button" data-epg-top="1" aria-label="Back to the top" hidden>${EPG_ARROW('M6 15l6-6 6 6')}</button><button class="epg-arrow" type="button" data-epg="-1" aria-label="Earlier" disabled>${EPG_ARROW('M15 6l-6 6 6 6')}</button><button class="epg-arrow" type="button" data-epg="1" aria-label="Later">${EPG_ARROW('M9 6l6 6-6 6')}</button></div><div class="epg-hours"><div class="epg-line" id="${ids.hours}" data-wide="1">${hours}<b class="epg-now-tag" id="${ids.tag}" aria-label="Now"></b></div></div></div>`;
 /** Sizes and places, set from here (the page's rules allow no styles written into the markup). `W`: the line's width. */
 export function epgPlace(root, W) {
   root.querySelectorAll('[data-wide]').forEach(e => { e.style.width = `${W}px`; });
@@ -148,11 +151,13 @@ export function epgNow(ids, px) {
  *  `ids`: {in, hours, live, day}; `o`: {t0(), now() (the clocks), placeNow(), more() (more can come past the end),
  *  any() (after any move), side(sc) (after one sideways), pin() (the words kept in view its own way: a long guide's)}. */
 export function epgWatch(el, ids, o) {
-  const sc = $(ids.in);
-  let pinning = false, x0 = 0;
+  const sc = $(ids.in), top = el.querySelector('[data-epg-top]');
+  let pinning = false, x0 = 0, up = false;
   sc.addEventListener('scroll', () => {
     if (!sc.isConnected) return; // (a move that lands after the page has been drawn again)
     if (o.any) o.any();
+    const show = topShown(sc.scrollTop, sc.clientHeight);
+    if (show !== up && top) { up = show; top.hidden = !show; }
     if (sc.scrollLeft === x0) return; // (up and down: nothing here moves)
     x0 = sc.scrollLeft;
     if (!pinning) { pinning = true; requestAnimationFrame(() => { pinning = false; if (o.pin) o.pin(); else epgPin(sc); }); }
@@ -165,20 +170,99 @@ export function epgWatch(el, ids, o) {
     if (o.side) o.side(sc);
   }, { passive: true });
 }
-/** Back to now, earlier and later (an hour a press), when `e` is a tap on one of them: true when it was. */
+/** Back to now, back to the top, earlier and later (an hour a press), when `e` is a tap on one of them: true when it was.
+ *  (Back to the top is quick from however far down: a jump to two screens from the top, then smooth the rest of the
+ *  way; at once where the person wants less motion.) */
 export function epgStep(e, sc, behavior = 'smooth') {
   if (e.target.closest('[data-epg-live]')) { if (sc) sc.scrollTo({ left: 0, behavior }); return true; }
+  if (e.target.closest('[data-epg-top]')) {
+    if (sc) { stopGlide(); const calm = smooth() !== 'smooth'; sc.scrollTop = calm ? 0 : Math.min(sc.scrollTop, 2 * sc.clientHeight); if (!calm) sc.scrollTo({ top: 0, behavior: 'smooth' }); }
+    return true;
+  }
   const n = e.target.closest('[data-epg]');
   if (n) { if (sc) sc.scrollBy({ left: Number(n.dataset.epg) * 60 * EPG_PPM, behavior }); return true; }
   return false;
 }
-// Dragging a guide sideways with a mouse (a finger scrolls it by itself); a drag is not taken for a tap (epgDragged).
-let epgDrag = null, epgMoved = false;
-document.addEventListener('pointerdown', (e) => { const sc = e.target.closest && e.target.closest('.epg-in'); epgMoved = false; if (sc && e.pointerType === 'mouse' && !e.target.closest('.epg-chan')) epgDrag = { sc, x: e.clientX, at: sc.scrollLeft }; });
-document.addEventListener('pointermove', (e) => { if (!epgDrag) return; const d = e.clientX - epgDrag.x; if (Math.abs(d) > 6) epgMoved = true; if (epgMoved) epgDrag.sc.scrollLeft = epgDrag.at - d; });
-document.addEventListener('pointerup', () => { epgDrag = null; });
+// Dragging a guide with the mouse's main button, any way, as a finger does (a finger scrolls it by itself, the browser's
+// own glide and all): let go while moving, it glides on and slows (public/glide.js), and flicks while it glides add up,
+// so a long list is crossed in a few. A new press, the wheel or a key stops it; none where the person wants less motion.
+// A drag is not taken for a tap (epgDragged).
+let epgDrag = null, epgMoved = false, epgGlide = null;
+function stopGlide() { if (epgGlide) { cancelAnimationFrame(epgGlide.raf); epgGlide = null; } }
+function startGlide(sc, v) {
+  stopGlide();
+  if (glideDone(v) || smooth() !== 'smooth') return;
+  const g = { sc, v, at: performance.now() };
+  const step = (t) => {
+    if (epgGlide !== g || !sc.isConnected) return;
+    const s = glideStep(g.v, Math.min(50, t - g.at)); // (a frame the page was busy for doesn't throw it a long way)
+    g.at = t; g.v = s.v;
+    sc.scrollLeft += s.dx; sc.scrollTop += s.dy;
+    if (glideDone(g.v)) { epgGlide = null; return; }
+    g.raf = requestAnimationFrame(step);
+  };
+  epgGlide = g;
+  g.raf = requestAnimationFrame(step);
+}
+document.addEventListener('pointerdown', (e) => {
+  const sc = e.target.closest && e.target.closest('.epg-in');
+  epgMoved = false;
+  const left = epgGlide && epgGlide.sc === sc ? epgGlide.v : null; // (still gliding: the next flick adds to it)
+  stopGlide();
+  if (sc && e.pointerType === 'mouse' && e.button === 0) epgDrag = { sc, x: e.clientX, y: e.clientY, left: sc.scrollLeft, top: sc.scrollTop, carry: left, seen: [{ t: e.timeStamp, x: e.clientX, y: e.clientY }] };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!epgDrag) return;
+  const d = epgDrag, dx = e.clientX - d.x, dy = e.clientY - d.y;
+  if (!epgMoved && Math.hypot(dx, dy) > 6) epgMoved = true;
+  d.seen.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+  if (d.seen.length > 30) d.seen.shift();
+  if (epgMoved) { d.sc.scrollLeft = d.left - dx; d.sc.scrollTop = d.top - dy; }
+});
+document.addEventListener('pointerup', (e) => {
+  const d = epgDrag;
+  epgDrag = null;
+  if (!d || !epgMoved) return;
+  const v = flingVelocity(d.seen, e.timeStamp);
+  startGlide(d.sc, boost({ x: -v.x, y: -v.y }, d.carry)); // (the list goes the other way from the pointer's travel)
+});
+document.addEventListener('pointercancel', () => { epgDrag = null; });
+document.addEventListener('wheel', stopGlide, { passive: true });
+document.addEventListener('keydown', stopGlide);
+// (A press that drags a link would start the browser's own drag of it, which ends ours: in a guide the guide is dragged.)
+document.addEventListener('dragstart', (e) => { if (epgDrag) e.preventDefault(); });
 /** Is the tap being handled the end of a drag? True once: the next tap is a tap again. */
 export const epgDragged = () => { const d = epgMoved; epgMoved = false; return d; };
+
+// The middle button. The browser's own scrolling with it (press the wheel, move the mouse) doesn't start on a link, and a
+// guide is links nearly all over (its programmes, logos and names), so a guide does it itself, both ways: held and moved,
+// it scrolls toward the pointer, faster the further it is (glide.js autoSpeed); pressed and let go without moving, it
+// keeps doing so until the next press or Escape, as the browser's does. The press opens nothing.
+let epgAuto = null;
+function stopAuto() { if (!epgAuto) return; cancelAnimationFrame(epgAuto.raf); epgAuto.sc.classList.remove('epg-auto'); epgAuto = null; }
+document.addEventListener('mousedown', (e) => {
+  if (epgAuto) { stopAuto(); e.preventDefault(); return; } // (any press ends it, and does nothing else)
+  const sc = e.button === 1 && e.target.closest && e.target.closest('.epg-in');
+  if (!sc) return;
+  e.preventDefault();
+  stopGlide();
+  const a = { sc, x: e.clientX, y: e.clientY, mx: e.clientX, my: e.clientY, held: true, moved: false, at: performance.now() };
+  const step = (t) => {
+    if (epgAuto !== a || !sc.isConnected) return stopAuto();
+    const dt = Math.min(50, t - a.at);
+    a.at = t;
+    sc.scrollLeft += autoSpeed(a.mx - a.x) * dt; sc.scrollTop += autoSpeed(a.my - a.y) * dt;
+    a.raf = requestAnimationFrame(step);
+  };
+  epgAuto = a;
+  sc.classList.add('epg-auto');
+  a.raf = requestAnimationFrame(step);
+}, true);
+document.addEventListener('mousemove', (e) => { if (!epgAuto) return; epgAuto.mx = e.clientX; epgAuto.my = e.clientY; if (Math.hypot(e.clientX - epgAuto.x, e.clientY - epgAuto.y) > 12) epgAuto.moved = true; });
+document.addEventListener('mouseup', (e) => { if (epgAuto && e.button === 1 && epgAuto.held) { if (epgAuto.moved) stopAuto(); else epgAuto.held = false; } });
+document.addEventListener('auxclick', (e) => { if (e.button === 1 && e.target.closest && e.target.closest('.epg-in')) e.preventDefault(); }); // (not a new tab)
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopAuto(); });
+addEventListener('blur', stopAuto);
 
 // Its channels scroll in their own box, which takes the height the page has left: the page itself doesn't move, so its
 // heading stays clear of the bar, and the box ends above the tab bar. With room for fewer than three rows the box is a

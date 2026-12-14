@@ -6,6 +6,7 @@
 // screen, public/follow.js), over its picture (public/choose.js), laid out for a tablet (body.chooser, remote.css). It
 // browses as the main screen's person, as a phone does; its bar's Picture, a pick played now, or its level taken back
 // returns it to the picture. Every request says so (`choose`): the server checks its level on each one.
+import { logoAttrs, tileClass } from './pics.js'; // (pictures that fail, and Live TV logos' tiles, as on the vehicle)
 import { $, esc, enc, clean, continueOrder, LEVEL_NAME, levelChip, pretty, pulseChip, skipTally } from './util.js';
 const CHOOSE = (new URLSearchParams(location.search).get('choose') || '').slice(0, 64);
 const chooseUrl = (p) => (CHOOSE ? `${p}${p.includes('?') ? '&' : '?'}choose=${encodeURIComponent(CHOOSE)}` : p);
@@ -602,7 +603,7 @@ function card(it, shape) {
   const queued = queue.some(q => q.sk === sk && q.id === id);
   const add = drillable(it) && !isMusic(it) ? '' : `<button class="c-add press${queued ? ' on' : ''}" data-i="${i}" data-sk="${esc(sk)}" data-id="${esc(id)}" aria-label="Add ${esc(title)} to Up Next">${queued ? TICK : PLUS}</button>`;
   return `<div class="c ${shape}${it.type === 'artist' ? ' round' : ''}" data-sk="${esc(sk)}" data-id="${esc(id)}">
-    <button class="c-hit press" data-i="${i}"><span class="c-art">${url ? `<img src="${esc(sized(url, w, h))}" alt="" loading="lazy" decoding="async">` : `<span class="noimg">${esc(title)}</span>`}${prog}</span>
+    <button class="c-hit press" data-i="${i}"><span class="c-art${shape === 'chan' ? `${tileClass(it)}" data-tile="` : ''}">${url ? `<img src="${esc(sized(url, w, h))}" alt="" loading="lazy" decoding="async"${shape === 'chan' ? logoAttrs(it) : ''}>` : `<span class="noimg">${esc(title)}</span>`}${prog}</span>
       <span class="c-t">${esc(title)}</span><span class="c-s">${esc(sub)}</span></button>${add}</div>`;
 }
 const rail = (title, items, shape = 'wide') => items.length ? `<section class="fade-in"><h2>${esc(title)}</h2><div class="rm-rail">${items.map(it => card(it, shape)).join('')}</div></section>` : '';

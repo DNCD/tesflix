@@ -10,6 +10,7 @@ import { backdrop, chrome } from './app.js';
 import { allSections, api, clock, liveSources, sized, smooth, toast, view } from './core.js';
 import { EPG_HALF as HALF, EPG_PPM as PPM, epgDay, epgDragged, epgHead, epgHours, epgNow, epgPin, epgPlace, epgStep, epgWatch, fitGuide, playHref, skeletonChannels } from './cards.js';
 import { handChannels } from './playback.js';
+import { logoAttrs, tileClass } from './pics.js';
 
 // ---- Live TV ------------------------------------------------------------------------
 
@@ -69,33 +70,11 @@ function lineHtml(c, i) {
 }
 // (No logo: the name's initials, "PN" for Provider News, or a one-word name's first letters.)
 const initials = (name) => { const w = String(name || '?').trim().split(/\s+/); return w.length > 1 ? w.map(s => s[0]).join('').slice(0, 4).toUpperCase() : w[0].slice(0, 4); };
-const logoHtml = (c) => (c.logo ? `<img loading="lazy" src="${sized(c.logo, 176, 176)}" alt="" data-logo="${esc(c.logo)}">` : `<span>${esc(initials(c.name))}</span>`);
-// A logo's tile. Plex Channels' logos are drawn for Plex's own dark pages (many are white lettering on nothing): theirs
-// sit on a dark tile, a provider's on the white one its logos are mostly drawn for. Once a logo has loaded it is looked
-// at, once: lettering on nothing that would hardly show on its tile (dark on the dark one, white on the white one) gets
-// the other tile, and every later drawing of that logo has it from the start (tiles).
-const tiles = new Map(); // logo address -> true: on the dark tile
-let looker = null;
-const darkTile = (c) => (c.logo && tiles.has(c.logo) ? tiles.get(c.logo) : c.sk === 'plexlive');
-function lookAt(img) {
-  const tile = img.closest('.chan-logo'), u = img.dataset.logo;
-  if (!tile || !u || tiles.has(u)) return;
-  let dark = tile.classList.contains('on-dark');
-  try {
-    looker = looker || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-    looker.canvas.width = looker.canvas.height = 16;
-    looker.clearRect(0, 0, 16, 16); looker.drawImage(img, 0, 0, 16, 16);
-    const d = looker.getImageData(0, 0, 16, 16).data;
-    let lit = 0, ink = 0, clear = 0;
-    for (let k = 0; k < d.length; k += 4) { const al = d[k + 3] / 255; if (al < 0.1) clear++; ink += al; lit += al * (0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]) / 255; }
-    if (clear >= 32 && ink >= 4) { const l = lit / ink; if (l > 0.62) dark = true; else if (l < 0.35) dark = false; } // (artwork with a plate of its own, or in colour: its tile as it was)
-  } catch {}
-  tiles.set(u, dark);
-  tile.classList.toggle('on-dark', dark);
-}
+const logoHtml = (c) => (c.logo ? `<img loading="lazy" src="${sized(c.logo, 176, 176)}" alt=""${logoAttrs(c)}>` : `<span>${esc(initials(c.name))}</span>`);
+// (A logo's tile, dark or white: public/pics.js.)
 function rowInner(c, i) {
   const play = playHref(c), a = onNow(c), name = c.num ? `${c.num} ${c.name}` : c.name;
-  return `<div class="epg-chan"><a class="chan-logo${darkTile(c) ? ' on-dark' : ''}" href="${play}" data-i="${i}" aria-label="${esc(a ? `${name}, ${a.t}` : name)}">${logoHtml(c)}</a>`
+  return `<div class="epg-chan"><a class="chan-logo${tileClass(c)}" data-tile href="${play}" data-i="${i}" aria-label="${esc(a ? `${name}, ${a.t}` : name)}">${logoHtml(c)}</a>`
     + `<a class="ltv-name" href="${play}" data-i="${i}" tabindex="-1" aria-hidden="true">${c.num ? `<span class="num">${c.num}</span>` : ''}<span class="nm">${esc(c.name)}</span>${c.from ? `<span class="from">${esc(c.from)}</span>` : ''}</a>`
     + `<button class="star${c.fav ? ' on' : ''}" type="button" data-fav="${esc(c.id)}" data-sk="${esc(c.sk)}" aria-label="${c.fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${c.fav}">${c.fav ? '★' : '☆'}</button></div>`
     + `<div class="epg-line" data-wide="1">${lineHtml(c, i)}</div>`;
@@ -352,7 +331,6 @@ export async function showTv(a, b) {
     el.innerHTML = `<p class="muted">${group === ':fav' ? 'Tap ☆ on a channel to keep it here.' : group === ':recent' ? 'Channels you watch show up here.' : 'This group is empty.'}</p>`;
     return;
   }
-  el.addEventListener('load', (e) => { if (e.target.tagName === 'IMG' && e.target.dataset.logo) lookAt(e.target); }, true); // (a logo's tile, as it loads)
   start(group, r);
   // The list as shown goes to the player with the channel tapped: the steering wheel's next and previous go along it.
   const ring = () => G.list.map(c => ({ sk: c.sk, id: c.id, name: c.num ? `${c.num} ${c.name}` : c.name }));

@@ -1883,6 +1883,24 @@ lines
   globalThis.fetch = realFetch;
   fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
 }
+// The guides' scrolling sums (public/glide.js): a mouse drag's speed as it is let go, its glide, flicks adding up, the
+// middle button's speed, and when the button back to the top shows.
+{
+  const gl = await import('../public/glide.js');
+  const drag = Array.from({ length: 11 }, (_, i) => ({ t: 1000 + i * 10, x: i * 5, y: -i * 30 }));
+  const v = gl.flingVelocity(drag, 1100);
+  check(Math.abs(v.y + 3) < 1e-9 && Math.abs(v.x - 0.5) < 1e-9 && gl.flingVelocity(drag, 1200).y === 0 && gl.flingVelocity(drag.slice(0, 1), 1000).y === 0
+    && gl.flingVelocity([{ t: 0, x: 0, y: 0 }, ...drag.slice(5)], 1100).y === -3, 'guide glide: a drag’s speed from its last 100 ms; none once it was held still, or with one point');
+  let went = 0, speed = { x: 0, y: 3 }, ms = 0;
+  while (!gl.glideDone(speed) && ms < 20000) { const s = gl.glideStep(speed, 1000 / 60); went += s.dy; speed = s.v; ms += 1000 / 60; }
+  const two = gl.glideStep({ x: 0, y: 3 }, 2000 / 60), halves = gl.glideStep(gl.glideStep({ x: 0, y: 3 }, 1000 / 60).v, 1000 / 60).dy + gl.glideStep({ x: 0, y: 3 }, 1000 / 60).dy;
+  check(Math.abs(went - gl.glideReach({ x: 0, y: 3 }).y) < 25 && ms > 1000 && ms < 4000 && Math.abs(two.dy - halves) < 1e-6, `guide glide: it slows the same however its frames fall, and stops (${Math.round(went)} px in ${Math.round(ms)} ms from 3 px/ms)`);
+  const b = gl.boost({ x: 0, y: 4 }, { x: 0, y: 2 }), back = gl.boost({ x: 0, y: 4 }, { x: 0, y: -2 }), top = gl.boost({ x: 0, y: 25 }, { x: 0, y: 25 });
+  check(b.y === 6 && back.y === 4 && top.y === gl.MAX_SPEED && gl.boost({ x: 1, y: 0 }, null).x === 1, 'guide glide: a flick adds what is left of a glide going its way, not one going back, within a top speed');
+  check(gl.autoSpeed(10) === 0 && gl.autoSpeed(-12) === 0 && gl.autoSpeed(112) > 0 && gl.autoSpeed(-112) === -gl.autoSpeed(112) && gl.autoSpeed(5000) === 6, 'guide middle button: still near where it was pressed, faster further away, either way, within a top speed');
+  check(!gl.topShown(0, 800) && !gl.topShown(2400, 800) && gl.topShown(2401, 800) && !gl.topShown(5000, 0), 'guide: the button back to the top shows once the guide is three screens down');
+}
+
 // Plex Channels (lib/plexlive.js): the lineup and its categories, what is left out, the guide, and each person's own token.
 // A made-up channel service: no network.
 {
