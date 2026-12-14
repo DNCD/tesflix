@@ -475,6 +475,66 @@ static void audio_frame_cb(uint8_t *buf, size_t buf_size, void *user)
 
 static volatile bool quit_ = false;
 
+// Rumble. A game asks for it as rumble (CHIAKI_EVENT_RUMBLE), or, on a PS5, plays the DualSense's haptics as sound:
+// stereo 16-bit samples. Their loudness is turned into rumble here, the way chiaki-ng does for a pad without haptics,
+// looked at every 50 ms (no more than 20 events a second) and 0 once they go quiet. The stronger of the two is sent,
+// and only when it changes (the vehicle's page keeps a rumble going until it's told otherwise).
+static pthread_mutex_t rumble_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned rumble_l = 0, rumble_r = 0, haptic_level = 0, sent_l = 0, sent_r = 0;
+static uint64_t haptic_sum = 0;
+static unsigned haptic_n = 0;
+
+static void rumble_send_locked(void)
+{
+	unsigned l = rumble_l > haptic_level ? rumble_l : haptic_level;
+	unsigned r = rumble_r > haptic_level ? rumble_r : haptic_level;
+	if(l == sent_l && r == sent_r)
+		return;
+	sent_l = l; sent_r = r;
+	char j[64];
+	snprintf(j, sizeof(j), "{\"t\":\"rumble\",\"l\":%u,\"r\":%u}", l, r);
+	emit_json(j);
+}
+
+static void haptics_frame_cb(uint8_t *buf, size_t buf_size, void *user)
+{
+	(void)user;
+	size_t n = buf_size / 4;
+	if(!n)
+		return;
+	uint64_t sum_l = 0, sum_r = 0;
+	for(size_t i = 0; i < n; i++)
+	{
+		int16_t l = (int16_t)(buf[4 * i] | buf[4 * i + 1] << 8), r = (int16_t)(buf[4 * i + 2] | buf[4 * i + 3] << 8);
+		sum_l += (uint64_t)(l < 0 ? -(int32_t)l : l);
+		sum_r += (uint64_t)(r < 0 ? -(int32_t)r : r);
+	}
+	uint64_t level = (sum_l > sum_r ? sum_l : sum_r) * 2 / n; // (0 to 65536)
+	if(level <= 100)
+		level = 0; // (too faint to feel)
+	pthread_mutex_lock(&rumble_mu);
+	haptic_sum += level;
+	haptic_n++;
+	pthread_mutex_unlock(&rumble_mu);
+}
+
+static void *haptics_thread(void *arg)
+{
+	(void)arg;
+	while(!quit_)
+	{
+		usleep(50000);
+		pthread_mutex_lock(&rumble_mu);
+		uint64_t avg = haptic_n ? haptic_sum / haptic_n : 0;
+		haptic_sum = 0; haptic_n = 0;
+		unsigned v = (unsigned)(avg >> 8);
+		haptic_level = avg && v < 2 ? 2 : v > 255 ? 255 : v;
+		rumble_send_locked();
+		pthread_mutex_unlock(&rumble_mu);
+	}
+	return NULL;
+}
+
 static void event_cb(ChiakiEvent *event, void *user)
 {
 	(void)user;
@@ -498,8 +558,11 @@ static void event_cb(ChiakiEvent *event, void *user)
 			emit_json(event->data_holepunch.finished ? "{\"t\":\"psn\",\"step\":\"stream connection open\"}" : "{\"t\":\"psn\",\"step\":\"opening the stream connection\"}");
 			break;
 		case CHIAKI_EVENT_RUMBLE:
-			snprintf(j, sizeof(j), "{\"t\":\"rumble\",\"l\":%u,\"r\":%u}", event->rumble.left, event->rumble.right);
-			emit_json(j);
+			pthread_mutex_lock(&rumble_mu);
+			rumble_l = event->rumble.left;
+			rumble_r = event->rumble.right;
+			rumble_send_locked();
+			pthread_mutex_unlock(&rumble_mu);
 			break;
 		case CHIAKI_EVENT_LOGIN_PIN_REQUEST:
 			emit_json("{\"t\":\"pin\"}");
@@ -591,12 +654,17 @@ static int cmd_stream(char **a)
 	chiaki_session_set_video_sample_cb(&session, video_cb, &session);
 	ChiakiAudioSink sink = { .user = NULL, .header_cb = audio_header_cb, .frame_cb = audio_frame_cb };
 	chiaki_session_set_audio_sink(&session, &sink);
+	ChiakiAudioSink haptics = { .user = NULL, .header_cb = NULL, .frame_cb = haptics_frame_cb };
+	chiaki_session_set_haptics_sink(&session, &haptics);
 	if((err = chiaki_session_start(&session)) != CHIAKI_ERR_SUCCESS)
 	{
 		fprintf(stderr, "session start failed: %s\n", chiaki_error_string(err));
 		chiaki_session_fini(&session);
 		return 1;
 	}
+	pthread_t haptics_watch;
+	if(pthread_create(&haptics_watch, NULL, haptics_thread, NULL) == 0)
+		pthread_detach(haptics_watch);
 
 	ChiakiControllerState pad;
 	chiaki_controller_state_set_idle(&pad);
@@ -630,6 +698,7 @@ static int cmd_stream(char **a)
 			else if(strcmp((char *)body, "stop") == 0) break;
 		}
 	}
+	quit_ = true; // (the haptics watch stops)
 	chiaki_session_stop(&session);
 	chiaki_session_join(&session);
 	chiaki_session_fini(&session);

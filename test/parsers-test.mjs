@@ -265,6 +265,29 @@ lines
     // Vibration, as a console sent it (a stop), and one with both motors on for 0.3 s twice over.
     const stop = rumbleReport(Buffer.from('8000000000000000f6090000eb', 'hex')), on = rumbleReport(Buffer.from('8000000064320000' + '2c01' + '0000' + '01', 'hex'));
     check(stop && stop.l === 0 && stop.r === 0 && on && on.l === 255 && on.r === 128 && on.ms === 600 && rumbleReport(Buffer.from('10003804000080070000', 'hex')) === null && rumbleReport(Buffer.alloc(3)) === null, `xbox: a vibration report is read (${JSON.stringify([stop, on])})`);
+    // The triggers' motors (the next two bytes, in percent) come through too.
+    const trig = rumbleReport(Buffer.from('8000000000001464' + 'c800' + '0000' + '00', 'hex'));
+    check(trig && trig.l === 0 && trig.r === 0 && trig.lt === 51 && trig.rt === 255 && trig.ms === 200 && stop.lt === 0 && stop.rt === 0 && on.lt === 0, `xbox: the triggers' vibration is read (${JSON.stringify(trig)})`);
+    // GeForce NOW's vibration (public/gfn-stream.js): asked for with type 13 and 1, and read back from the input channel.
+    const { hapticsPacket, hapticsReport } = await import('../public/gfn-stream.js');
+    const hx = (ab) => Buffer.from(ab).toString('hex');
+    const v2 = hapticsPacket(2, 0), v3 = hapticsPacket(3, 258);
+    check(hx(v2) === '0d0000000100' && hx(v3) === '23' + '0000000000000102' + '22' + '0d0000000100', `gfn: the ask for vibration, bare (version 2) and in its wrapper (3): ${hx(v2)} ${hx(v3)}`);
+    const u16 = (...v) => Buffer.concat(v.map(n => { const b = Buffer.alloc(2); b.writeUInt16LE(n); return b; }));
+    const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+    const bare = Buffer.concat([u16(267), u16(1, 6), u16(0, 65535, 32896)]);
+    const r1 = hapticsReport(bare);
+    check(r1 && r1.l === 255 && r1.r === 128 && r1.ms === 1000, `gfn: a bare vibration message (left the strong motor; no length given: 1 s, renewed by the next) ${JSON.stringify(r1)}`);
+    const timed = Buffer.concat([Buffer.from([0x23]), Buffer.alloc(8, 7), Buffer.from([0x22]), u32(267), u16(2, 8), u16(0, 257, 514, 250)]);
+    const r2 = hapticsReport(timed);
+    check(r2 && r2.l === 1 && r2.r === 2 && r2.ms === 250, `gfn: one in the time wrapper, with how long it lasts ${JSON.stringify(r2)}`);
+    const two = Buffer.concat([u16(267), u16(1, 12), u16(0, 100 * 257, 0), u16(1, 65535, 65535)]);
+    const r3 = hapticsReport(two), other = hapticsReport(Buffer.concat([u16(267), u16(1, 6), u16(1, 65535, 65535)]));
+    check(r3 && r3.l === 100 && r3.r === 0 && other === false, 'gfn: only the first controller’s vibration is played; another’s is understood and left');
+    const zero = hapticsReport(Buffer.concat([u16(267), u16(1, 6), u16(0, 0, 0)]));
+    check(zero && zero.l === 0 && zero.r === 0, 'gfn: zeros stop it');
+    const notOurs = [Buffer.from([2, 0, 0, 0]), Buffer.from([0x0e, 0x02, 3, 0]), Buffer.concat([u16(267), u16(3, 6), u16(0, 1, 1)]), Buffer.concat([u16(267), u16(1, 6), u16(0)]), Buffer.from([0x22, 1, 2, 3, 4, 5]), Buffer.from([0x23, 1, 2]), Buffer.alloc(0)];
+    check(notOurs.every(b => hapticsReport(b) === null) && hapticsReport(new Uint8Array(bare).buffer).l === 255, 'gfn: anything else is not understood (and goes to the session’s log); an ArrayBuffer reads as bytes do');
     const { frameTimesBody, gamepadState, sameGamepad, unreliableReport, readInputReport, messageReply, screenSize } = await import('../lib/games/tc-xcloud.mjs');
     // Each frame's times go to the cloud in tenths of a millisecond: key, first packet, whole, decoded, shown, sent, now.
     const times = frameTimesBody([{ key: 2 ** 32 + 5, first: 100.04, whole: 101.5, decoded: 101.5, shown: 101.5 }], 102, 102.36);

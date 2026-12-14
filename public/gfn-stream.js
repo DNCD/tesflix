@@ -59,6 +59,48 @@ export function hidWrap(packet, version, micros) {
   out.set(new Uint8Array(packet), sized ? 12 : 10);
   return out.buffer;
 }
+// Vibration. The rig sends it once asked: type 13 with 1 (on), sent when it has said its version and again when a
+// controller that can vibrate connects. It comes back on the same channel: an optional 0x23 and the time, then 0x22 and
+// the u32 267 (or a bare u16 267), then a kind, a length, and records of controller, left (the strong motor) and right
+// motor, 0-65535, held until the next; kind 2 adds how long in ms. Zeros stop it.
+export function hapticsPacket(version, micros) {
+  const v = new DataView(new ArrayBuffer(6));
+  v.setUint32(0, 13, true); v.setUint16(4, 1, true);
+  return hidWrap(v.buffer, version, micros);
+}
+/** One input-channel message as vibration for the first controller: {l, r, ms} (0-255; ms: how long it holds unless a
+ *  newer one comes), false for vibration that isn't for it, null for anything not understood. */
+export function hapticsReport(data) {
+  let b = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (b.length >= 9 && b[0] === 0x23) b = b.subarray(9);
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let o = 0;
+  if (b.length >= 5 && b[0] === 0x22 && v.getUint32(1, true) === 267) o = 5;
+  else if (b.length >= 2 && v.getUint16(0, true) === 267) o = 2;
+  else return null;
+  if (b.length < o + 4) return null;
+  const kind = v.getUint16(o, true), len = v.getUint16(o + 2, true), size = kind === 1 ? 6 : kind === 2 ? 8 : 0;
+  if (!size || len < size || b.length < o + 4 + size) return null;
+  let out = false;
+  for (let i = o + 4, end = Math.min(b.length, o + 4 + len); i + size <= end; i += size) {
+    if (v.getUint16(i, true) !== 0) continue;
+    const ms = kind === 2 ? v.getUint16(i + 6, true) : 0;
+    out = { l: Math.round(v.getUint16(i + 2, true) / 257), r: Math.round(v.getUint16(i + 4, true) / 257), ms: ms || 1000 };
+  }
+  return out;
+}
+/** How the rig sends vibration, for the session's log: add(h, at) for each message hapticsReport read as the first
+ *  controller's (at: ms); take() answers the period's {n: how many, gapMaxMs: the longest wait from one that was vibrating
+ *  to the next one} and starts the next period (a wait that spans two periods counts in the second). */
+export function rumbleMeter() {
+  let n = 0, gapMax = 0, lastAt = null, on = false;
+  return {
+    add(h, at) { n++; if (on && lastAt !== null) gapMax = Math.max(gapMax, at - lastAt); lastAt = at; on = !!(h.l || h.r); },
+    take() { const o = { n, gapMaxMs: Math.round(gapMax) }; n = 0; gapMax = 0; return o; },
+  };
+}
+const hexOf = (b) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+
 // Typed text (the phone's keyboard) goes as key presses on a US layout: [virtual key, with Shift].
 const SHIFTED = { '!': 0x31, '@': 0x32, '#': 0x33, '$': 0x34, '%': 0x35, '^': 0x36, '&': 0x37, '*': 0x38, '(': 0x39, ')': 0x30, '_': 0xbd, '+': 0xbb, '{': 0xdb, '}': 0xdd, '|': 0xdc, ':': 0xba, '"': 0xde, '<': 0xbc, '>': 0xbe, '?': 0xbf, '~': 0xc0 };
 const PLAIN = { ' ': 0x20, '\t': 0x09, '\n': 0x0d, '\r': 0x0d, '-': 0xbd, '=': 0xbb, '[': 0xdb, ']': 0xdd, '\\': 0xdc, ';': 0xba, "'": 0xde, ',': 0xbc, '.': 0xbe, '/': 0xbf, '`': 0xc0 };
@@ -110,9 +152,24 @@ export function gfnSocket({ kbps = 12000 } = {}) {
   let pc = null, input = null, closed = false, version = 2, since = performance.now(), seq = 0, toldVideo = false, toldAudio = false, beat = null, guideUntil = 0, lastPad = null;
   const sig = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/gfn/signal?${new URLSearchParams({ kbps: String(kbps) })}`);
   const tell = (o) => { if (sig.readyState === 1) sig.send(JSON.stringify(o)); };
+  // Vibration (see hapticsPacket): asked for once the rig has said its version. Messages on the input channel that are
+  // neither that nor vibration go to the session's log, the first 20 (their first 64 bytes), so a session shows what came.
+  // (Each kind-1 message is held 1 s unless a newer one comes: `rumbles` measures how often the rig renews one, for its log.)
+  let versionSeen = false, rumbleOff = null, odd = 0;
+  const rumbles = rumbleMeter();
+  const hapticsOn = () => { if (versionSeen && input && input.readyState === 'open') { try { input.send(hapticsPacket(version, (performance.now() - since) * 1000)); } catch {} } };
+  const padCame = (e) => { if (e.gamepad && e.gamepad.vibrationActuator) hapticsOn(); };
+  if (typeof addEventListener === 'function') addEventListener('gamepadconnected', padCame);
+  const fromInput = (b) => {
+    if (b.length >= 4 && (b[0] | (b[1] << 8)) === 526) { version = b[2] | (b[3] << 8); since = performance.now(); versionSeen = true; hapticsOn(); return; }
+    const h = hapticsReport(b);
+    if (h) { rumbles.add(h, performance.now()); clearTimeout(rumbleOff); ev({ t: 'rumble', l: h.l, r: h.r }); if (h.l || h.r) rumbleOff = setTimeout(() => ev({ t: 'rumble', l: 0, r: 0 }), h.ms); }
+    else if (h === null && odd < 20) { odd++; tell({ t: 'input', n: b.length, hex: hexOf(b.subarray(0, 64)) }); }
+  };
   const close = (code = 1000) => {
     if (closed) return; closed = true; t.readyState = 3;
-    clearInterval(beat);
+    clearInterval(beat); clearTimeout(rumbleOff);
+    if (typeof removeEventListener === 'function') removeEventListener('gamepadconnected', padCame);
     try { sig.close(); } catch {} try { pc && pc.close(); } catch {}
     t.onclose && t.onclose({ code });
   };
@@ -142,8 +199,9 @@ export function gfnSocket({ kbps = 12000 } = {}) {
     pc = new RTCPeerConnection({ encodedInsertableStreams: true, bundlePolicy: 'max-bundle' });
     input = pc.createDataChannel('input_channel_v1', { ordered: true });
     input.binaryType = 'arraybuffer';
-    // The rig says which version of the input protocol it speaks (0x020e, then the version); it isn't answered.
-    input.onmessage = (e) => { const b = new Uint8Array(e.data); if (b.length >= 4 && (b[0] | (b[1] << 8)) === 526) { version = b[2] | (b[3] << 8); since = performance.now(); } };
+    // The rig says which version of the input protocol it speaks (0x020e, then the version); it isn't answered. Then
+    // vibration comes this way (fromInput).
+    input.onmessage = (e) => { if (e.data instanceof ArrayBuffer) fromInput(new Uint8Array(e.data)); };
     input.onopen = () => { clearInterval(beat); beat = setInterval(() => { if (input.readyState === 'open') { try { input.send(new Uint8Array([2, 0, 0, 0]).buffer); } catch {} } }, 1000); };
     pc.createDataChannel('input_channel_partially_reliable', { ordered: false, maxPacketLifeTime: 300 });
     pc.createDataChannel('stats_channel', { ordered: false, maxRetransmits: 0 });
@@ -177,8 +235,8 @@ export function gfnSocket({ kbps = 12000 } = {}) {
       // it: the report goes over the signalling socket, with the connection's own figures added, into the session's log,
       // as every other game's does (so a game played this way can be compared with one played through the server).
       // The round trip to the rig is this route's one leg: it goes in the delay figures as `directRttMs` (the server works
-      // the route delay out of it as it does every other service's).
-      else if (m.cmd === 'stats' && m.s) { t.net(true).then((net) => tell({ t: 'stats', s: { ...m.s, direct: net || {}, ...(m.s.delay ? { delay: { ...m.s.delay, directRttMs: net ? net.rttMs : null } } : {}) } })).catch(() => tell({ t: 'stats', s: m.s })); }
+      // the route delay out of it as it does every other service's). The period's vibration figures go with it (`rumble`).
+      else if (m.cmd === 'stats' && m.s) { const s = { ...m.s, rumble: rumbles.take() }; t.net(true).then((net) => tell({ t: 'stats', s: { ...s, direct: net || {}, ...(s.delay ? { delay: { ...s.delay, directRttMs: net ? net.rttMs : null } } : {}) } })).catch(() => tell({ t: 'stats', s })); }
       else if (m.cmd === 'stop' || m.cmd === 'quit') { fetch('/api/gfn/session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {}); close(1000); }
       return;
     }

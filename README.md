@@ -42,6 +42,8 @@ A rear screen, tablet or laptop signed in as the same person can follow the main
 
 Details: [Phones and screens](docs/phones-and-screens.md).
 
+The rear screen has no address bar: see [Opening TesFlix on the rear screen](docs/phones-and-screens.md#opening-tesflix-on-the-rear-screen).
+
 ## How it works
 
 The Tesla browser pauses `<video>` outside Park. TesFlix draws to a canvas: the server sends H.264/AAC in fragmented MP4, and the vehicle decodes it with WebCodecs.
