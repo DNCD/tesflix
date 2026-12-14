@@ -1511,6 +1511,8 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 .pm-fill { fill: rgba(255,255,255,0); transition: fill .08s, transform .08s; }
 /* pressed, by a finger or the paired controller: near-solid white on a dark keyline, its symbol dark */
 .pm-fill.on { fill: rgba(255,255,255,.8); transform: translateY(var(--dip)); filter: var(--key); }
+/* the DualSense's touchpad is a large area: a faint press, so a click doesn't flash a white panel over the game */
+.pm-fill.on[data-f="touchpad"] { fill: rgba(255,255,255,.28); filter: none; }
 .pm-band.on { filter: var(--key); }
 .pm-sym { fill: none; stroke: rgba(255,255,255,.92); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .pm-sym.on { stroke: #050506; stroke-width: 2.2; transform: translateY(var(--dip)); }

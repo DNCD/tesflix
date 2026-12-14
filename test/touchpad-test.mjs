@@ -5,7 +5,7 @@
 // fills, and the drawings (one symbol path per face button, drawing the same strokes; the outlines shown only while
 // pressed; a DualSense trigger's band above its bumper).
 // Usage: node test/touchpad-test.mjs   (part of npm test)
-import { combine, litBits, partsOf, gaugeOf, drawingOf, DEAD } from '../public/touchpad.js';
+import { combine, litBits, partsOf, gaugeOf, drawingOf, sticksOf, DEAD } from '../public/touchpad.js';
 import { padShown, pickPad } from '../public/game.js';
 
 let failed = 0;
@@ -76,6 +76,53 @@ for (const kind of ['ps', 'xbox']) {
   ok(band.length > 20 && band.every(([x, y]) => y < topAt(l1, x)), 'DualSense: the L2 band runs along its bumper\'s top edge, clear of it');
   ok(['up', 'down', 'left', 'right'].every((d) => new RegExp(`class="pm-part pm-arm" data-b="${d}"`).test(xb)), 'Xbox: each d-pad arm has an outline to light');
   ok(!/pm-band/.test(xb) && /class="pm-part" data-b="l2"/.test(xb), 'Xbox: its triggers light as they are drawn (no band)');
+}
+
+// ---- the sticks: the plain arithmetic draws what projecting each point and sorting them for a hull draws ----
+{
+  const MODELS = { ps: (await import('../public/touchpad-model.js')).default, xbox: (await import('../public/touchpad-model-xbox.js')).default };
+  const MAX_TILT = 26 * Math.PI / 180;
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const add = (...vs) => [0, 1, 2].map((i) => vs.reduce((s, v) => s + v[i], 0)), mul = (v, k) => v.map((x) => x * k);
+  const hull = (pts) => {
+    pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], hi = [];
+    for (const p of pts) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (hi.length > 1 && cr(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+    return lo.slice(0, -1).concat(hi.slice(0, -1));
+  };
+  const poly = (pts) => 'M' + pts.map((p) => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
+  // The stick as it was first drawn: each point through the camera on its own, every ring of a lathe into one sorted hull.
+  const reference = (kind, k, nx, ny, dip) => {
+    const { C0, right, up, front, pitch, yaw, fov, dist, W, H } = MODELS[kind].cam, S = MODELS[kind].sticks[k];
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw), F = 1 / Math.tan(fov / 2);
+    const project = (p) => {
+      const d = [p[0] - C0[0], p[1] - C0[1], p[2] - C0[2]];
+      let x = dot(d, right), y = dot(d, up), z = dot(d, front);
+      [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+      const depth = dist - (y * sp + z * cp);
+      return [(x * F / depth + 1) * W / 2, (-(y * cp - z * sp) * F / depth + 1) * H / 2];
+    };
+    const m = Math.hypot(nx, ny), th = Math.min(1, m) * MAX_TILT;
+    const t = m < 1e-6 ? right : add(mul(right, nx / m), mul(front, ny / m));
+    const a = add(mul(t, Math.sin(th)), mul(up, Math.cos(th))), u = add(mul(t, Math.cos(th)), mul(up, -Math.sin(th)));
+    const v = [up[1] * t[2] - up[2] * t[1], up[2] * t[0] - up[0] * t[2], up[0] * t[1] - up[1] * t[0]];
+    const ring = (h, r, n) => Array.from({ length: n }, (_, i) => { const g = i / n * Math.PI * 2; return project(add(S.pivot, mul(a, h), mul(u, Math.cos(g) * r), mul(v, Math.sin(g) * r))); });
+    const lathe = (rings, dd) => poly(hull(rings.flatMap(([h, r]) => ring(h - dd, r, 36))));
+    return { boot: S.boot.length ? lathe(S.boot, 0) : '', stem: S.stem.length ? lathe(S.stem, dip) : '', cap: lathe(S.cap, dip), rim: poly(ring(S.rim[0] - dip, S.rim[1], 40)), dish: poly(ring(S.dish[0] - dip, S.dish[1], 32)) };
+  };
+  let n = 0, same = 0;
+  const at = [[0, 0], [1, 0], [0, -1], [-0.7, 0.7], [0.003, -0.002], [0.31, 0.82], [-1.2, -0.4]];
+  for (let i = 0; i < 60; i++) at.push([Math.sin(i * 2.4) * (i % 7) / 6, Math.cos(i * 1.7) * (i % 5) / 4]);
+  for (const kind of ['ps', 'xbox']) {
+    const sticks = sticksOf(kind);
+    for (const k of ['l', 'r']) for (const [j, [nx, ny]] of at.entries()) {
+      const dip = j % 3 ? 0 : MODELS[kind].sticks[k].reach * 0.06, want = reference(kind, k, nx, ny, dip), got = sticks[k](nx, ny, dip);
+      for (const p of Object.keys(want)) { n++; if (want[p] === got[p]) same++; }
+    }
+    ok(sticks.l.reach > 0 && sticks.r.reach > 0, `${kind}: how far a stick moves on the drawing for a full push (${sticks.l.reach.toFixed(0)} units)`);
+  }
+  ok(same === n, `the sticks' outlines, worked out the quick way, are the same path data, character for character (${same} of ${n})`);
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');

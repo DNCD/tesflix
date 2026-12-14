@@ -89,6 +89,16 @@ export function hapticsReport(data) {
   }
   return out;
 }
+/** How the rig sends vibration, for the session's log: add(h, at) for each message hapticsReport read as the first
+ *  controller's (at: ms); take() answers the period's {n: how many, gapMaxMs: the longest wait from one that was vibrating
+ *  to the next one} and starts the next period (a wait that spans two periods counts in the second). */
+export function rumbleMeter() {
+  let n = 0, gapMax = 0, lastAt = null, on = false;
+  return {
+    add(h, at) { n++; if (on && lastAt !== null) gapMax = Math.max(gapMax, at - lastAt); lastAt = at; on = !!(h.l || h.r); },
+    take() { const o = { n, gapMaxMs: Math.round(gapMax) }; n = 0; gapMax = 0; return o; },
+  };
+}
 const hexOf = (b) => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 
 // Typed text (the phone's keyboard) goes as key presses on a US layout: [virtual key, with Shift].
@@ -144,14 +154,16 @@ export function gfnSocket({ kbps = 12000 } = {}) {
   const tell = (o) => { if (sig.readyState === 1) sig.send(JSON.stringify(o)); };
   // Vibration (see hapticsPacket): asked for once the rig has said its version. Messages on the input channel that are
   // neither that nor vibration go to the session's log, the first 20 (their first 64 bytes), so a session shows what came.
+  // (Each kind-1 message is held 1 s unless a newer one comes: `rumbles` measures how often the rig renews one, for its log.)
   let versionSeen = false, rumbleOff = null, odd = 0;
+  const rumbles = rumbleMeter();
   const hapticsOn = () => { if (versionSeen && input && input.readyState === 'open') { try { input.send(hapticsPacket(version, (performance.now() - since) * 1000)); } catch {} } };
   const padCame = (e) => { if (e.gamepad && e.gamepad.vibrationActuator) hapticsOn(); };
   if (typeof addEventListener === 'function') addEventListener('gamepadconnected', padCame);
   const fromInput = (b) => {
     if (b.length >= 4 && (b[0] | (b[1] << 8)) === 526) { version = b[2] | (b[3] << 8); since = performance.now(); versionSeen = true; hapticsOn(); return; }
     const h = hapticsReport(b);
-    if (h) { clearTimeout(rumbleOff); ev({ t: 'rumble', l: h.l, r: h.r }); if (h.l || h.r) rumbleOff = setTimeout(() => ev({ t: 'rumble', l: 0, r: 0 }), h.ms); }
+    if (h) { rumbles.add(h, performance.now()); clearTimeout(rumbleOff); ev({ t: 'rumble', l: h.l, r: h.r }); if (h.l || h.r) rumbleOff = setTimeout(() => ev({ t: 'rumble', l: 0, r: 0 }), h.ms); }
     else if (h === null && odd < 20) { odd++; tell({ t: 'input', n: b.length, hex: hexOf(b.subarray(0, 64)) }); }
   };
   const close = (code = 1000) => {
@@ -223,8 +235,8 @@ export function gfnSocket({ kbps = 12000 } = {}) {
       // it: the report goes over the signalling socket, with the connection's own figures added, into the session's log,
       // as every other game's does (so a game played this way can be compared with one played through the server).
       // The round trip to the rig is this route's one leg: it goes in the delay figures as `directRttMs` (the server works
-      // the route delay out of it as it does every other service's).
-      else if (m.cmd === 'stats' && m.s) { t.net(true).then((net) => tell({ t: 'stats', s: { ...m.s, direct: net || {}, ...(m.s.delay ? { delay: { ...m.s.delay, directRttMs: net ? net.rttMs : null } } : {}) } })).catch(() => tell({ t: 'stats', s: m.s })); }
+      // the route delay out of it as it does every other service's). The period's vibration figures go with it (`rumble`).
+      else if (m.cmd === 'stats' && m.s) { const s = { ...m.s, rumble: rumbles.take() }; t.net(true).then((net) => tell({ t: 'stats', s: { ...s, direct: net || {}, ...(s.delay ? { delay: { ...s.delay, directRttMs: net ? net.rttMs : null } } : {}) } })).catch(() => tell({ t: 'stats', s })); }
       else if (m.cmd === 'stop' || m.cmd === 'quit') { fetch('/api/gfn/session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {}); close(1000); }
       return;
     }

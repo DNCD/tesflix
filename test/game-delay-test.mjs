@@ -11,7 +11,7 @@ process.env.CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-delay-')
 const { pct, delayMeter } = await import('../public/game-delay.js');
 const telemetry = await import('../lib/games/telemetry.js');
 const { relayToCar, backlogMs, svcFigures } = await import('../lib/games/relay.js');
-const { netFigures } = await import('../public/gfn-stream.js');
+const { netFigures, rumbleMeter } = await import('../public/gfn-stream.js');
 const { svcFromStats, depacketizer } = await import('../lib/games/tc-xcloud.mjs');
 
 let failed = 0;
@@ -72,6 +72,34 @@ ok(pct([], 0.5) === null && pct([3, 1, 2], 0.5) === 2 && pct([1, 2, 3, 4], 0.5) 
   ok(sum && sum.routeMedMs === 18 && sum.routeP95Ms === 30 && sum.routeOf === 'direct' && sum.directRttMedMs === 30 && sum.drawMedMs === 3 && sum.fpsMed === 58, `the session list sums the delay up: ${JSON.stringify(sum && { routeMedMs: sum.routeMedMs, routeP95Ms: sum.routeP95Ms, routeOf: sum.routeOf, fpsMed: sum.fpsMed })}`);
   const xs = telemetry.list().find(s => s.file === x.name);
   ok(xs && xs.svcRttMedMs === 12 && xs.pageRttMedMs === 20 && xs.directRttMedMs === null, 'and keeps each leg apart');
+}
+
+// ---- GeForce NOW's vibration, measured for the session's log (gfn-stream.js rumbleMeter) ----
+{
+  const m = rumbleMeter();
+  m.add({ l: 255, r: 0 }, 0); m.add({ l: 255, r: 0 }, 900); m.add({ l: 0, r: 0 }, 950); m.add({ l: 10, r: 0 }, 5000);
+  const a = m.take();
+  ok(a.n === 4 && a.gapMaxMs === 900, `rumble: messages counted; the longest wait is from one vibrating to the next (not from a stop): ${JSON.stringify(a)}`);
+  const b = m.take();
+  ok(b.n === 0 && b.gapMaxMs === 0, 'rumble: the next period starts empty');
+  m.add({ l: 0, r: 7 }, 6000);
+  m.take();
+  m.add({ l: 0, r: 0 }, 6400.4);
+  ok(m.take().gapMaxMs === 400, 'rumble: a wait across two periods counts in the second, in whole ms');
+  const c = telemetry.carRumble({ n: '3', gapMaxMs: 1200, extra: 1 });
+  ok(c.n === null && c.gapMaxMs === 1200 && Object.keys(c).length === 2, `rumble: what the page says is kept as numbers only, these names only: ${JSON.stringify(c)}`);
+  const tel = telemetry.startSession({ kind: 'gfn' });
+  tel.car({ rumble: { n: 12, gapMaxMs: 980, note: 'x' } });
+  await wait(950);
+  tel.car({ rumble: { n: 3, gapMaxMs: 1500 } });
+  await wait(950);
+  tel.car({ rumble: 'many' });
+  tel.end({});
+  await wait(100);
+  const ls = lines(tel.name).filter(l => l.t === 'car');
+  ok(ls.length === 3 && ls[0].rumble.n === 12 && !('note' in ls[0].rumble) && ls[1].rumble.gapMaxMs === 1500 && !('rumble' in ls[2]), 'rumble: in the session’s log, rebuilt by the server');
+  const sum = telemetry.list().find(s => s.file === tel.name);
+  ok(sum && sum.rumbleN === 15 && sum.rumbleGapMaxMs === 1500, `rumble: the session list adds them up: ${JSON.stringify(sum && { n: sum.rumbleN, gap: sum.rumbleGapMaxMs })}`);
 }
 
 // ---- the server's leg and backlog (relay.js) ----
@@ -255,6 +283,16 @@ ok(JSON.stringify(svcFigures({ t: 'svc', rttMs: 3.14159, lostPct: 0.5, host: '19
     for (let i = 0; i < 25; i++) msg(Buffer.concat([Buffer.from([0x99, i]), Buffer.alloc(100, 0xab)]));
     const logged = toServer.filter(m => m.t === 'input');
     ok(logged.length === 20 && logged[0].n === 102 && logged[0].hex.length === 128 && logged[0].hex.startsWith('9900ab') && logged[19].hex.startsWith('9913'), `gfn: the first 20 messages not understood go to the session’s log, 64 bytes each (${logged.length})`);
+    // The period's vibration goes in the page's two-second report: three read (one waited on while vibrating), none of the rest.
+    msg(Buffer.concat([u16(267), u16(1, 6), u16(0, 65535, 0)]));
+    msg(Buffer.concat([u16(267), u16(1, 6), u16(0, 0, 0)]));
+    s.send(JSON.stringify({ cmd: 'stats', s: { delay: { drawMedMs: 2 } } }));
+    await wait(10);
+    const st = toServer.filter(m => m.t === 'stats').pop();
+    ok(st && st.s.rumble.n === 3 && st.s.rumble.gapMaxMs >= 70 && st.s.delay.drawMedMs === 2, `gfn: the period’s vibration figures go with the report (${JSON.stringify(st && st.s.rumble)})`);
+    s.send(JSON.stringify({ cmd: 'stats', s: {} }));
+    await wait(10);
+    ok(toServer.filter(m => m.t === 'stats').pop().s.rumble.n === 0, 'gfn: …counted afresh each period');
     (listeners.gamepadconnected || []).forEach(f => f({ gamepad: { vibrationActuator: {} } }));
     (listeners.gamepadconnected || []).forEach(f => f({ gamepad: { vibrationActuator: null } }));
     ok(input.sent.length === 2, 'gfn: asked again when a controller that can vibrate connects (not for one that can’t)');

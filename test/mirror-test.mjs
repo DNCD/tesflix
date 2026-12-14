@@ -201,6 +201,58 @@ ok(rumbles(carWs).length === 5 && rumbles(carWs)[4].l === 100, 'rumble: the rear
 const gone = rumbles(player2).length;
 carWs.send(R2);
 ok(rumbles(carWs).length === 6 && rumbles(carWs)[5].l === 200 && rumbles(player2).length === gone, 'rumble: …and gets what follows');
+const G = mirror._games.get(GCAR);
+ok(G.padFrom === 'front' && G.padBy === null, 'the rear screen that had the game gone: the game is the front’s again');
+const sentBefore = toGame.length;
+carWs.emit('message', pad(0), true);
+ok(toGame.length === sentBefore + 1 && toGame.at(-1).readUInt32LE(1) === 0, '…so its idle state gets through (nothing the rear held stays held)');
+
+// The rear screen's level dropping below Control while it has the game: the game and its rumble go back to the front at once.
+{
+  const req = () => Object.assign(new EventEmitter(), { headers: {}, socket: {} });
+  const res = () => { const r = {}; r.status = () => r; r.set = () => r; r.flushHeaders = () => {}; r.write = () => true; r.json = () => r; r.end = () => {}; return r; };
+  const open = (id, info) => { const q = req(); remote.screenStream(q, res(), id, info); return q; };
+  remote.claimCar(REAR, who.OWNER);
+  const fq = open(GCAR, { ip: '10.9.9.1', screen: 'f' }), rq = open(REAR, { ip: '10.9.9.1', screen: 'r', rear: true });
+  remote.setState(REAR, { view: 'browse' });
+  remote.setState(GCAR, { view: 'game', kind: 'ps', title: 'A game' });
+  remote.askToFollow(REAR, GCAR, '10.9.9.1');
+  remote.answerAsk(GCAR, REAR, true);
+  remote.setFollowerLevel(GCAR, REAR, 'control');
+  const p3 = fakeWs();
+  mirror.watchGame(GCAR, p3, () => remote.leadOf(REAR) === GCAR && remote.levelOf(GCAR, REAR) !== 'watch'); // (as server.js asks)
+  ok(remote.leadOf(REAR) === GCAR && remote.levelOf(GCAR, REAR) === 'control', '(a rear screen following the game, at Control)');
+  carWs.send(R1);
+  p3.emit('message', pad(2), true);
+  ok(G.padFrom === 'rear' && G.padBy === p3 && rumbles(p3).length === 1 && rumbles(p3)[0].l === 100, 'level: at Control it takes the game, and its rumble');
+  const front0 = rumbles(carWs).length, sent0 = toGame.length;
+  remote.setFollowerLevel(GCAR, REAR, 'control');
+  ok(G.padBy === p3 && rumbles(p3).length === 1, 'level: set again to Control: it keeps the game');
+  remote.setFollowerLevel(GCAR, REAR, 'watch');
+  ok(G.padFrom === 'front' && G.padBy === null, 'level: dropped to Watch: the game is the front’s at once (before the rear sends anything)');
+  ok(rumbles(p3).length === 2 && rumbles(p3)[1].l === 0 && rumbles(p3)[1].r === 0, 'level: …the rear’s controller stops');
+  ok(rumbles(carWs).length === front0 + 1 && rumbles(carWs).at(-1).l === 100, 'level: …and the front’s carries the rumble on');
+  carWs.send(R2);
+  ok(rumbles(carWs).at(-1).l === 200 && rumbles(p3).length === 2, 'level: what follows goes to the front only');
+  p3.emit('message', pad(2), true);
+  ok(toGame.length === sent0 && G.padFrom === 'front', 'level: the rear’s controller no longer reaches the game');
+  carWs.emit('message', pad(0), true);
+  ok(toGame.length === sent0 + 1, 'level: the front’s idle state gets through');
+  // However it comes to lose it (here, without a level change heard): seen at its next message.
+  let may = true;
+  const p4 = fakeWs();
+  mirror.watchGame(GCAR, p4, () => may);
+  carWs.send(R1);
+  p4.emit('message', pad(1), true);
+  ok(G.padBy === p4 && rumbles(p4).at(-1).l === 100, 'a watcher that may play takes the game');
+  may = false;
+  const front1 = rumbles(carWs).length;
+  p4.emit('message', pad(1), true);
+  ok(G.padFrom === 'front' && G.padBy === null && rumbles(p4).at(-1).l === 0 && rumbles(carWs).length === front1 + 1 && rumbles(carWs).at(-1).l === 100, '…and gives it back, with its rumble, the moment it may not');
+  carWs.send('{"t":"rumble","l":0,"r":0}');
+  p3.close(1000); p4.close(1000);
+  fq.emit('close'); rq.emit('close');
+}
 
 carWs.send(JSON.stringify({ t: 'quit', error: false }));
 ok(JSON.parse(watcher.got[watcher.got.length - 1]).t === 'quit', 'the game ending is passed on');
