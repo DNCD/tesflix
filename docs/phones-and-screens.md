@@ -19,3 +19,19 @@ Made for a vehicle full of people: parents up front with the speakers and the sa
   - **Control:** also play, pause, seek and stop what the main screen plays, and play its game with a controller in the back.
   - **Choose:** also pick what plays for everyone, films, music or a game, or add a video to Up Next.
 - Netflix, Spotify and the other services played on the server can be picked for everyone too. A GeForce NOW game shows only on the screen playing it.
+
+## Opening TesFlix on the rear screen
+
+The rear screen has no address bar, so you reach your TesFlix address through the YouTube app.
+
+1. In the YouTube app, search for "Google.com link in description".
+2. Open a video that has a link to Google in its description.
+3. Expand the description and tap the link.
+4. Search Google for "GitHub" and open github.com.
+5. Search GitHub for "tesflix" and open the TesFlix repository.
+6. Tap the link beside its description: tesflix.github.io.
+7. Type your TesFlix address and tap the link that appears.
+
+The page remembers your last few addresses, so next time you only tap one.
+
+To sign in, the rear screen shows a code and a screen that is already signed in asks to approve it.
