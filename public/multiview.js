@@ -439,7 +439,8 @@ function place() {
 const pct = (v, of) => `${(v / of) * 100}%`;
 // The player's own buttons a small tile keeps clear of in the full screen layout, in sheet px, each with its air: the close
 // button and the layout pill as the page has them now, the large tile's speaker where its own tile has it (the large one
-// fills the sheet), and the corner its controls take (mvview.js CORNER: kept whether or not they show, so not measured).
+// fills the sheet), the corner its controls take (mvview.js CORNER: kept whether or not they show, so not measured), and
+// the volume slider at the left edge.
 // What can't be measured (the page not laid out yet) is mvview.js KEEP's.
 function keepNow() {
   const sc = $('screen'), r = sc && sc.getBoundingClientRect(), f = r && r.width ? contain(r.width, r.height) : null;
@@ -450,7 +451,9 @@ function keepNow() {
   const L = largeNow(), layer = $('mv-layer'), tile = L != null && layer && layer.querySelector(`[data-slot="${L}"]`), spk = tile && tile.querySelector('.mv-spk');
   let s = null;
   if (spk) { const a = spk.getBoundingClientRect(), b = tile.getBoundingClientRect(); if (a.width && b.width) s = box(W * f.k - (b.right - a.left), a.top - b.top, a.width, a.height); }
-  return [seen($('p-back')) || KEEP[0], s || KEEP[1], seen($('mv-pill')) || KEEP[2], { x: 0, y: H - CORNER.h / f.k, w: CORNER.w / f.k, h: CORNER.h / f.k }];
+  // (The volume slider whether or not it shows: hidden, it keeps its place, so it is measured all the same (style.css). A
+  // phone has none, and nothing is kept for it.)
+  return [seen($('p-back')) || KEEP[0], s || KEEP[1], seen($('mv-pill')) || KEEP[2], { x: 0, y: H - CORNER.h / f.k, w: CORNER.w / f.k, h: CORNER.h / f.k }, seen($('p-vol'))].filter(Boolean);
 }
 // A tile's speaker that would sit under the layout pill (at the screen's right edge) moves to the pill's left.
 function clearPill(layer) {
@@ -482,6 +485,7 @@ function renderLayer() {
   ensureDom();
   place();
   const layer = $('mv-layer'), rects = V.p.shown, seen = new Set();
+  let heardSel = false; // (the tile chosen is the one heard: the volume slider shows with its controls, style.css)
   rects.forEach((r, i) => {
     const t = tileOf(r.slot);
     if (!t) return;
@@ -490,6 +494,7 @@ function renderLayer() {
     if (!el) { el = document.createElement('div'); el.className = 'mv-tile'; el.dataset.slot = String(r.slot); layer.append(el); }
     Object.assign(el.style, { left: pct(r.x, W), top: pct(r.y, H), width: pct(r.w, W), height: pct(r.h, H), zIndex: String(i + 1) });
     el.classList.toggle('sel', V.sel === r.slot);
+    if (V.sel === r.slot) heardSel = V.p.heard === r.slot;
     el.classList.toggle('small', !r.big && V.shape !== 'grid');
     const sig = JSON.stringify([t.title, t.status, t.message, t.live, t.duration > 0, Math.round(t.duration), seekable(t), playingOf(t), V.p.heard === r.slot, V.shape, r.big]);
     if (el.dataset.sig !== sig && !(V.scrub && V.scrub.slot === r.slot)) { // (not under a finger on its time bar: drawn when it is let go)
@@ -499,6 +504,7 @@ function renderLayer() {
     }
   });
   for (const el of [...layer.children]) if (!seen.has(el.dataset.slot)) el.remove();
+  $('player').classList.toggle('mv-sel-heard', heardSel);
   if (V.scrub && !V.scrub.bar.isConnected) { V.scrub = null; showControls(); } // (its tile went while its time bar was held: let go, nothing sent)
   clearPill(layer);
   const pill = $('mv-pill');

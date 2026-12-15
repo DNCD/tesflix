@@ -3,7 +3,7 @@
 // Apple TV's pages (netflix.js, web.js, appletv.js): their own page, and a sign-in step TesFlix's
 // own form can't show (signin-form.js).
 /** attach({pic, type, url, taps, sound, onFirst, onClose, onPage}) → {send, close}. `pic` a canvas, `type` a text input (or null), `taps` for a phone, `sound` to hear it too. */
-import { audioContext } from './player.js';
+import { audioContext, audioOut } from './player.js';
 import { boxOf } from './signin-form.js';
 // When there is sound the picture is held back by as long as the sound takes to be heard (see hold() below), so the two meet.
 export function attach({ pic, type, url, taps, sound, fill, onFirst, onClose, onPage, onMessage }) {
@@ -105,7 +105,7 @@ function soundPlayer() {
         // and a touch slower when less (the server's clock and this one never quite agree), so
         // it neither falls behind the picture nor runs dry.
         const rate = Math.max(0.94, Math.min(1.12, 1 + (next - now - 0.1)));
-        const src = ac.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(ac.destination); src.start(next);
+        const src = ac.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(audioOut()); src.start(next);
         lead += (next - now - lead) * 0.05; // (how far ahead the sound is queued, smoothed)
         next += buf.duration / rate; heard = performance.now();
       } catch {}

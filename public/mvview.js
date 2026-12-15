@@ -17,9 +17,10 @@ export const AIR = 8;            // CSS px kept between a small tile and a butto
 // 58 high, 8 between, a time bar 50 high and at most 400 wide), with air, in CSS px: kept clear whether or not they show.
 export const CORNER = { w: 420, h: 136 };
 // The player's own buttons a small tile keeps clear of in the full screen layout, in sheet px, as a 1920×1080 screen has
-// them (style.css): the close button, the large tile's speaker, the layout pill, the large tile's controls' corner. Each
-// with its air. The view measures them on the page (public/multiview.js keepNow); these are for when it can't.
-export const KEEP = [{ x: 28, y: 22, w: 76, h: 76 }, { x: 1854, y: 2, w: 64, h: 64 }, { x: 1814, y: 414, w: 78, h: 252 }, { x: 0, y: 1080 - CORNER.h, w: CORNER.w, h: CORNER.h }];
+// them (style.css): the close button, the large tile's speaker, the layout pill, the large tile's controls' corner, the
+// volume slider at the left edge. Each with its air. The view measures them on the page (public/multiview.js keepNow);
+// these are for when it can't.
+export const KEEP = [{ x: 28, y: 22, w: 76, h: 76 }, { x: 1854, y: 2, w: 64, h: 64 }, { x: 1814, y: 414, w: 78, h: 252 }, { x: 0, y: 1080 - CORNER.h, w: CORNER.w, h: CORNER.h }, { x: 28, y: 307, w: 100, h: 316 }];
 
 const CELLS = {
   side: { big: { x: 0, y: 0, w: 1280, h: 720 }, small: [{ x: 1280, y: 0, w: 640, h: 360 }, { x: 1280, y: 360, w: 640, h: 360 }, { x: 1280, y: 720, w: 640, h: 360 }] },

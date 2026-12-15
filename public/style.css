@@ -2063,6 +2063,26 @@ body.following .toast { z-index: 61; } /* (its messages over it: level with it, 
 .vvol .s-on, .vvol.off .s-off { display: block; }
 .vvol .s-off, .vvol.off .s-on { display: none; }
 .vvol.off .sun { color: var(--fg); }
+/* The main screen's: muted at the bottom, the sound as sent at the middle mark, boosted (blue) above it. */
+.vvol.boost::after { content: ''; position: absolute; z-index: 2; left: 22%; right: 22%; bottom: calc(50% - 1px); height: 2px; border-radius: 1px; background: rgba(255,255,255,.6); pointer-events: none; }
+.vvol.boost.reached::after { background: rgba(12,12,14,.28); } /* (on the fill: faint, the white turning blue marks the place already) */
+.vvol.boosted .vfill { background: linear-gradient(to top, var(--fg) var(--mark), var(--blue) var(--mark)); }
+.vvol.boost.drag::before { content: attr(data-pct); position: absolute; z-index: 3; top: 12px; left: 0; right: 0; text-align: center; font-size: 15px; font-weight: 600; color: var(--fg); pointer-events: none; }
+.vvol.boost.boosted.drag::before { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.55); } /* (readable over the blue as well as the glass) */
+/* Its speaker, drawn twice in the same place: light on the glass under the fill, dark inside the fill, which cuts it at its
+   own edge (one drawing turned from dark to light as the edge passed through it read wrongly). Muted, it is struck through
+   and a ghost of the fill keeps the level a tap on it brings back. (A following screen's keeps its one drawing.) */
+.vvol.boost .vfill { z-index: 1; overflow: hidden; }
+.vvol.boost > .sun { z-index: 0; color: var(--fg); }
+.vvol.boost .vfill .sun { color: #1C1C1E; }
+.vvol:not(.boost) .vfill .sun { display: none; }
+.vvol.boost.muted .s-on { display: none; }
+.vvol.boost.muted .s-off { display: block; }
+.vghost { display: none; position: absolute; z-index: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.16); pointer-events: none; }
+.vvol.boost.muted .vghost { display: block; }
+/* In a multi-view it shows only with the controls of the tile heard, that tile chosen (multiview.js renderLayer), and goes
+   while a tile is dragged. (Hidden, not gone: its place is measured for the tiles to keep clear of, multiview.js keepNow.) */
+#player.multi:not(.mv-sel-heard) #p-vol.boost, #player.multi:has(.mv-layer.dragging) #p-vol.boost { visibility: hidden; }
 /* The first time the sound is turned on: one line beside the slider, for a few seconds. */
 .f-hint { position: absolute; left: 136px; top: calc((100% - 150px) / 2); transform: translateY(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 22px 0 18px; border-radius: 27px; font: 600 17px var(--font); white-space: nowrap; pointer-events: none; }
 .f-hint[hidden] { display: none; }
@@ -3187,6 +3207,8 @@ body.flat .lk-card { backdrop-filter: none; -webkit-backdrop-filter: none; backg
   /* No brightness on a phone: it only laid black over the picture, and the phone has a brightness of its own. A level kept
      from before on this phone leaves nothing over the picture either. */
   .player .vbright:not(.vvol), .player .dim { display: none; }
+  /* Nor the main screen's volume and boost: a phone has keys of its own, and hears the sound as sent (playback.js setLift). */
+  #player .vvol.boost { display: none; }
   /* A following screen's sound: one button first in the tools (follow.js placeVol), filled while the sound is off. */
   .follow .p-tools .vvol { position: static; flex: none; width: 44px; height: 44px; margin: 0; border-radius: 22px; transform: none; display: grid; place-items: center; background: transparent; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
   .follow .p-tools .vvol[hidden], .follow .p-tools .vvol .vfill { display: none; }

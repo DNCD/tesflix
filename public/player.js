@@ -12,6 +12,7 @@
 
 import { Fmp4Demuxer } from './fmp4.js';
 import { keepAwake } from './awake.js';
+import { BOOST_MAX, boostIn } from './lift.js';
 
 const AHEAD_MAX = 60;      // stop reading the network this far ahead (s): a skip of 30 s lands inside what is held
 const BACK_KEEP = 25;      // …and this much of what has just played is kept, so a step back needs no reload (s)
@@ -36,10 +37,35 @@ const DRY_TRIES = 12;      // reconnects tried with nothing left to play, before
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-let sharedCtx = null, master = null, masterVol = 1;
+let sharedCtx = null, master = null, masterVol = 1, boost = 1, lift = null, routed = null;
 // This screen's own volume, under the vehicle's (the rear screen's volume buttons also change the front's).
 export function setMasterVolume(v) { masterVol = Math.max(0, Math.min(1, v)); if (master) master.gain.value = masterVol; }
+// Films are mixed far quieter than music: the boost lifts them (up to +12 dB), a limiter keeping loud moments clean.
+export { BOOST_MAX };
+export function setBoost(v) { boost = Math.max(1, Math.min(BOOST_MAX, Number(v) || 1)); if (master) route(); }
+const GLIDE = 0.01; // (the boost's time constant, s: a new level is all but reached in 30 ms, with no step to click)
+// At 1 the sound goes straight out, as it always has; music too, whatever the boost (lift.js boostIn). The path is plugged
+// again only when it changes (crossing 100 %, music starting, a video again), never on each step of a drag above 100 %.
+function route() {
+  const on = boostIn(boost, activePlayer) && typeof sharedCtx.createDynamicsCompressor === 'function';
+  if (on && !lift) {
+    lift = sharedCtx.createGain();
+    const limit = sharedCtx.createDynamicsCompressor();
+    // (Close under full scale: the compressor's own make-up gain stays about 1 dB.)
+    limit.threshold.value = -2; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.3;
+    lift.connect(limit); limit.connect(sharedCtx.destination);
+  }
+  const t = sharedCtx.currentTime;
+  if (on && !routed) { lift.gain.cancelScheduledValues(t); lift.gain.setValueAtTime(1, t); } // (plugged in at 1, as loud as straight out, then up)
+  if (on) lift.gain.setTargetAtTime(boost, t, GLIDE);
+  if (on === routed) return;
+  if (routed != null) master.disconnect();
+  master.connect(on ? lift : sharedCtx.destination);
+  routed = on;
+}
 let activePlayer = null;
+// The player being heard changes: music in place of a video takes the boost out of the path, and a video puts it back.
+function activate(p) { activePlayer = p; if (master) route(); }
 const playing = () => !!activePlayer && activePlayer.state === 'playing';
 export function audioContext() {
   if (!sharedCtx) {
@@ -48,7 +74,7 @@ export function audioContext() {
     catch { sharedCtx = new C({ latencyHint: 'playback' }); }
     master = sharedCtx.createGain();
     master.gain.value = masterVol;
-    master.connect(sharedCtx.destination);
+    route();
   }
   return sharedCtx;
 }
@@ -489,7 +515,7 @@ export class Player extends EventTarget {
     this.fpsN = 0; this.fpsS = 0; this.lastT = null;
     this.destroyed = false;
     if (audioLead == null) audioLead = pageSpeed().ms > SLOW_MS ? LEAD_SLOW : LEAD_MIN;
-    if (!this.standby) activePlayer = this;
+    if (!this.standby) activate(this);
     this._tick = this._tick.bind(this);
     this._lastTick = 0;
     requestAnimationFrame(this._rafLoop = () => { if (!this.destroyed) { this._tick(); requestAnimationFrame(this._rafLoop); } });
@@ -526,7 +552,7 @@ export class Player extends EventTarget {
     if (!this.eof || !this.hasAudio || this.hasVideo || !c || !c.started || c.rate !== 1 || c.before || this.state !== 'playing') return null;
     return c.anchorCtx + (this.lastA - c.anchorMedia);
   }
-  wake() { this.standby = false; if (this.clock) this.clock.held = false; if (!this.destroyed) activePlayer = this; }
+  wake() { this.standby = false; if (this.clock) this.clock.held = false; if (!this.destroyed) activate(this); }
   // Standing by and ready: start at `at` on the audio clock. False when it isn't ready.
   // A song from Spotify has nothing yet (its sound comes only as it plays, from the moment the
   // song before ends): it starts at `at` with the first sound to arrive (see _tick).
@@ -711,7 +737,7 @@ export class Player extends EventTarget {
     this.destroyed = true;
     keepAwake(this, false);
     clearTimeout(this.liveTimer);
-    if (activePlayer === this) activePlayer = null;
+    if (activePlayer === this) activate(null);
     clearInterval(this._timer);
     this._teardown();
     if (this.clock) this.clock.destroy();
