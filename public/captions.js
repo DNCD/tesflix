@@ -7,6 +7,19 @@ function parseTime(s) {
   return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
 }
 
+// The character references a cue may carry (the WebVTT set, and numbered ones), made into their characters after the tags
+// are gone; one pass, so "&amp;lt;" stays the text "&lt;". What is drawn is escaped again (html below), so nothing here can
+// become markup. A space that doesn't break is drawn as a plain space; the two direction marks draw nothing.
+const ENTITY = /&(amp|lt|gt|quot|apos|nbsp|lrm|rlm|#\d{1,7}|#x[0-9a-f]{1,6});/gi;
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', lrm: '', rlm: '' };
+function entity(all, name) {
+  const n = name.toLowerCase();
+  if (n in NAMED) return NAMED[n];
+  const code = n[1] === 'x' ? parseInt(n.slice(2), 16) : parseInt(n.slice(1), 10);
+  if (!(code > 31 && code <= 0x10FFFF) || (code >= 0xD800 && code <= 0xDFFF)) return '';
+  return code === 160 ? ' ' : String.fromCodePoint(code);
+}
+
 export function parseVtt(text) {
   const cues = [];
   const blocks = String(text).replace(/\r/g, '').split(/\n{2,}/);
@@ -19,7 +32,8 @@ export function parseVtt(text) {
     const body = lines.slice(i + 1).join('\n')
       .replace(/<(\/?)(i|b|u)>/g, '\u0001$1$2\u0002')   // keep simple styling
       .replace(/<[^>]+>/g, '')                          // drop voice/class/timestamp tags
-      .replace(/\{\\[^}]*\}/g, '');                      // leftover ASS overrides
+      .replace(/\{\\[^}]*\}/g, '')                       // leftover ASS overrides
+      .replace(ENTITY, entity);                          // WebVTT's own escapes: YouTube writes &nbsp; and &amp; into its cues (seen as "expectancy&nbsp;", 2026-12-15)
     if (Number.isFinite(start) && Number.isFinite(end) && body.trim()) cues.push({ start, end, text: body.trim() });
   }
   return cues.sort((x, y) => x.start - y.start);

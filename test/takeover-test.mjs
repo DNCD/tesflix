@@ -389,6 +389,52 @@ play(TESLA, 'test', 'Test stream');
 ok(players.isOne('test') && err(() => players.claim(OWNER, LAPTOP, 'test')).inUse.svc === 'Test stream' && players.claim(OWNER, LAPTOP, 'netflix').ok, '…until it stands in (TEST_SOURCE): then it is treated exactly as one (asked about itself, never about another)');
 players.setStandIn(false);
 
+// ---- A multi-view's tiles (lib/multiview.js): each service a tile plays is held by the view's screen ---------------------
+// The view is stood in for: which services the view on a screen has in a tile, as lib/multiview.js says them.
+{
+  reset();
+  const inView = new Map(), lostSeen = [];
+  players.setTiles({ has: (car, sk) => !!inView.get(car) && inView.get(car).has(sk), lost: (uid, sk, car, say) => { lostSeen.push({ uid, sk, car, say }); inView.get(car).delete(sk); } });
+  ok(players.claim(OWNER, TESLA, 'netflix', { title: 'Sintel' }).ok, 'the Tesla plays Netflix on its own');
+  play(TESLA, 'netflix', 'Sintel');
+  const n0 = players.holding('owner', 'netflix').n;
+  inView.set(TESLA, new Set(['netflix', 'disney']));
+  const t1 = players.claim(OWNER, TESLA, 'netflix', { multi: true, title: 'Sintel' }), t2 = players.claim(OWNER, TESLA, 'disney', { multi: true });
+  remote.setState(TESLA, { view: 'player', sk: 'multi', id: 'v1', title: 'Sintel', state: 'playing' });
+  const hs = players.holdings('owner');
+  ok(t1.ok && t1.n === n0 && t2.ok && !tesla.saw('moved').some(m => m.sk === 'netflix' && m.to === 'Tesla') && hs.length === 2 && hs.every(h => h.car === TESLA && h.multi),
+    'Multi-view on the Tesla: its Netflix tile takes the film the Tesla played (no question, the same claim), a Disney+ tile beside it; both held by the Tesla while its screen says only “multi”');
+  ok(!players.mayAct(OWNER, TESLA, 'netflix') && !players.mayAct(OWNER, DESK, 'netflix') && players.mayAct(OWNER, TESLA, 'plex'), '…nothing acts on a tile’s service from a screen, its own included (its closing player’s leave is answered as done); other sources it may');
+  e = err(() => players.claim(OWNER, TESLA, 'netflix', { title: 'Sintel' }));
+  players.failed(OWNER, TESLA, 'netflix');
+  ok(e && e.status === 409 && e.code === 'IN_TILE' && e.message === 'Netflix is playing in the multi-view.' && players.holding('owner', 'netflix').multi, `…the Tesla starting Netflix itself while its tile has it is refused (“${e && e.message}”), and that refusal lets nothing go`);
+  ok(players.elsewhere(OWNER, DESK, 'netflix').screen === 'Tesla' && !players.elsewhere(OWNER, TESLA, 'netflix'), '…another screen’s live page of Netflix is refused (“Netflix is playing on Tesla”)');
+  e = err(() => players.claim(OWNER, DESK, 'netflix', { title: 'Another' }));
+  ok(e && e.code === 'IN_USE' && e.inUse.screen === 'Tesla' && e.inUse.title === 'Sintel' && !lostSeen.length, `another screen asking is asked as ever (“${e && e.message}”: ${e && e.inUse.title}); nothing stops yet`);
+  ok(players.claim(OWNER, DESK, 'netflix', { over: e.inUse.n }).took && lostSeen.length === 1 && lostSeen[0].sk === 'netflix' && lostSeen[0].car === TESLA && lostSeen[0].say === `Netflix moved to ${remote.nameOf(DESK)}`
+    && players.holding('owner', 'netflix').car === DESK && players.holding('owner', 'disney').car === TESLA,
+    `…Play here: that tile alone is told (“${lostSeen[0] && lostSeen[0].say}”), the Disney+ tile keeps its service`);
+  e = err(() => players.claim(OWNER, TESLA, 'netflix', { multi: true }));
+  ok(e && e.code === 'IN_USE' && players.holding('owner', 'netflix').car === DESK, 'a tile asking for a service another screen plays is refused, saying where it plays: a tile never takes');
+  players.release(OWNER, DESK, 'netflix'); players.release(OWNER, TESLA, 'disney');
+  ok(players.holding('owner', 'netflix').car === DESK && !players.holding('owner', 'disney'), 'a tile letting its service go ends its own hold only');
+  players.claim(OWNER, TESLA, 'hulu', { multi: true }); inView.get(TESLA).add('hulu');
+  const hadHulu = !!players.holding('owner', 'hulu');
+  inView.delete(TESLA);
+  ok(hadHulu && !players.holding('owner', 'hulu'), 'a Hulu tile held while its view has it; the view ended (the service in no tile of it): its screen holds it no more');
+  // The person's ceiling: the view's own tiles count as playing.
+  const running = [];
+  browser._list(() => running);
+  reset();
+  inView.set(TESLA, new Set(['netflix', 'prime', 'disney', 'hulu']));
+  for (const sk of ['netflix', 'prime', 'disney', 'hulu']) { players.claim(OWNER, TESLA, sk, { multi: true }); running.push({ uid: 'owner', name: sk, usedAt: now, starting: false }); }
+  e = err(() => players.claim(OWNER, TESLA, 'paramount', { multi: true }));
+  ok(e && e.code === 'BROWSERS_FULL' && e.status === 409 && players.holdings('owner').length === 4, `a fifth tile with four tiles’ Chromes running: refused (“${e && e.message}”), none of its own tiles let go for it`);
+  ok(players.claim(OWNER, LAPTOP, 'plex').ok && players.holdings('owner').length === 4, '…and another screen playing something else takes nothing from the view');
+  browser._list(null);
+  players.setTiles({ has: () => false, lost: () => {} });
+}
+
 for (const s of [tesla, ipad, rear, theirs]) s.off();
 fs.rmSync(process.env.CONFIG_DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\none player a service: all passed');

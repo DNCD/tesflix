@@ -12,6 +12,7 @@
 
 import { Fmp4Demuxer } from './fmp4.js';
 import { keepAwake } from './awake.js';
+import { BOOST_MAX, boostIn, gainOf } from './lift.js';
 
 const AHEAD_MAX = 60;      // stop reading the network this far ahead (s): a skip of 30 s lands inside what is held
 const BACK_KEEP = 25;      // …and this much of what has just played is kept, so a step back needs no reload (s)
@@ -36,10 +37,38 @@ const DRY_TRIES = 12;      // reconnects tried with nothing left to play, before
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-let sharedCtx = null, master = null, masterVol = 1;
-// This screen's own volume, under the vehicle's (the rear screen's volume buttons also change the front's).
-export function setMasterVolume(v) { masterVol = Math.max(0, Math.min(1, v)); if (master) master.gain.value = masterVol; }
+let sharedCtx = null, master = null, masterVol = 1, cut = 1, boost = 1, lift = null, routed = null;
+// This screen's own volume, under the vehicle's (the rear screen's volume buttons also change the front's): for everything it plays.
+export function setMasterVolume(v) { masterVol = Math.max(0, Math.min(1, v)); level(); }
+// The main screen's slider under 100 % (0 to 1): for what is watched only, as the boost is (lift.js gainOf).
+export function setCut(v) { cut = Math.max(0, Math.min(1, Number(v))); if (!Number.isFinite(cut)) cut = 1; level(); }
+const level = () => { if (master) master.gain.value = gainOf(masterVol, cut, activePlayer); };
+// Films are mixed far quieter than music: the boost lifts them (up to +12 dB), a limiter keeping loud moments clean.
+export { BOOST_MAX };
+export function setBoost(v) { boost = Math.max(1, Math.min(BOOST_MAX, Number(v) || 1)); if (master) route(); }
+const GLIDE = 0.01; // (the boost's time constant, s: a new level is all but reached in 30 ms, with no step to click)
+// At 1 the sound goes straight out, as it always has; music too, whatever the boost (lift.js boostIn). The path is plugged
+// again only when it changes (crossing 100 %, music starting, a video again), never on each step of a drag above 100 %.
+function route() {
+  const on = boostIn(boost, activePlayer) && typeof sharedCtx.createDynamicsCompressor === 'function';
+  if (on && !lift) {
+    lift = sharedCtx.createGain();
+    const limit = sharedCtx.createDynamicsCompressor();
+    // (Close under full scale: the compressor's own make-up gain stays about 1 dB.)
+    limit.threshold.value = -2; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.3;
+    lift.connect(limit); limit.connect(sharedCtx.destination);
+  }
+  const t = sharedCtx.currentTime;
+  if (on && !routed) { lift.gain.cancelScheduledValues(t); lift.gain.setValueAtTime(1, t); } // (plugged in at 1, as loud as straight out, then up)
+  if (on) lift.gain.setTargetAtTime(boost, t, GLIDE);
+  if (on === routed) return;
+  if (routed != null) master.disconnect();
+  master.connect(on ? lift : sharedCtx.destination);
+  routed = on;
+}
 let activePlayer = null;
+// The player being heard changes: music in place of a video takes the boost out of the path, and a video puts it back.
+function activate(p) { activePlayer = p; level(); if (master) route(); }
 const playing = () => !!activePlayer && activePlayer.state === 'playing';
 export function audioContext() {
   if (!sharedCtx) {
@@ -47,8 +76,8 @@ export function audioContext() {
     try { sharedCtx = new C({ latencyHint: 'playback', sampleRate: 48000 }); }
     catch { sharedCtx = new C({ latencyHint: 'playback' }); }
     master = sharedCtx.createGain();
-    master.gain.value = masterVol;
-    master.connect(sharedCtx.destination);
+    master.gain.value = gainOf(masterVol, cut, activePlayer);
+    route();
   }
   return sharedCtx;
 }
@@ -58,6 +87,10 @@ export function audioContext() {
 // because pausing works by suspending it.
 let unlocked = false;
 export const audioUnlocked = () => unlocked;
+/** The page's sound output (after this screen's own volume), and how far ahead of the clock sound is lined up (s): for a
+ * player that lines up sounds of its own on the clock (public/multiplayer.js). */
+export function audioOut() { audioContext(); return master; }
+export const soundLead = () => audioLead || LEAD_MIN;
 export function unlockAudio() {
   if (unlocked) return;
   unlocked = true;
@@ -210,6 +243,8 @@ class AudioClock {
   }
   // How far behind the clock the listener hears it.
   get latency() { return this.ctx.outputLatency || this.ctx.baseLatency || 0; }
+  /** Where on the audio context's clock second `ts` of the stream plays (other sounds kept in step with this one). */
+  when(ts) { return this.anchorCtx + (ts - this.anchorMedia) / this.rate; }
   setVolume(v) { this.gain.gain.value = v; }
   schedule(buf, ts) {
     // Snap to the previous buffer's end when contiguous so rounding never
@@ -279,6 +314,18 @@ export function followPlace(y, now) {
   if (!y || !Number.isFinite(y.t) || !Number.isFinite(y.at)) return null;
   return { t: y.playing ? y.t + (now - y.at) / 1000 * (y.rate || 1) : y.t, playing: !!y.playing };
 }
+/** Where a stream asked for at `asked` begins (`from`: its X-Start). A recording of a service's own player on the server (a
+ * film of Netflix's or Crunchyroll's: `realtime` with `liveSeek`, not live) starts where that player is, which need not be
+ * where it was asked for: the service may have gone on to its next episode by itself. Waited for at the place asked, its
+ * sound was let go as too early and the player stayed "buffering" for good (2026-12-14). Anything else: where it was asked. */
+export const recordedFrom = (asked, from, { realtime, liveSeek, live } = {}) => {
+  const s = from === null || from === undefined || from === '' ? NaN : Number(from);
+  return realtime && liveSeek && !live && Number.isFinite(s) && Math.abs(s - asked) > 2 ? s : asked;
+};
+/** How far the film's time is from its stream's on the main screen (its report's `sync.shift`): a film recorded on the server
+ * and moved there keeps its stream (_rebase), so a follower, which plays that stream on its own clock, adds this to show the
+ * film's time and its subtitles. 0 for anything else. */
+export const filmShift = (st) => { const s = st && st.sync ? Number(st.sync.shift) : 0; return Number.isFinite(s) ? s : 0; };
 // A source recorded live on the server (Spotify's one player: lib/spotify.js) is followed on its stream's own clock, which
 // counts only the sound recorded (a pause or a move adds none), not on the song's: a move re-times the main screen's
 // clock (_rebase) and not the stream.
@@ -471,7 +518,7 @@ export class Player extends EventTarget {
     this.fpsN = 0; this.fpsS = 0; this.lastT = null;
     this.destroyed = false;
     if (audioLead == null) audioLead = pageSpeed().ms > SLOW_MS ? LEAD_SLOW : LEAD_MIN;
-    if (!this.standby) activePlayer = this;
+    if (!this.standby) activate(this);
     this._tick = this._tick.bind(this);
     this._lastTick = 0;
     requestAnimationFrame(this._rafLoop = () => { if (!this.destroyed) { this._tick(); requestAnimationFrame(this._rafLoop); } });
@@ -508,7 +555,7 @@ export class Player extends EventTarget {
     if (!this.eof || !this.hasAudio || this.hasVideo || !c || !c.started || c.rate !== 1 || c.before || this.state !== 'playing') return null;
     return c.anchorCtx + (this.lastA - c.anchorMedia);
   }
-  wake() { this.standby = false; if (this.clock) this.clock.held = false; if (!this.destroyed) activePlayer = this; }
+  wake() { this.standby = false; if (this.clock) this.clock.held = false; if (!this.destroyed) activate(this); }
   // Standing by and ready: start at `at` on the audio clock. False when it isn't ready.
   // A song from Spotify has nothing yet (its sound comes only as it plays, from the moment the
   // song before ends): it starts at `at` with the first sound to arrive (see _tick).
@@ -693,7 +740,7 @@ export class Player extends EventTarget {
     this.destroyed = true;
     keepAwake(this, false);
     clearTimeout(this.liveTimer);
-    if (activePlayer === this) activePlayer = null;
+    if (activePlayer === this) activate(null);
     clearInterval(this._timer);
     this._teardown();
     if (this.clock) this.clock.destroy();
@@ -771,6 +818,7 @@ export class Player extends EventTarget {
       // is 1.2 s of silence, so it starts on less, and waits for more only after a gap.
       this.realtime = res.headers.get('X-Realtime') === '1';
       this.duration = this.live ? 0 : (Number(res.headers.get('X-Duration')) || this.duration);
+      this.target = this._startOf(start, res.headers); // (a recording of a service's own player: from where it really is)
       this.height = Number(res.headers.get('X-Height')) || 0;
       this.stats.mode = res.headers.get('X-Video') || '';
       this._emit('info');
@@ -793,6 +841,7 @@ export class Player extends EventTarget {
         if (epoch !== this.epoch) return;
         if (out.samples.length) { this.retries = 0; this.resumeTries = 0; this.dryTries = 0; if (join) join.got = true; }
         for (const s of out.samples) {
+          if (s.trackId !== (s.kind === 'video' ? this.vTrack : this.aTrack)) { this._otherSample(s); continue; } // (a track this player doesn't play)
           if (s.kind === 'video') { this.rawV = s.time + s.duration; this.stats.vBytes += s.data.byteLength; this.stats.vSecs += s.duration; } // (rawV: as the stream numbers it, before any move of the source)
           if (this.rebasing) continue; // from the place being left
           if (s.kind === 'video') {
@@ -835,7 +884,10 @@ export class Player extends EventTarget {
     if (!err.fatal && !this.destroyed && !err.restart && this._resume()) return;
     if (!err.fatal && this.retries < MAX_RETRIES && !this.destroyed) {
       this.retries++;
-      const at = this.currentTime;
+      // (A following player asks again where the screen it follows is now: its own place may be in a stream of that screen's
+      // that has ended, which the server still holds for a while. Asked there, it played the same second over and over, 2026-12-14.)
+      const f = this.followFn ? this.followFn() : null;
+      const at = f && Number.isFinite(f.t) ? f.t : this.currentTime;
       this.stats.reconnects++;
       console.warn(`stream interrupted (${err.message}); reconnecting at ${at.toFixed(1)} s`);
       setTimeout(() => { if (!this.destroyed) this._open(at); }, 800 * this.retries);
@@ -921,11 +973,21 @@ export class Player extends EventTarget {
     return true;
   }
 
+  // The sound this player plays, of the stream's tracks: the first it can. (A multi-view's player picks its first tile's, and
+  // plays the others itself: public/multiplayer.js.)
+  // Where the stream answered from begins, for asked second `start`.
+  _startOf(start, headers) { return recordedFrom(start, headers.get('X-Start'), this); }
+  _pickAudio(list) { return list.find(t => t.kind === 'audio' && t.supported); }
+  // A sample of a track this player doesn't play: let go.
+  _otherSample() {}
+
   async _configure(tracks, epoch) {
     const list = [...tracks.values()];
     const v = list.find(t => t.kind === 'video' && t.supported);
-    const at = list.find(t => t.kind === 'audio' && t.supported);
+    const at = this._pickAudio(list);
     const a = this.silent ? null : at;
+    // The tracks this player plays: the stream's samples of any other go to _otherSample (a multi-view's other sounds).
+    this.vTrack = v ? v.id : null; this.aTrack = at ? at.id : null;
     if (!v && !this.audioOnly) throw Object.assign(new Error('This video can’t play in the vehicle.'), { fatal: true });
     if (!v && !a) throw Object.assign(new Error('This song can’t play in the vehicle.'), { fatal: true });
 

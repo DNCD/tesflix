@@ -11,6 +11,7 @@ import { handChannels, openPlayer } from './playback.js';
 import { stopMusic } from './music.js';
 import { mayPlay } from './takeover.js';
 import { askWhere } from './follow.js';
+import { takeTile } from './mvadd.js';
 
 const here = () => routeNow().startsWith('#/ytv');
 let timer = null, tick = null;
@@ -223,6 +224,7 @@ function handRows(p) {
  *  where?" first (public/follow.js); `justHere`: answered already. */
 let opening = false;
 export async function playYtv(id, title = '', justHere = false) {
+  if (takeTile('ytv', id, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (opening) return;
   if (!justHere && askWhere('video', { sk: 'ytv', id: String(id), title }, () => playYtv(id, title, true))) return;
   opening = true;

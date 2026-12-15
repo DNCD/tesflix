@@ -69,6 +69,8 @@
       <button class="cap" id="p-q" aria-label="Quality" aria-haspopup="true">Auto</button>
       <button class="cap" id="p-rear" aria-label="Following screens" aria-haspopup="true" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2.5"></rect><path d="M9 20h6"></path></svg><span class="rear-l"></span></button>
       <button class="cap icon" id="p-pip" aria-label="Picture in picture"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"></rect><rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" stroke="none"></rect></svg></button>
+      <button class="cap icon" id="p-mv" aria-label="Multi-view"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="8.2" height="7" rx="1.8" fill="currentColor" stroke="none"></rect><rect x="13.3" y="4" width="8.2" height="7" rx="1.8" fill="currentColor" stroke="none"></rect><rect x="2.5" y="13" width="8.2" height="7" rx="1.8" fill="currentColor" stroke="none"></rect><path d="M17.4 13.5v6M14.4 16.5h6"></path></svg></button>
+      <button class="cap icon" id="p-sc" aria-label="Scores" aria-pressed="false" hidden><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="2.8"></rect><path d="M12 8v8" stroke-width="1.3"></path><path d="M6 10.3l1.5-1.300v6" stroke-width="1.8"></path><rect x="15" y="9" width="3.8" height="6" rx="1.8" stroke-width="1.8"></rect></svg></button>
       <button class="cap icon fs-btn" id="p-fs" aria-label="Full screen" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></button>
       <button class="cap icon" id="p-stats-btn" aria-label="Playback details"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.5"></path></svg></button>
     </div>
@@ -83,12 +85,14 @@
       <svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
     </div>
     <div class="vbright vvol glass" id="p-vol" role="slider" aria-label="Volume on this screen" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="0" hidden>
-      <div class="vfill" id="p-vol-fill"></div>
-      <svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path></svg>
+      <!-- (The main screen's speaker is drawn twice in one place: light on the glass, dark inside the fill, which cuts it at its own edge. style.css .vvol.boost) -->
+      <div class="vghost" id="p-vol-back"></div>
+      <div class="vfill" id="p-vol-fill"><svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path class="s-on" d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path><path class="s-off" d="M16 9.5l5 5M21 9.5l-5 5"></path></svg></div>
+      <svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path class="s-on" d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path><path class="s-off" d="M16 9.5l5 5M21 9.5l-5 5"></path></svg>
     </div>
     <div class="p-bottom">
       <div class="p-meta-row">
-        <div class="p-meta"><div class="p-sub" id="p-sub"></div><div class="p-title" id="p-title"></div></div>
+        <div class="p-meta"><span class="p-mark" id="p-mark" aria-hidden="true" hidden></span><div class="p-sub" id="p-sub"></div><div class="p-title" id="p-title"></div></div>
         <button class="p-next glass" id="p-next" type="button" hidden></button>
       </div>
       <div class="live-row" id="p-live" hidden><button type="button" class="live-badge" id="p-golive">LIVE</button><span id="p-now"></span><span class="live-next" id="p-later" hidden><span>Next up</span> <b id="p-later-t"></b></span></div>
@@ -101,6 +105,8 @@
   </div>
   <div id="p-menu" class="menu glass" role="menu" hidden></div>
   <pre id="p-stats" class="stats" hidden></pre>
+  <!-- Scores (public/scores.js): under the picture, which ends above it while it shows (style.css #player.sc-on) -->
+  <div id="sc-strip" class="sc-strip" role="region" aria-label="Scores" hidden><div class="sc-tab" id="sc-tab"></div><div class="sc-win" id="sc-win"></div></div>
 </section>
 
 <div id="fs-hop" class="fs-hop" hidden><div class="fs-hop-card glass"><h2>Going full screen…</h2><p>When YouTube asks, tap <b>Go To Site</b>.</p><label class="fs-hop-skip"><input type="checkbox" id="fs-hop-skip"> Don’t show this again</label></div></div>

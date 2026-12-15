@@ -8,11 +8,11 @@
 // picture and sound, as it does for Prime Video. Apple TV plays live and in standard definition here, so there is no
 // scrubber; its sign-in says so once (the browse pages no longer carry an SD marker).
 // Signing out is in Settings → Sources.
-import { $, esc, enc, goTo, isTesla, routeNow } from './util.js';
+import { $, esc, enc, goTo, isTesla, leaveOnClose, routeNow } from './util.js';
 import { backdrop, chrome, lastArt } from './app.js';
 import { PLAY_DARK, api, hooks, reloadSession, session, signedOutBy, toast, view } from './core.js';
 import { BRAND } from './icons.js';
-import { openPlayer } from './playback.js';
+import { current, openPlayer } from './playback.js';
 import { askUntilRead, askWhenReady, readyLine, setupPage, waitLine } from './setup.js';
 import { queueAttr, skeletonRows } from './cards.js';
 import { attach } from './netflix-view.js';
@@ -21,6 +21,7 @@ import { SD_LINE, formHtml, formParts, newDevice, ownForm, renewQr, signinUrl } 
 import { mayPlay, maySignIn } from './takeover.js';
 import { askWhere } from './follow.js';
 import { fitBillboard as fit, slideSrc as tag, startBillboard, stopBillboard, ticksHtml } from './billboard.js';
+import { takeTile } from './mvadd.js';
 
 const here = () => /^#\/appletv(\/|$)/.test(routeNow());
 let pic = null, timer = null, cwTimer = 0, watching = false, opening = false, showing = '', seq = 0, homeData = null, homeFor = '', restore = null;
@@ -333,6 +334,7 @@ document.addEventListener('click', (e) => {
  *  and the vehicle's player takes the picture and sound from there (as Prime Video's playPrime does). A following screen
  *  at Choose is asked "Play where?" first (public/follow.js); `justHere`: answered already. */
 export async function playAppleTv(id, title = '', justHere = false) {
+  if (takeTile('appletv', id, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (opening) return;
   if (!justHere && askWhere('video', { sk: 'appletv', id: String(id), title }, () => playAppleTv(id, title, true))) return;
   opening = true;
@@ -343,19 +345,12 @@ export async function playAppleTv(id, title = '', justHere = false) {
     stopMusic(); // (the person's one sound card on the server is Apple TV's from here)
     watching = true;
     openPlayer('appletv', r.id, false, true);
-    watchLoop();
+    // (Left when its player closes or goes on to another source, wherever the screen is. Its loop here looked only while the
+    // Apple TV page was up, so a title started by id elsewhere (a phone, Up Next) played on until a change of page or the put-away.)
+    leaveOnClose('appletv', { watching: () => watching, starting: () => opening, pageOwns: () => false, showing: () => (current ? current.sk : ''),
+      leave: async () => { watching = false; await api('/api/appletv/leave', { body: {} }).catch(() => {}); } });
   } catch (err) {
     toast((err && err.message) || 'Apple TV didn’t start that.');
     if (err && err.code === 'APPLETV_SIGNED_OUT') { homeData = null; await reloadSession().catch(() => {}); if (here()) signedOut(); else goTo('#/appletv'); } // (Apple ended the sign-in: its sign-in page)
   } finally { opening = false; }
-}
-// While the player is up: when it is closed, the title stops on the server.
-function watchLoop() {
-  clearTimeout(timer);
-  const poll = async () => {
-    if (!here()) return;
-    if (watching && (!$('player') || $('player').hidden)) { watching = false; await api('/api/appletv/leave', { body: {} }).catch(() => {}); return; }
-    timer = setTimeout(poll, 500);
-  };
-  timer = setTimeout(poll, 500);
 }

@@ -20,7 +20,7 @@ import * as pairing from './lib/pairing.js';
 import * as remote from './lib/remote.js';
 import * as relay from './lib/rangeproxy.js';
 import * as guard from './lib/guardrelay.js';
-import { webUrl, readCapped } from './lib/netguard.js';
+import { webUrl, readCapped, guardedFetch } from './lib/netguard.js';
 import * as identity from './lib/identity.js';
 import * as xbox from './lib/games/xbox.js';
 import * as gfn from './lib/games/gfn.js';
@@ -64,9 +64,11 @@ import * as notify from './lib/notify.js';
 import * as cardart from './lib/cardart.js';
 import * as gfnAdview from './lib/games/gfn-adview.js';
 import * as mirror from './lib/mirror.js';
+import * as multiview from './lib/multiview.js';
 import * as watch from './lib/watch.js';
 import * as players from './lib/players.js';
 import * as warm from './lib/warm.js';
+import * as scores from './lib/scores.js';
 import * as devbrowse from './lib/devbrowse.js';
 
 // The last 50 warnings and errors, for Settings → Diagnostics (the container log has them
@@ -84,7 +86,7 @@ for (const level of ['error', 'warn']) {
   };
 }
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 for (const w of config.warnings) console.error(`Settings: ${w}`);
 if (notify.misconfigured()) console.error('Settings: NOTIFY_URL isn’t a web address; no notifications will be sent');
 if (notify.unknownEvents().length) console.error(`Settings: NOTIFY_EVENTS has ${notify.unknownEvents().join(', ')}, which isn’t one of ${Object.keys(notify.KINDS).join(', ')}`);
@@ -661,7 +663,8 @@ app.post('/api/watch/join/:code', wrap(async (req, res) => {
 // The front's picture of what plays (its artwork, as its own screen shows it), for a device: never another picture.
 async function watchArt(d, req, res) {
   const t = watch.targetOf(d), s = (t && t.state) || {};
-  const m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(String((s.view === 'player' ? s.thumb : s.view === 'music' ? s.cover : '') || ''));
+  // (Never a multi-view's: its tile heard's picture would say which service that is. lib/watch.js viewOf says it has none.)
+  const m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(String((s.view === 'player' && s.sk !== 'multi' ? s.thumb : s.view === 'music' ? s.cover : '') || ''));
   if (!m) return res.status(404).end();
   const q = Object.fromEntries(new URLSearchParams(m[2]));
   const w = Math.min(1280, Math.max(40, Number(req.query.w) || 480)), h = Math.min(1280, Math.max(40, Number(req.query.h) || 270));
@@ -859,6 +862,7 @@ app.get('/api/session', wrap(async (req, res) => {
   out.xbox = xbox.signedIn(); // signed in to Xbox Cloud Gaming (a friend's Games tab appears with it)
   out.phoneKeep = remote.phoneKeep(w); // how long their vehicle keeps its phones
   out.watchAlong = watch.on(); // tablets and phones can watch along (off with WATCHALONG=0: lib/watch.js)
+  out.scoresOk = scores.on(); out.scores = scores.on() && scores.mine().on; // Scores (lib/scores.js): offered on this server, and this person turned it on
   out.gfn = gfn.signedIn(); // and to GeForce NOW
   out.ytv = ytv.enabled(); out.ytvOk = ytv.on(); out.ytvAs = out.ytv ? ytv.account() : ''; // YouTube TV (ytvOk: offered on this server; ytv: a sign-in kept, with a plan)
   out.netflix = netflix.enabled() && netflix.kept(); out.netflixOk = netflix.enabled(); // netflixOk: offered on this server
@@ -1025,14 +1029,24 @@ app.get('/api/car/mirror', wrap(async (req, res) => {
   // seconds at most, while this screen still follows that one and is still asking. lib/mirror.js soon.)
   let gone = false;
   res.once('close', () => { gone = true; });
+  // (A multi-view: its own stream, never the title's before it, from where it holds that second: viewRead.)
+  const hold = () => { const let_go = remote.holdStream(fid, () => { if (!res.writableEnded) res.end(); try { res.socket && res.socket.destroy(); } catch {} }); res.once('close', let_go); }; // (cut at once when it stops following, or is removed)
+  if (!audio && remote.stateOf(lead).sk === 'multi') return viewRead(lead, req, res, () => gone || !still(), hold);
   const at = audio ? await mirror.soon(lead, Number(req.query.t) || 0, { audio: true, item: str(req.query.item, 260) }, 6000, () => gone || !still())
     : mirror.find(lead, Number(req.query.t) || 0);
   if (gone) return;
   if (audio && !still()) return res.status(409).json({ error: 'Not following another screen', code: 'NOT_FOLLOWING' });
   if (!at) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
-  const let_go = remote.holdStream(fid, () => { if (!res.writableEnded) res.end(); try { res.socket && res.socket.destroy(); } catch {} }); // (cut at once when it stops following, or is removed)
-  res.once('close', let_go);
+  hold();
   mirror.serve(at, req, res);
+}));
+// A following screen's view of the multi-view its main screen plays (lib/multiview.js stateOf, as that screen has it): as
+// it changes (server-sent events), or once (?once=1, while those can't be had). Only while it follows that screen, is
+// allowed to, and the view is the same person's; cut the moment it stops following, or is removed (holdStream).
+app.get('/api/car/mirror/view', wrap(async (req, res) => {
+  const fid = myScreen(req), lead = remote.leadOf(fid), v = lead && remote.mayFollow(lead, fid) ? viewPlayed(lead) : null;
+  if (!v || v.uid !== String(req.who.uid)) return res.status(409).json({ error: 'Not following a multi-view', code: 'NOT_FOLLOWING' });
+  viewEvents(v, req, res, multiview.stateOf, (r) => { const let_go = remote.holdStream(fid, () => { if (!r.writableEnded) r.end(); }); r.once('close', let_go); });
 }));
 app.post('/api/car/follow', (req, res) => { const b = req.body || {}; remote.setOnItsOwn(myScreen(req), !b.on, b.on ? str(b.lead, 64) : ''); res.status(204).end(); });
 // The main screens this following screen may choose from (the picker: public/follow.js), and a recent still of what one
@@ -1120,6 +1134,7 @@ app.post('/api/car/front', express.json({ limit: '256kb' }), (req, res) => {
 });
 app.post('/api/car/followers/stop', (req, res) => { remote.stopFollowers(myScreen(req, { main: true }), str((req.body || {}).id, 64) || ''); res.status(204).end(); });
 remote.setSubsHooks({ inPicture: (sk) => sources.subsInPicture(sk) }); // (a report's title from a server a Plex friend shares: its subtitles are in the picture)
+remote.setMultiHooks({ hasTile: (car, slot) => { const v = viewPlayed(car); return !!v && !!v.tiles[slot]; } }); // (a command to hear a tile: one the view on that screen has)
 // (Its own limit: music reports its queue, up to 250 songs (public/phones.js carState), which passed 16 kB and was refused,
 // so nobody else heard the music was playing: a following screen, watch along and the phones saw nothing. 2026-12-09.)
 app.post('/api/car/state', express.json({ limit: '256kb' }), wrap(async (req, res) => {
@@ -1205,12 +1220,20 @@ app.get('/api/watch/mirror', wrap(async (req, res) => {
   }
   const t = watch.targetOf(d);
   if (!t || t.state.view !== 'player') return res.status(409).json({ error: 'Nothing is playing', code: 'NOT_PLAYING' });
+  if (t.state.sk === 'multi') { let gone = false; res.once('close', () => { gone = true; }); return viewRead(t.lead, req, res, () => gone, () => watch.track(d, res)); } // (a multi-view: viewRead)
   const at = mirror.find(t.lead, Number(req.query.t) || 0);
   if (!at) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
   watch.track(d, res);
   mirror.serve(at, req, res);
 }));
 app.get('/api/watch/art', wrap(async (req, res) => watchArt(req.watcher, req, res)));
+// A multi-view the main screen plays: its state as a device has it (lib/multiview.js guestStateOf: titles and times, no ids,
+// sources or pictures), as it changes or once (?once=1), as a following screen's (/api/car/mirror/view). Cut when it is removed.
+app.get('/api/watch/view', wrap(async (req, res) => {
+  const d = req.watcher, t = watch.targetOf(d), v = t && viewPlayed(t.lead);
+  if (!v || v.uid !== d.who.uid) return res.status(409).json({ error: 'Nothing is playing', code: 'NOT_PLAYING' });
+  viewEvents(v, req, res, multiview.guestStateOf, (r) => watch.track(d, r));
+}));
 // The subtitles of what the front plays, one of its own tracks; ?from=: the stretch the main screen asks for (watch.subsAsk).
 app.get('/api/watch/subs/:sub', wrap(async (req, res) => {
   const a = watch.subsAsk(req.watcher, req.params.sub, req.query.from, SUB_WINDOW);
@@ -1293,7 +1316,7 @@ plex.setOnUnlinked(() => tell({
 // the server. (Their Plex and YouTube sign-ins go in lib/friends.js.) Switched back on, they sign in to each again.
 friends.setOnGone((uid) => {
   const steps = [['Spotify', () => spotify.signOut(uid)], ['Twitch', () => twitch.forget(uid)], ['YouTube', () => youtube.forget(uid)], ['YouTube TV', () => { ytv.forget(uid); ytvplay.forget(uid); }], ['Stremio', () => stremio.forget(uid)], ['Xbox', () => xbox.forget(uid)],
-    ['GeForce NOW', () => gfn.forget(uid)], ['PlayStation', () => ps.forget(uid)], ['Netflix', () => netflix.forget(uid)], ['Amazon Prime Video', () => { prime.forget(uid); primeplay.forget(uid); }], ['Apple TV', () => appletv.forget(uid)], ...[...WEB.values()].map(s => [s.name, () => s.forget(uid)]), ['Live TV', () => sources.dropPerson(uid)], ['Plex Channels', () => plexlive.forget(uid)], ['browser', () => browser.drop(uid)], ['notices', () => notices.forget(uid)], ['warm-ups', () => warm.forget(uid)]];
+    ['GeForce NOW', () => gfn.forget(uid)], ['PlayStation', () => ps.forget(uid)], ['Netflix', () => netflix.forget(uid)], ['Amazon Prime Video', () => { prime.forget(uid); primeplay.forget(uid); }], ['Apple TV', () => appletv.forget(uid)], ...[...WEB.values()].map(s => [s.name, () => s.forget(uid)]), ['Live TV', () => sources.dropPerson(uid)], ['Plex Channels', () => plexlive.forget(uid)], ['browser', () => browser.drop(uid)], ['notices', () => notices.forget(uid)], ['warm-ups', () => warm.forget(uid)], ['Scores', () => scores.forget(uid)]];
   for (const [name, fn] of steps) { try { fn(); } catch (err) { console.warn(`Forgetting a friend: ${name} failed (${err.message})`); } }
 });
 // A service ended someone's saved sign-in (lib/notices.js): their screens are told at once, and the owner, for their
@@ -1431,13 +1454,17 @@ app.post('/api/yt/signout', wrap(async (req, res) => { await youtube.signOut(); 
 // (A screen of this sign-in's: boundTo. Another sign-in of the account naming the main screen is no screen here, so it is asked
 // about the main screen's service, and can't act on it, as any other screen of the person: not that screen itself.)
 const playerScreen = (req) => { const id = String(req.get('x-tc-car') || req.query.car || '').slice(0, 64), w = id && remote.carWhoOf(id); return w && req.who && String(w.uid) === String(req.who.uid) && boundTo(req, id) ? id : ''; };
+// (A tile of a multi-view still leaving that service, its page being put back, is waited for first: lib/multiview/screen.js.)
+const afterTiles = (req, sk, fn) => { const p = req.who && multiview.leavingOf(req.who.uid, sk); if (!p) return fn(); p.then(fn, fn); };
 const takes = (skOf) => (req, res, next) => {
   const sk = skOf(req);
   if (!players.isOne(sk)) return next();
-  const car = playerScreen(req);
-  try { players.claim(req.who, car, sk, { title: str((req.body || {}).title, 200) }); } catch (err) { return answerError(req, res, err); }
-  res.on('finish', () => { if (res.statusCode >= 400) players.failed(req.who, car, sk); }); // (it didn't start: nothing holds it)
-  next();
+  afterTiles(req, sk, () => {
+    const car = playerScreen(req);
+    try { players.claim(req.who, car, sk, { title: str((req.body || {}).title, 200) }); } catch (err) { return answerError(req, res, err); }
+    res.on('finish', () => { if (res.statusCode >= 400) players.failed(req.who, car, sk); }); // (it didn't start: nothing holds it)
+    next();
+  });
 };
 // Acting on one (pause, seek, subtitles, leave, close, release) is for the screen that has it: from any other (one that just
 // lost it and is closing its player) it is answered as done, and nothing is done.
@@ -1488,6 +1515,7 @@ function phoneSigns(p, sk, over) {
 // taken for its main screen (which plays it), asked on the following screen.
 app.post('/api/car/take', wrap(async (req, res) => {
   const b = req.body || {}, sk = str(b.sk, 40), o = { over: b.over, auto: b.auto === true, title: str(b.title, 200), signin: b.signin === true };
+  await multiview.leavingOf(req.who.uid, sk); // (a tile of the multi-view this screen just closed, still leaving it)
   if (b.everyone !== true) { // (the screen itself: never one another sign-in has, to play over its question or a following screen's lock)
     if (!boundTo(req, String(req.query.car || b.car || ''))) throw Object.assign(new Error('Only that screen can do that.'), { status: 403, code: 'NOT_THIS_SCREEN' });
     return res.json(players.claim(req.who, carOf(req), sk, o));
@@ -1640,6 +1668,22 @@ app.post('/api/web/:svc/subs', wrap(async (req, res) => res.json(await webOf(req
 app.post('/api/web/:svc/leave', wrap(async (req, res) => { await webOf(req).leave(); res.json({ ok: true }); }));
 app.post('/api/web/:svc/close', wrap(async (req, res) => { webOf(req).close(); res.json({ ok: true }); }));
 app.post('/api/web/:svc/signout', wrap(async (req, res) => { await webOf(req).signOut(); res.json({ ok: true }); }));
+// Who is watching (TesFlix's own sheet, public/svcwho.js): the service's profiles as its page draws them, one pressed there,
+// and a locked one's PIN typed into its page's boxes. The PIN comes in the body alone and is passed on, never kept or logged.
+// (A POST: reading them takes its tab to that page, closing a live picture of it. `cancel`: the sheet put away with no pick.)
+app.post('/api/web/:svc/profiles', wrap(async (req, res) => res.json(await webOf(req).profiles())));
+app.post('/api/web/:svc/profiles/pick', wrap(async (req, res) => res.json(await webOf(req).chooseProfile(str((req.body || {}).name, 40)))));
+app.post('/api/web/:svc/profiles/pin', wrap(async (req, res) => res.json(await webOf(req).profilePin(typeof (req.body || {}).pin === 'string' ? req.body.pin.slice(0, 8) : ''))));
+app.post('/api/web/:svc/profiles/cancel', wrap(async (req, res) => { await webOf(req).profilesCancel(); res.json({ ok: true }); }));
+// A profile's picture, fetched only from an address the last read of its profiles named (never one sent by the page), by https.
+app.get('/api/web/:svc/profiles/pic/:n', wrap(async (req, res) => {
+  const u = /^\d{1,2}$/.test(req.params.n) ? webOf(req).profilePic(Number(req.params.n), str(req.query.v, 16)) : '';
+  const r = /^https:\/\//.test(u) ? await guardedFetch(u, { signal: AbortSignal.timeout(10000) }).catch(() => ({ ok: false })) : { ok: false }; // (outside data: never a home-network address, on any hop)
+  const type = r.ok ? String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() : ''; // (the bare type, as lib/scores.js sends: never the header as it came)
+  if (!/^image\/(jpeg|png|webp|gif|avif)$/.test(type)) { if (r.body) r.body.cancel().catch(() => {}); return res.status(404).end(); }
+  res.set('Content-Type', type).set('Cache-Control', 'private, max-age=86400').set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.send(await readCapped(r, 2 * 1024 * 1024));
+}));
 
 // ---- Spotify (lib/spotify.js) -------------------------------------------------------------
 // Is Spotify there yet? (Just after an update or restart it is still being put in: a page waits on this.)
@@ -1719,6 +1763,19 @@ const stremioOn = (fn) => wrap(async (req, res) => { if (!stremio.signedIn()) re
 app.get('/api/stremio/streams/:id', stremioOn((req) => stremio.streamChoices(str(req.params.id, 700))));
 app.post('/api/stremio/stream', stremioOn(async (req) => { const { id, key } = req.body || {}; stremio.choose(str(id, 700), str(key, 120)); return { ok: true }; }));
 
+// Scores (lib/scores.js): each person's own strip under the player's picture. SCORES=0: none of these answer.
+app.use('/api/scores', (req, res, next) => (scores.on() ? next() : res.status(404).json({ error: 'Scores are switched off on this server.' })));
+app.get('/api/scores', wrap(async (req, res) => { res.set('Cache-Control', 'no-store'); res.json(await scores.now()); }));
+app.get('/api/scores/sample', wrap(async (req, res) => res.json(await scores.sample()))); // (a few real games for the What's new picture)
+app.get('/api/scores/settings', (req, res) => res.json({ settings: scores.mine(), leagues: scores.catalogue() }));
+app.post('/api/scores/settings', (req, res) => res.json({ settings: scores.setMine(req.body || {}) }));
+app.get('/api/scores/teams', wrap(async (req, res) => res.json({ teams: await scores.teamsOf(str(req.query.league, 10)) })));
+app.get('/api/scores/img', wrap(async (req, res) => {
+  const pic = await scores.image(req.query);
+  if (!pic) return res.status(404).end();
+  res.set('Content-Type', pic.type).set('Cache-Control', 'private, max-age=86400').set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.send(pic.body);
+}));
 // Twitch (lib/twitch.js): nobody signs in; the channels a person follows are kept here.
 // Plex Channels (lib/plexlive.js): each person's own switch, read with their own Plex sign-in. {on: false} turns theirs off.
 app.post('/api/plexlive/enable', wrap(async (req, res) => { plexlive.setEnabled((req.body || {}).on !== false); res.json({ ok: true, on: plexlive.enabled() }); }));
@@ -2102,31 +2159,42 @@ app.get('/api/diag/encoders', wrap(async (req, res) => {
 let active = 0;
 const streams = new Set(); // what's playing: {stop}
 
-// info.fallback: called instead of answering 502 when ffmpeg ends before any
-// video (Plex's transcoder refused: convert here instead). info.done: cleanup.
-// Is there room for one more? (friends.roomFor: MAX_STREAMS for everybody together, FRIEND_STREAMS of them for one friend.)
-async function sendStream(req, res, args, info) {
+// Is there room for one more video playing, for the person asking (who.ctx)? (friends.roomFor: MAX_STREAMS for everybody
+// together, FRIEND_STREAMS of them for one friend.) A screen that changes what it plays asks for the new one a moment before
+// it lets go of the old: wait that moment (the front and the rear changing at once, a quick run through channels) before
+// saying no. Taken: an entry among the videos playing (`fields` with it: the admin's Live view, and its `stop`), counted
+// until its `free()`. Null when there was no room (answered: 503) or the request went.
+async function takeRoom(req, res, fields) {
   const me = who.ctx();
   const mine = () => [...streams].filter(e => e.uid === me.uid).length;
   const room = () => friends.roomFor(active, mine(), me.role === 'friend', settings.maxStreams, settings.friendStreams);
-  // A screen that changes what it plays asks for the new one a moment before it lets go of the old: wait that moment
-  // (the front and the rear changing at once, a quick run through channels) before saying no.
   for (let i = 0; i < 12 && !room() && !res.destroyed; i++) await new Promise(r => setTimeout(r, 250));
-  if (res.destroyed) { if (info.done) info.done(); return; }
+  if (res.destroyed) return null;
   if (!room()) {
-    if (info.done) info.done();
-    return res.status(503).json({ error: active >= settings.maxStreams ? 'Too many videos are playing. Stop one and try again.' : 'You have as many videos playing as one person can. Stop one and try again.', code: 'BUSY' });
+    res.status(503).json({ error: active >= settings.maxStreams ? 'Too many videos are playing. Stop one and try again.' : 'You have as many videos playing as one person can. Stop one and try again.', code: 'BUSY' });
+    return null;
   }
   active++;
+  let freed = false;
+  const entry = { uid: me.uid, stop: () => {}, car: String(req.query.car || '').slice(0, 64), at: Date.now(), ...fields,
+    free: () => { if (!freed) { freed = true; active--; streams.delete(entry); } } };
+  streams.add(entry);
+  return entry;
+}
+
+// info.fallback: called instead of answering 502 when ffmpeg ends before any
+// video (Plex's transcoder refused: convert here instead). info.done: cleanup.
+async function sendStream(req, res, args, info) {
+  const entry = await takeRoom(req, res, { mode: info.mode || '', height: info.height || 0, kbps: limits(req).maxKbps || 0 }); // (the admin's Live view: which screen, how it is sent, its ffmpeg)
+  if (!entry) { if (info.done) info.done(); return; }
   let ff;
   try { ff = spawn(settings.ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'] }); }
-  catch (err) { active--; throw err; } // (it never ran: its place among the videos playing is given back)
+  catch (err) { entry.free(); throw err; } // (it never ran: its place among the videos playing is given back)
   let stderr = '';
   let done = false;
-  const finish = () => { if (!done) { done = true; active--; streams.delete(entry); if (info.done) info.done(); } };
-  const entry = { uid: me.uid, stop: () => { try { ff.kill('SIGKILL'); } catch {} finish(); },
-    car: String(req.query.car || '').slice(0, 64), mode: info.mode || '', height: info.height || 0, kbps: limits(req).maxKbps || 0, at: Date.now(), pid: ff.pid }; // (the admin's Live view: which screen, how it is sent, its ffmpeg)
-  streams.add(entry);
+  const finish = () => { if (!done) { done = true; entry.free(); if (info.done) info.done(); } };
+  entry.stop = () => { try { ff.kill('SIGKILL'); } catch {} finish(); };
+  entry.pid = ff.pid;
   ff.stderr.on('data', d => { stderr = (stderr + d).slice(-4000); });
   ff.on('error', err => {
     finish();
@@ -2211,6 +2279,7 @@ function shutdown(why, code = 0) {
   const step = (fn) => { try { fn(); } catch (err) { console.error('While stopping:', err.message); } };
   step(() => server.close());
   step(() => { for (const s of [...streams]) s.stop(); });
+  step(() => multiview.endAll()); // (each is among the streams too: this is for one that hadn't been counted yet)
   step(() => { for (const ws of wss.clients) ws.close(1001, 'server stopping'); });
   const t0 = Date.now();
   Promise.resolve().then(() => leaveFilms(WEB.values(), 2000)).catch(() => false).then((all) => {
@@ -2312,6 +2381,130 @@ async function streamRoute(req, res) {
   }
   ours();
 }
+
+// ---- Multi-view (lib/multiview.js, public/multiview.js) -------------------------------------------------------------
+// One to four tiles from any of the person's sources on one screen, as one stream. A view is the person's and the screen's
+// that started it (a screen of this sign-in's: playerScreen): nobody else reads, changes or ends it, another screen of
+// theirs neither. A screen has one: a new one takes the place of the one it had. It counts as one video playing
+// (takeRoom), and MAX_MULTIVIEWS of them run on the whole server, whoever's and whichever screen's (each is the work of
+// several videos). Every change answers with the view's state (multiview.stateOf), which its events route sends again on
+// every change.
+const multiStarting = new Map(); // screen -> views being set up for it (counted with those playing, so two asked for at once can't both pass the limit)
+const MULTI_START_MS = 40e3; // (set up in this long, or given up: a source that never answers holds no place)
+const multiBusy = (n) => (n === 1 ? 'This server plays one multi-view at a time, and one is playing. Close it and try again.' : `This server plays ${n} multi-views at a time, and ${n} are playing. Close one and try again.`);
+// A tile asked for: its source and title, and (a film) the second to start at.
+const tileSpec = (t) => ({ sk: str(t && t.sk, 40), id: str(t && t.id, 300), t: t && t.t !== undefined && t.t !== null && t.t !== '' && Number.isFinite(Number(t.t)) ? Number(t.t) : undefined });
+function viewOf(req) {
+  const v = multiview.get(str(req.params.id, 24));
+  if (!v || v.uid !== String(req.who.uid)) throw Object.assign(new Error('That multi-view has ended.'), { status: 404, code: 'MULTI_GONE' });
+  if (playerScreen(req) !== v.car) throw Object.assign(new Error('Only the screen it plays on can do that.'), { status: 403, code: 'NOT_THIS_SCREEN' });
+  return v;
+}
+app.post('/api/multi', wrap(async (req, res) => {
+  const b = req.body || {}, car = playerScreen(req);
+  if (!car) throw Object.assign(new Error('Only that screen can do that.'), { status: 403, code: 'NOT_THIS_SCREEN' });
+  const tiles = Array.isArray(b.tiles) ? b.tiles.slice(0, 5).map(tileSpec) : [];
+  if (tiles.length < 1 || tiles.length > 4 || tiles.some(t => !t.sk || !t.id)) throw Object.assign(new Error('A multi-view has one to four tiles.'), { status: 400, code: 'MULTI_TILES' });
+  if (b.shape !== undefined && !multiview.SHAPES.includes(b.shape)) throw Object.assign(new Error('There is no such layout.'), { status: 400, code: 'MULTI_SHAPE' });
+  for (const was of multiview.onScreen(car)) multiview.end(was); // (this screen's own: the new one takes its place)
+  if (!settings.maxMultiviews) throw Object.assign(new Error('Multi-view is switched off on this server.'), { status: 403, code: 'MULTI_OFF' });
+  // (Views being set up for this screen aren't counted: whichever is made last takes their place, below.)
+  const starting = [...multiStarting].reduce((n, [c, k]) => n + (c === car ? 0 : k), 0);
+  if (multiview.count() + starting >= settings.maxMultiviews) return res.status(503).json({ error: multiBusy(settings.maxMultiviews), code: 'MULTI_BUSY' }); // (as a video with no room is told: takeRoom)
+  multiStarting.set(car, (multiStarting.get(car) || 0) + 1);
+  let entry = null, v, timer = null, late = false;
+  try {
+    entry = await takeRoom(req, res, { car, mode: `multi:${settings.encoder}`, height: 1080, kbps: settings.maxKbps });
+    if (!entry) return;
+    const made = multiview.create({ car, uid: req.who.uid, tiles, shape: b.shape === undefined ? 'grid' : b.shape });
+    const deadline = new Promise((_, no) => { timer = setTimeout(() => { late = true; no(Object.assign(new Error('The multi-view didn’t start. Try again.'), { status: 503, code: 'MULTI_SLOW' })); }, MULTI_START_MS); });
+    try { v = await Promise.race([made, deadline]); }
+    catch (err) { if (late) { console.warn('Multi-view: not set up in 40 s; given up'); made.then(o => multiview.end(o), () => {}); } throw err; } // (what was half made ends when it is made)
+  } catch (err) { if (entry) entry.free(); throw err; }
+  finally { clearTimeout(timer); const n = (multiStarting.get(car) || 1) - 1; if (n > 0) multiStarting.set(car, n); else multiStarting.delete(car); }
+  for (const o of multiview.onScreen(car)) if (o !== v) multiview.end(o); // (two asked for this screen at once: one view a screen, the last made)
+  entry.stop = () => multiview.end(v);
+  entry.pid = v.sheet.enc && v.sheet.enc.pid;
+  v.onEnd.push(entry.free);
+  res.json(multiview.stateOf(v));
+}));
+app.get('/api/multi/:id', wrap(async (req, res) => res.json(multiview.stateOf(viewOf(req)))));
+// (Answered once its tiles have let their services go: a film of one of them played straight after finds its tab its own.)
+app.delete('/api/multi/:id', wrap(async (req, res) => { await multiview.end(viewOf(req)); res.json({ ok: true }); }));
+// The view's state as it changes (an event `state`, the whole of it each time): at once, on every change, and at least every
+// 10 s; the last with `ended`, then the stream closes.
+app.get('/api/multi/:id/events', wrap(async (req, res) => {
+  const v = viewOf(req);
+  res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+  res.flushHeaders();
+  res.write('retry: 3000\n\n');
+  const stop = multiview.watch(v, (st) => res.write(`event: state\ndata: ${JSON.stringify(st)}\n\n`), () => res.end());
+  req.on('close', stop);
+}));
+// A tile added in the lowest free slot (four already: 409), one taken away (the last: the view ends), one paused, played,
+// moved in its film or brought back to live, and the shape and large tile.
+app.post('/api/multi/:id/tiles', wrap(async (req, res) => {
+  const v = viewOf(req), t = tileSpec(req.body);
+  if (!t.sk || !t.id) throw Object.assign(new Error('Which title?'), { status: 400, code: 'MULTI_TILES' });
+  await multiview.addTile(v, t);
+  res.json(multiview.stateOf(v));
+}));
+app.delete('/api/multi/:id/tiles/:slot', wrap(async (req, res) => { const v = viewOf(req); multiview.removeTile(v, req.params.slot); res.json(multiview.stateOf(v)); }));
+app.post('/api/multi/:id/tiles/:slot', wrap(async (req, res) => {
+  const v = viewOf(req), b = req.body || {}, num = (x) => (x === undefined || x === null || x === '' ? undefined : Number(x));
+  multiview.control(v, req.params.slot, { play: typeof b.play === 'boolean' ? b.play : undefined, seek: num(b.seek), skip: num(b.skip), live: b.live === true });
+  res.json(multiview.stateOf(v));
+}));
+app.post('/api/multi/:id/shape', wrap(async (req, res) => {
+  const v = viewOf(req), b = req.body || {};
+  multiview.setShape(v, { shape: b.shape === undefined ? undefined : str(b.shape, 10), large: b.large === undefined || b.large === null ? undefined : Number(b.large) });
+  res.json(multiview.stateOf(v));
+}));
+// The tile heard, as the screen chose it (which has switched already: public/multiview.js hearSlot). Its following screens
+// and watch-along devices hear it from the view's state.
+app.post('/api/multi/:id/heard', wrap(async (req, res) => { const v = viewOf(req); multiview.setHeard(v, (req.body || {}).slot); res.json(multiview.stateOf(v)); }));
+// The view main screen `lead` plays now (what it reports names it): null when it plays none.
+function viewPlayed(lead) {
+  const v = multiview.forCar(lead), s = remote.stateOf(lead) || {};
+  return v && !v.ended && s.view === 'player' && s.sk === 'multi' && String(s.id) === v.id ? v : null;
+}
+// A follower's read of the view `lead` plays (a following screen's, a watch-along device's): from the splitter's copy of
+// the view's own stream, where it holds second ?t= (multiview.place), X-Start saying where, as its own screen reads it. It
+// never counts as reading the view (multiview.reading): the view ends with its screen, whoever follows it. `keep()`
+// registers the response to be cut when the follower goes (remote.holdStream, watch.track).
+async function viewRead(lead, req, res, gone, keep) {
+  const v = viewPlayed(lead);
+  if (!v) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
+  const where = await multiview.place(v, req.query.t === undefined || req.query.t === '' ? NaN : Number(req.query.t), gone);
+  if (gone()) { if (!res.headersSent) res.status(409).end(); return; }
+  if (!where) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
+  res.set('X-Start', String(where.start));
+  keep();
+  mirror.serve(where.at, req, res);
+}
+// A follower's events of view `v`'s state (`view`: what it is told), or the state once (?once=1). `keep(res)`: as viewRead's.
+function viewEvents(v, req, res, view, keep) {
+  if (req.query.once === '1') return res.set('Cache-Control', 'no-store').json(view(v));
+  res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+  res.flushHeaders();
+  res.write('retry: 3000\n\n');
+  keep(res);
+  const stop = multiview.watch(v, (st) => res.write(`event: state\ndata: ${JSON.stringify(st)}\n\n`), () => res.end(), view);
+  req.on('close', stop);
+}
+// The sheet's stream from second ?t= of it (lib/multiview.js place): the splitter's copy, which every reader of the view
+// shares (a reconnect reads on from where it was, the view carrying on meanwhile). Its X-Start is where it starts.
+app.get('/api/multi/:id/stream', wrap(async (req, res) => {
+  const v = viewOf(req);
+  const done = multiview.reading(v);
+  let gone = false;
+  res.on('close', () => { gone = true; done(); });
+  const where = await multiview.place(v, req.query.t === undefined || req.query.t === '' ? NaN : Number(req.query.t), () => gone);
+  if (gone) return;
+  if (!where) return res.status(v.ended ? 404 : 503).json({ error: v.ended ? 'That multi-view has ended.' : 'The multi-view didn’t start. Try again.', code: v.ended ? 'MULTI_GONE' : 'MULTI_SLOW' });
+  res.set('X-Start', String(where.start));
+  mirror.serve(where.at, req, res);
+}));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'That isn’t here any more.' }));
 // Anything a route let slip: a plain answer, and a line in the log.

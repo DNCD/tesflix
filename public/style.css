@@ -390,7 +390,8 @@ body.scrolled:has(#bb) .bar { background: linear-gradient(var(--bg) 30%, rgba(5,
 /* The music mini player's line is also where you move through the song: a strip along the bottom
    edge takes the press (its buttons stay above it); held, the line lifts into a track with a knob. */
 .mini-seek { position: absolute; left: 0; right: 0; bottom: 0; height: 24px; z-index: 1; touch-action: none; cursor: pointer; }
-.mini > .mini-ctl { position: relative; z-index: 2; }
+.mini > .mini-ctl, .mini.pip .pip-row .mini-ctl { position: relative; z-index: 2; } /* (the small video player's buttons too: its line is moved through the same way, public/playback.js wireMiniSeek) */
+.mini.pip .mini-seek { height: 18px; cursor: pointer; } /* (no higher: a tap on the title above it opens the player) */
 .mini-seek .mini-bar { transition: left .16s ease, right .16s ease, bottom .16s ease, height .16s ease, border-radius .16s ease; }
 .mini-seek .mini-bar i { position: relative; }
 .mini-knob { position: absolute; right: -7px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--fg); box-shadow: 0 2px 8px rgba(0,0,0,.5); transform: scale(0); transition: transform .16s ease; }
@@ -645,6 +646,17 @@ body:has(#yt-body)::after { content: ''; position: fixed; inset: 0; z-index: -1;
 button.add-row { width: 100%; background: none; border: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; } /* (a button looks like the links beside it) */
 .field-s { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.35); color: var(--fg); width: min(320px, 60vw); }
 .rename { display: flex; gap: 8px; align-items: center; }
+/* Settings → Scores (public/settings.js): leagues and teams as chips, a search the row's width; off, the rest waits greyed. */
+.sc-chips { margin: 0; }
+.sc-chips:empty { display: none; }
+.sc-chips .chip { gap: 8px; cursor: pointer; font: inherit; font-size: 16px; font-weight: 600; }
+.sc-chips .chip img { width: 26px; height: 26px; margin-left: -6px; object-fit: contain; }
+.sc-chips .sc-x { margin-left: 2px; font-size: 14px; }
+.set-row .field-s.sc-find { width: 100%; box-sizing: border-box; min-height: 52px; padding: 0 20px; border-radius: 26px; border: 0; background: rgba(255,255,255,.08); font: inherit; }
+.set-row.col:has(.sc-find) { gap: 14px; }
+.sc-seg { flex: none; }
+.sc-seg button { padding: 0 16px; white-space: nowrap; }
+.sc-needs.off { opacity: .4; pointer-events: none; }
 .cap-preview { height: 130px; border-radius: 16px; background: linear-gradient(135deg, #2b3440, #151a20); display: flex; align-items: flex-end; justify-content: center; padding: 14px; margin-top: 6px; }
 .diag-row { display: grid; grid-template-columns: 16px 280px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); min-height: 52px; }
 .diag-row:last-child { border-bottom: 0; }
@@ -748,11 +760,38 @@ img.ta-cover { object-fit: cover; }
 .ta-skip-btn { position: absolute; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 22px 0 10px; border-radius: 32px; background: var(--fg); color: var(--bg); font-size: 19px; font-weight: 700; }
 .ta-ring { stroke-dasharray: 120; stroke-dashoffset: 120; animation: ta-ring 3s linear infinite; }
 @keyframes ta-ring { to { stroke-dashoffset: 0; } }
+.ta-mv { width: 100%; display: grid; justify-items: center; gap: 20px; }
+.ta-mv-screen { width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 5px; padding: 5px; border-radius: 18px; border: 3px solid #5A5A61; background: #000; }
+.ta-mv-tile { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-radius: 9px; }
+.ta-mv-tile.m1 { background: #23303A; } .ta-mv-tile.m2 { background: #3A2A23; } .ta-mv-tile.m3 { background: #23382C; } .ta-mv-tile.m4 { background: #2B2338; }
+.ta-mv-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ta-mv-tile b { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 9px 7px; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.78)); }
+.ta-mv-tile::after { content: ''; position: absolute; inset: 0; border-radius: 9px; box-shadow: inset 0 0 0 3px var(--fg); }
+.ta-mv-spk { position: absolute; right: 7px; top: 7px; width: 30px; height: 30px; border-radius: 15px; background: rgba(20,20,22,.72); color: var(--fg-2); }
+.ta-mv-spk i { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 15px; } .ta-mv-spk svg { width: 16px; height: 16px; }
+.ta-mv-spk i + i { background: var(--fg); color: var(--bg); }
+.ta-mv-tile::after, .ta-mv-spk i + i { opacity: 0; animation: ta-mv 10s linear infinite; }
+.ta-mv-tile.m2::after, .ta-mv-tile.m2 i + i { animation-delay: 2.5s; } .ta-mv-tile.m3::after, .ta-mv-tile.m3 i + i { animation-delay: 5s; } .ta-mv-tile.m4::after, .ta-mv-tile.m4 i + i { animation-delay: 7.5s; }
+@keyframes ta-mv { 0% { opacity: 0; } 1.5%, 25% { opacity: 1; } 26.5%, 100% { opacity: 0; } }
+.ta-mv-pill { display: flex; gap: 2px; padding: 4px; border-radius: 26px; background: #26262A; color: var(--fg-2); }
+.ta-mv-pill i { width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; } .ta-mv-pill i.on { background: var(--fg); color: var(--bg); } .ta-mv-pill svg { width: 22px; height: 22px; }
+/* Scores' slide: the player with the strip under the picture (the picture ends above it), the button pressed. */
+.ta-sc { width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; border-radius: 18px; border: 3px solid #5A5A61; background: #000; }
+.ta-sc-pic { position: relative; flex: 1; background: linear-gradient(135deg, #1f3f8a, #0f1d44 55%, #1d4a2c); }
+.ta-sc-btn { position: absolute; right: 12px; top: 12px; width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; background: var(--fg); color: var(--bg); } .ta-sc-btn svg { width: 22px; height: 22px; }
+.ta-sc-strip { flex: none; height: 15%; display: flex; align-items: stretch; overflow: hidden; font-size: 13px; font-weight: 650; white-space: nowrap; background: #141416; border-top: 1px solid rgba(255,255,255,.1); }
+.ta-sc-tab { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 12px; font-weight: 800; background: #26262A; border-right: 1px solid rgba(255,255,255,.14); }
+.ta-sc-run { display: flex; align-items: center; }
+.ta-sc-g { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-right: 1px solid rgba(255,255,255,.1); }
+.ta-sc-g b { font-weight: 750; font-variant-numeric: tabular-nums; } .ta-sc-g small { color: var(--fg-2); font-size: 11px; } .ta-sc-g small.live { color: #FF6166; }
+.ta-sc i { width: 14px; height: 14px; border-radius: 50%; flex: none; } .ta-sc img { width: 20px; height: 20px; object-fit: contain; flex: none; }
+.ta-sc .c0 { background: #D50A0A; } .ta-sc .c1 { background: #4F2683; } .ta-sc .c2 { background: #002244; box-shadow: inset 0 0 0 2px #C60C30; } .ta-sc .c3 { background: #E31837; } .ta-sc .c4 { background: #FB4F14; } .ta-sc .c5 { background: #A71930; } .ta-sc .c6 { background: #FF3C00; }
 .ta-held { width: 100%; display: flex; gap: 16px; align-items: flex-start; }
 .ta-held > i { flex: 1 1 0; height: 150px; border-radius: 18px; background: #3A2A23; border: 3px solid var(--fg); box-sizing: border-box; }
 .ta-held > div { flex: 1 1 0; border-radius: 18px; background: #26262A; padding: 8px; display: grid; gap: 6px; font-size: 16px; font-weight: 600; }
 .ta-held span { display: flex; align-items: center; height: 52px; padding: 0 14px; border-radius: 12px; color: var(--fg-2); } .ta-held span.on { background: #3A3A40; color: var(--fg); }
 @media (prefers-reduced-motion: reduce) { .tour-art, .tour-body h2, .tour-body p, .ta-ring { animation: none; transition: none; } .ta-ring { stroke-dashoffset: 30; } }
+@media (prefers-reduced-motion: reduce) { .ta-mv-tile::after, .ta-mv-spk i + i { animation: none; } .ta-mv-tile.m1::after, .ta-mv-tile.m1 i + i { opacity: 1; } }
 .toast[hidden] { display: none; }
 /* With the music bar showing, a message sits above it, not over its buttons. */
 body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--panel-2); }
@@ -763,11 +802,114 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
 /* (A mouse's pointer leaves with the controls and comes back when it moves: playback.js.) */
 .player.osd-hidden, .player.osd-hidden * { cursor: none; }
 .screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+/* A multi-view (public/multiview.js): each tile has controls of its own; of the player's, only close stays (and a following
+   screen's volume). The layout pill takes the brightness strip's place at the right edge. */
+#player.multi :is(.p-tools, .p-bottom, .transport, #p-bright, #p-skip, #p-upnext, .p-eps, #captions, .p-watch) { display: none !important; }
+#player:not(.multi) :is(.mv-pill, .mv-layer, .mv-bin, .mv-undo) { display: none; }
+#player.multi .shade { display: none; } /* (the dark wash behind the ordinary player's words: here it dimmed the top and foot of every tile each time the controls came and went, a flicker; a tile's own buttons are on glass) */
+#player.multi { user-select: none; -webkit-user-select: none; } /* (a mouse drag of a tile selects no text: a later press inside a selection would drag that text, not the tile) */
+.follow #p-mv { display: none; }
+.mv-pill { position: absolute; right: 36px; top: 50%; transform: translateY(-50%); z-index: 6; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 30px; }
+.mv-pill { transition: opacity .25s; }
+.controls.hide ~ .mv-pill { opacity: 0; pointer-events: none; }
+.mv-pill .cap.icon { width: 52px; height: 52px; border-radius: 26px; }
+.mv-pill .cap.on { background: var(--fg); color: var(--bg); }
+.mv-pill .cap:disabled { opacity: .35; cursor: default; }
+.mv-rule { height: 1px; margin: 4px 10px; background: var(--glass-line); }
+/* The tiles' layer lies over the picture as drawn (multiview.js place); a tile's box is its share of it. Only its buttons take a tap. */
+.mv-layer { position: absolute; z-index: 5; pointer-events: none; }
+.mv-tile { position: absolute; }
+.mv-say { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 16px 20px; text-align: center; background: rgba(0,0,0,.55); }
+.mv-say b { max-width: 100%; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-say span { max-width: 100%; color: var(--fg-2); font-size: 16px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.mv-spk { position: absolute; right: 10px; top: 10px; width: 48px; height: 48px; flex-basis: 48px; pointer-events: auto; background: var(--glass); border-color: var(--glass-line); }
+.mv-ctl { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 28px; pointer-events: auto; }
+.mv-ctl .cap { height: 48px; min-width: 48px; border-radius: 24px; padding: 0 14px; }
+.mv-ctl .cap.icon { width: 48px; padding: 0; }
+.mv-live { gap: 8px; font-size: 16px; }
+.mv-live i { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
+/* A film's time bar, over its controls (the same 10 px in; at most 400 wide, so the large tile's corner stays small:
+   mvview.js CORNER). The bar itself is 48 high to press; its line, filled to --pct (multiview.js renderTime), and a knob. */
+.mv-time { position: absolute; left: 10px; bottom: 76px; width: calc(100% - 20px); max-width: 400px; box-sizing: border-box; height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-radius: 25px; pointer-events: auto; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mv-time, .mv-bin, .mv-undo { -webkit-user-select: none; user-select: none; } /* (a mouse's drag across the screen selects no times: a press in a selection would drag that text, not a tile) */
+.mv-seek { position: relative; flex: 1 1 auto; min-width: 0; height: 48px; touch-action: none; cursor: pointer; --pct: 0%; }
+.mv-seek::before, .mv-fill { content: ''; position: absolute; left: 0; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; }
+.mv-seek::before { right: 0; background: rgba(255,255,255,.22); }
+.mv-fill { width: var(--pct); background: var(--fg); }
+.mv-knob { position: absolute; left: var(--pct); top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: var(--fg); box-shadow: 0 2px 8px rgba(0,0,0,.5); transition: transform .12s; }
+.mv-seek.held .mv-knob { transform: scale(1.3); }
+.mv-seek:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 8px; }
+.mv-tile:not(.sel) :is(.mv-ctl, .mv-time) { display: none; }
+.mv-spk, .mv-ctl, .mv-time { transition: opacity .2s cubic-bezier(.2,.8,.2,1); }
+.controls.hide ~ .mv-layer :is(.mv-spk, .mv-ctl, .mv-time, .mv-mark), .mv-layer.dragging :is(.mv-spk, .mv-ctl, .mv-time, .mv-mark) { opacity: 0; pointer-events: none; }
+/* Each tile's service, small beside its speaker button (public/mark.js): there with the tile's other controls. (Not a bottom corner: the layout pill and a channel's own mark are there.) */
+.mv-mark { position: absolute; right: 68px; top: 17px; transition: opacity .2s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+.mv-mark .kind { width: 34px; height: 34px; border-radius: 9px; font-size: 11px; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+.mv-mark:empty { display: none; }
+/* While a tile is dragged: the Remove target at the foot, red with the tile over it (multiview.js; the dark toward it is
+   drawn on the picture, multiplayer.js). After a removal, a moment to undo it, in the same place. */
+.mv-bin, .mv-undo { position: absolute; left: 50%; bottom: 54px; z-index: 7; height: 72px; box-sizing: border-box; display: flex; align-items: center; border-radius: 36px; }
+.mv-bin { gap: .6em; padding: 0 1.5em; font-size: 22px; font-weight: 650; color: var(--fg); opacity: 0; pointer-events: none; transform: translateX(-50%) scale(.9); transition: transform .2s cubic-bezier(.2,.8,.2,1), opacity .2s, background-color .15s, color .15s, border-color .15s; }
+.mv-bin svg { width: 1.3em; height: 1.3em; }
+.mv-layer.dragging ~ .mv-bin { opacity: 1; transform: translateX(-50%) scale(1); }
+.mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger); border-color: var(--danger); color: #fff; transform: translateX(-50%) scale(1.14); }
+body.flat .mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger) !important; }
+.mv-undo { gap: 1em; padding: 0 8px 0 26px; max-width: calc(100% - 48px); font-size: 20px; opacity: 0; pointer-events: none; transform: translate(-50%, 20px); transition: transform .22s, opacity .22s; }
+.mv-undo.on { opacity: 1; pointer-events: auto; transform: translateX(-50%); }
+.mv-undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-undo button { flex: none; height: 76%; padding: 0 1.2em; border: 0; border-radius: 28px; background: var(--fg); color: var(--bg); font: inherit; font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { .mv-spk, .mv-ctl, .mv-time, .mv-knob, .mv-bin, .mv-undo { transition: none; } }
+/* Scores (public/scores.js): a strip under the picture. While it shows (#player.sc-on) the picture and everything placed
+   from it end above the strip: the controls' box (its bars and tools with it), the dimming, the captions, the skip and
+   next cards, the spinner, a multi-view's pill and Remove target (its tiles' layer follows the picture: multiview.js place).
+   Nothing is laid over the strip, and the strip over nothing. Its size follows the screen's width, as the mockup's. */
+#player { --sc: 0px; }
+#player.sc-on { --sc: clamp(56px, 3.6vw, 76px); }
+#player.sc-on > .screen { height: calc(100% - var(--sc)); } /* (a canvas: its height, not its bottom, or it keeps its own shape) */
+#player.sc-on > :is(.dim, .controls, .p-poster) { bottom: var(--sc); }
+#player.sc-on > .captions { bottom: calc(6% + var(--sc)); }
+#player.sc-on:not(.osd-hidden) > .captions { bottom: calc(190px + var(--sc)); }
+#player.sc-on > :is(#p-skip, #p-upnext) { bottom: calc(170px + var(--sc)); }
+#player.sc-on > .spinner { top: calc((100% - var(--sc)) / 2 - 75px); }
+#player.sc-on > .perror { top: calc((100% - var(--sc)) * .42); }
+#player.sc-on > .menu { max-height: calc(100vh - 140px - var(--sc)); }
+#player.sc-on > .mv-pill { top: calc((100% - var(--sc)) / 2); }
+#player.sc-on > :is(.mv-bin, .mv-undo) { bottom: calc(54px + var(--sc)); }
+/* (The ordinary player eases the picture up and down; a multi-view moves at once, its tiles' layer placed from it.) */
+#player:not(.multi) > .screen { transition: height .3s cubic-bezier(.2,.8,.2,1); }
+#player:not(.multi) > .controls { transition: opacity .25s, bottom .3s cubic-bezier(.2,.8,.2,1); }
+.p-tools #p-sc.on { background: var(--fg); color: var(--bg); }
+.mv-rule:has(+ #mv-sc[hidden]) { display: none; } /* (no Scores for this person: no line over nothing in the pill) */
+.sc-strip { position: absolute; left: 0; right: 0; bottom: 0; height: var(--sc); z-index: 6; box-sizing: border-box; display: flex; align-items: stretch; overflow: hidden; font-size: clamp(16px, 1.2vw, 23px); line-height: 1.2; background: #141416; border-top: 1px solid rgba(255,255,255,.1); touch-action: none; -webkit-user-select: none; user-select: none; }
+.sc-tab { flex: none; min-width: 6.4em; display: flex; align-items: center; justify-content: center; gap: .5em; padding: 0 1em; font-weight: 800; white-space: nowrap; background: #26262A; border-right: 1px solid rgba(255,255,255,.14); }
+.sc-strip img { width: 1.7em; height: 1.7em; object-fit: contain; pointer-events: none; }
+.sc-tab img, .sc-div img { width: 1.9em; height: 1.9em; }
+.sc-pg { font-size: .7em; font-weight: 600; color: var(--fg-2); font-variant-numeric: tabular-nums; } /* (where a league with several pages is: "2/3") */
+.sc-win { flex: 1; min-width: 0; position: relative; overflow: hidden; cursor: grab; }
+.sc-win.held { cursor: grabbing; }
+.sc-run, .sc-page, .sc-measure { position: absolute; top: 0; bottom: 0; left: 0; display: flex; align-items: center; white-space: nowrap; }
+.sc-run { will-change: transform; }
+.sc-page { right: 0; }
+.sc-page.sc-in { animation: sc-in .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes sc-in { from { opacity: 0; transform: translateX(1.2em); } }
+.sc-measure { visibility: hidden; }
+.sc-g { flex: none; height: 56%; display: flex; align-items: center; gap: .7em; padding: 0 1.4em; border-right: 1px solid rgba(255,255,255,.1); }
+.sc-div { flex: none; height: 70%; box-sizing: border-box; display: flex; align-items: center; gap: .5em; margin: 0 .9em 0 1.4em; padding: 0 1.1em 0 .7em; border-radius: 99px; font-weight: 800; background: #2A2A2F; border: 1px solid rgba(255,255,255,.16); }
+.sc-t { display: flex; align-items: center; gap: .4em; font-weight: 650; }
+.sc-t.lose { color: var(--fg-2); font-weight: 500; }
+.sc-t.fav::after { content: '★'; font-size: .7em; color: var(--star); margin-left: .1em; }
+.sc-s { font-weight: 750; font-variant-numeric: tabular-nums; }
+.sc-st { color: var(--fg-2); font-size: .86em; }
+.sc-st.live { color: #FF6166; font-weight: 650; }
+.sc-g.hide .sc-s { filter: blur(.35em); } /* (spoilers off: a game still being played) */
+@media (prefers-reduced-motion: reduce) { #player:not(.multi) > .screen { transition: none; } #player:not(.multi) > .controls { transition: opacity .25s; } .sc-page.sc-in { animation: none; } }
+@media (max-width: 640px) { #sc-strip, #p-sc { display: none !important; } } /* (never on an upright phone: public/scores.js) */
 .dim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 3; }
 .controls { position: absolute; inset: 0; transition: opacity .25s; z-index: 4; }
 .controls.hide { opacity: 0; pointer-events: none; }
 .controls.hide * { pointer-events: none; } /* (a hidden button takes no tap, even one that asks for taps itself) */
 .shade { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,0) 20%, rgba(0,0,0,0) 62%, rgba(0,0,0,.72)); pointer-events: none; }
+#player:not(.follow) .shade { background: linear-gradient(rgba(0,0,0,0) 62%, rgba(0,0,0,.72)); } /* (this screen's own player: only the foot is darkened, behind the title, the times and the bar; its top buttons are on glass, and the wash there only dimmed the picture as the controls came and went) */
 .round-60 { width: 60px; height: 60px; flex-basis: 60px; background: var(--glass); border-color: var(--glass-line); }
 .p-close { position: absolute; left: 36px; top: 30px; }
 .p-tools { position: absolute; right: 36px; top: 30px; height: 60px; padding: 4px; border-radius: 30px; display: flex; gap: 2px; z-index: 6; }
@@ -810,6 +952,10 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
 .un-btns { display: flex; gap: 10px; margin-top: 6px; }
 .un-btns .btn { min-height: 52px; padding: 0 22px; font-size: 18px; }
 .p-sub { font-size: 16px; font-weight: 600; color: rgba(245,245,247,.75); min-height: 1.2em; }
+/* The mark of the service that plays (public/mark.js), leading the line over the title. */
+.p-meta { position: relative; } .p-mark { position: absolute; left: 0; top: 0; } /* (not floated: the block is as wide as its words, and a float took its width from them) */
+.p-mark .kind { width: 26px; height: 26px; border-radius: 7px; font-size: 10px; }
+.p-mark:not([hidden]) ~ .p-sub { line-height: 26px; min-height: 26px; padding-left: 34px; }
 .p-title { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
 .p-times { display: flex; justify-content: space-between; font-size: 17px; font-weight: 600; color: rgba(245,245,247,.75); font-variant-numeric: tabular-nums; }
 /* A 64 px touch area around an 8 px line (the negative margin keeps the layout as it was). */
@@ -1083,6 +1229,19 @@ button.live-badge { border: 0; font-family: inherit; }
 .big-tiles span { width: 92px; height: 108px; border-radius: 20px; background: rgba(255,255,255,.10); display: grid; place-items: center; font-size: 60px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sc-tile { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; }
 .sc-tile.orange { background: #FF9F0A; }
+/* The pairing sheet's mark (public/phones.js DEVICE): the phone button's own drawing (below, "bt- morph cue"), larger, turning
+   from a phone into a tablet and back for as long as the sheet is open. No growing first: it is the size it stays. The
+   Watch along side begins on the tablet. A phone joining: the mark nods once and a ring leaves the tile (.joined). */
+.sc-dev { position: relative; color: #0C0C0E; }
+.sc-dev.blue { color: #fff; }
+.sc-dev .bt-ico { --bt-rw: 18; --bt-rh: 30; --bt-pw: 18; --bt-ph: 30; --bt-tw: 36; --bt-th: 26; --bt-line: 2px; --bt-radius: 5px; --bt-mw: 6px; --bt-mh: 2px; --bt-gap: 2px; --bt-delay: 0s; --bt-grow: 0s; --bt-start: .9s; width: 40px; height: 40px; }
+.sc-dev.watch .bt-ico { --bt-start: -.7s; } /* (the loop taken up .7 s in: at the tablet) */
+.sc-dev::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0; pointer-events: none; }
+.sc-dev.joined::after { animation: sc-ring .9s cubic-bezier(.2,.8,.2,1); }
+.sc-dev.joined .bt-ico { animation: sc-nod .5s cubic-bezier(.3,0,.2,1); }
+@keyframes sc-ring { 0% { opacity: 1; box-shadow: 0 0 0 0 rgba(255,159,10,.55); } 100% { opacity: 0; box-shadow: 0 0 0 22px rgba(255,159,10,0); } }
+@keyframes sc-nod { 40% { transform: scale(1.14); } }
+@media (prefers-reduced-motion: reduce) { .sc-dev.joined::after, .sc-dev.joined .bt-ico { animation: none; } .sc-dev.watch .bt-o { width: 72px; height: 52px; } .sc-dev.watch .bt-cam { transform: scaleX(.5); } .sc-dev.watch .bt-home { transform: scaleX(2); } }
 .sc-count { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 18px; color: #D1D1D6; }
 .sc-count .dot.ok { box-shadow: 0 0 8px rgba(48,209,88,.7); }
 .setup-foot { font-size: 16px; color: var(--fg-2); text-align: center; overflow-wrap: anywhere; }
@@ -1600,6 +1759,30 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 .pin-key.del { background: transparent; }
 @media (prefers-reduced-motion: reduce) { .who-p, .pin-key, .pin-dots span { transition: none; } .pin-dots.shake { animation: none; } }
 
+/* A service’s own profiles (public/svcwho.js): the round button at the top right of its page of ours, and the sheet, in Plex’s look. */
+.svc-who { flex: none; width: 48px; height: 48px; flex-basis: 48px; border: 0; background: var(--glass); color: var(--fg); cursor: pointer; }
+.svc-who-mark { color: var(--fg-2); }
+.sheet-card.compact:has(> .ws) { width: min(760px, 100%); padding: 32px; }
+.ws { display: flex; flex-direction: column; align-items: center; gap: 26px; text-align: center; }
+.ws-h { margin: 0; font-size: 30px; letter-spacing: -.02em; }
+.ws.ws-pad .ws-h { display: none; }
+.ws-body { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+.ws-list { gap: 28px 32px; }
+.ws-list .who-av { width: 112px; height: 112px; font-size: 46px; box-shadow: 0 14px 34px rgba(0,0,0,.4); }
+.ws-list .who-p.on .who-av { box-shadow: 0 0 0 4px var(--fg), 0 14px 34px rgba(0,0,0,.4); }
+.ws-list .who-lock { width: 38px; height: 38px; right: 0; bottom: 0; }
+.ws-list .who-name { max-width: 150px; font-size: 19px; overflow-wrap: anywhere; }
+.ws-sk { display: block; box-shadow: none; }
+.ws-list .who-p:disabled { cursor: default; opacity: .4; }
+.ws-list .who-p.ws-going:disabled { opacity: 1; }
+.ws-say { margin: 0; max-width: 28em; font-size: 19px; color: var(--fg-2); }
+.ws-link { border: 0; background: none; color: var(--fg-2); font: inherit; font-size: 16px; padding: 10px 14px; min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.ws-link:hover { color: var(--fg); }
+.ws-pin { width: min(380px, 100%); }
+.ws-pin .btn.ghost { margin-top: 4px; }
+.pin-dots.ws-checking span.on { opacity: .55; }
+@media (max-width: 640px) { .ws-h { font-size: 24px; } .ws-list { gap: 20px; } .ws-list .who-av { width: 84px; height: 84px; font-size: 34px; } .ws-list .who-lock { width: 32px; height: 32px; } .ws-list .who-name { font-size: 16px; } }
+
 /* The focus ring: where you are when moving with arrow keys or a controller (public/nav.js).
    White, 3 px, like the current episode's frame. Never shown for touch. */
 :is(a, button, [tabindex], input, summary):focus-visible, body.nav-on :is(a, button, [tabindex], input, summary):focus { outline: 3px solid #fff; outline-offset: 3px; }
@@ -1837,24 +2020,9 @@ html.nft-open { overflow: hidden; }
 .nfh-search:focus-within { border-color: rgba(255,255,255,.45); color: var(--fg); }
 .nfh-search input { flex: 1 1 auto; min-width: 0; height: 44px; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16px/1 var(--font); }
 .nfh-search input::-webkit-search-cancel-button { display: none; }
-.nfh-me { gap: 10px; padding-left: 6px; }
-.nfh-me img { width: 34px; height: 34px; border-radius: 8px; display: block; }
 .nfh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px 20px; }
 .nfh-grid .card { flex: none; }
-.nfh-who { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px; text-align: center; }
-.nfh-who h1 { margin: 0; font-size: 44px; letter-spacing: -.03em; }
-.nfh-people { display: flex; gap: 28px; flex-wrap: wrap; justify-content: center; }
-.nfh-person { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px; border: 2px solid transparent; border-radius: 26px; background: none; color: var(--fg-2); font-size: 19px; }
-.nfh-person img, .nfh-noicon { width: 150px; height: 150px; border-radius: 22px; display: block; background: var(--panel-2); }
-.nfh-person.on { border-color: var(--fg); color: var(--fg); }
-.nfh-person small { color: var(--fg-2); font-size: 14px; }
 /* The browser's own player shows nothing of the last video while the next one starts. */
-/* A locked Netflix profile's PIN, asked for on a page of ours. */
-.nfh-pin-face { width: 120px; height: 120px; border-radius: 20px; }
-.nfh-pin input { width: 300px; max-width: 80vw; height: 86px; border-radius: 22px; border: 2px solid var(--line); background: rgba(255,255,255,.06); color: var(--fg); font: 700 44px/1 var(--font); letter-spacing: .5em; text-align: center; padding: 0 0 0 .5em; outline: 0; }
-.nfh-pin input:focus { border-color: var(--fg); }
-.nfh-pin input:disabled { opacity: .5; }
-.nfh-pin-say { min-height: 1.4em; margin: -14px 0 0; color: var(--fg-2); font-size: 17px; }
 
 /* A following screen following its main screen (public/follow.js): the player's own controls, over the main screen's picture. */
 .follow { z-index: 60; }
@@ -1867,6 +2035,10 @@ body.following .toast { z-index: 61; } /* (its messages over it: level with it, 
 .follow.f-game .transport, .follow.f-game .f-seek-wrap, .follow.f-game .f-times, .follow.f-game [data-f="cc"] { display: none; }
 .follow.f-game.locked .f-lock { display: flex; }
 .follow.f-live .f-seek-wrap, .follow.f-live .f-dur { display: none; }
+/* A multi-view followed (public/mvmirror.js): its tiles' lines under the controls and the brightness, no subtitles. */
+.follow > .mv-layer { z-index: 2; }
+.follow.f-multi [data-f="cc"], .follow.f-multi .captions { display: none; }
+.follow.f-multi { user-select: none; -webkit-user-select: none; } /* (a mouse drag of a tile selects no text, as on the main screen) */
 .follow .f-menu { right: 36px; }
 .follow .f-menu.f-left { right: auto; left: 36px; }
 .follow-stats { position: absolute; left: 50%; transform: translateX(-50%); top: 16px; z-index: 7; padding: 6px 12px; border-radius: 10px; background: rgba(0,0,0,.6); font: 600 14px var(--font); font-variant-numeric: tabular-nums; white-space: pre-line; text-align: center; width: max-content; max-width: calc(100vw - 32px); }
@@ -1897,6 +2069,26 @@ body.following .toast { z-index: 61; } /* (its messages over it: level with it, 
 .vvol .s-on, .vvol.off .s-off { display: block; }
 .vvol .s-off, .vvol.off .s-on { display: none; }
 .vvol.off .sun { color: var(--fg); }
+/* The main screen's: muted at the bottom, the sound as sent at the middle mark, boosted (blue) above it. */
+.vvol.boost::after { content: ''; position: absolute; z-index: 2; left: 22%; right: 22%; bottom: calc(50% - 1px); height: 2px; border-radius: 1px; background: rgba(255,255,255,.6); pointer-events: none; }
+.vvol.boost.reached::after { background: rgba(12,12,14,.28); } /* (on the fill: faint, the white turning blue marks the place already) */
+.vvol.boosted .vfill { background: linear-gradient(to top, var(--fg) var(--mark), var(--blue) var(--mark)); }
+.vvol.boost.drag::before { content: attr(data-pct); position: absolute; z-index: 3; top: 12px; left: 0; right: 0; text-align: center; font-size: 15px; font-weight: 600; color: var(--fg); pointer-events: none; }
+.vvol.boost.boosted.drag::before { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.55); } /* (readable over the blue as well as the glass) */
+/* Its speaker, drawn twice in the same place: light on the glass under the fill, dark inside the fill, which cuts it at its
+   own edge (one drawing turned from dark to light as the edge passed through it read wrongly). Muted, it is struck through
+   and a ghost of the fill keeps the level a tap on it brings back. (A following screen's keeps its one drawing.) */
+.vvol.boost .vfill { z-index: 1; overflow: hidden; }
+.vvol.boost > .sun { z-index: 0; color: var(--fg); }
+.vvol.boost .vfill .sun { color: #1C1C1E; }
+.vvol:not(.boost) .vfill .sun { display: none; }
+.vvol.boost.muted .s-on { display: none; }
+.vvol.boost.muted .s-off { display: block; }
+.vghost { display: none; position: absolute; z-index: 0; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.16); pointer-events: none; }
+.vvol.boost.muted .vghost { display: block; }
+/* In a multi-view it shows only with the controls of the tile heard, that tile chosen (multiview.js renderLayer), and goes
+   while a tile is dragged. (Hidden, not gone: its place is measured for the tiles to keep clear of, multiview.js keepNow.) */
+#player.multi:not(.mv-sel-heard) #p-vol.boost, #player.multi:has(.mv-layer.dragging) #p-vol.boost { visibility: hidden; }
 /* The first time the sound is turned on: one line beside the slider, for a few seconds. */
 .f-hint { position: absolute; left: 136px; top: calc((100% - 150px) / 2); transform: translateY(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 22px 0 18px; border-radius: 27px; font: 600 17px var(--font); white-space: nowrap; pointer-events: none; }
 .f-hint[hidden] { display: none; }
@@ -3021,6 +3213,8 @@ body.flat .lk-card { backdrop-filter: none; -webkit-backdrop-filter: none; backg
   /* No brightness on a phone: it only laid black over the picture, and the phone has a brightness of its own. A level kept
      from before on this phone leaves nothing over the picture either. */
   .player .vbright:not(.vvol), .player .dim { display: none; }
+  /* Nor the main screen's volume and boost: a phone has keys of its own, and hears the sound as sent (playback.js setLift). */
+  #player .vvol.boost { display: none; }
   /* A following screen's sound: one button first in the tools (follow.js placeVol), filled while the sound is off. */
   .follow .p-tools .vvol { position: static; flex: none; width: 44px; height: 44px; margin: 0; border-radius: 22px; transform: none; display: grid; place-items: center; background: transparent; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
   .follow .p-tools .vvol[hidden], .follow .p-tools .vvol .vfill { display: none; }
@@ -3043,3 +3237,30 @@ body.flat .lk-card { backdrop-filter: none; -webkit-backdrop-filter: none; backg
 }
 @keyframes p-side-in { from { opacity: 0; transform: translateX(18px) scale(.97); } }
 @media (prefers-reduced-motion: reduce) { .ss-scrim, .ss-sheet, .season-pick, .ss-tile, .tp-eps .ep { transition: none; } .player .menu { animation: none; } }
+
+/* ---- Multi-view: adding tiles from any page (public/mvadd.js) -------------------------------------------------------- */
+/* The bar at the bottom left, level with the small player at the bottom right. */
+:root {
+  --mv-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23F5F5F7' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M12 5.5v13M5.5 12h13'/%3E%3C/svg%3E");
+  --mv-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23050506' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
+}
+.mv-bar { position: fixed; left: 24px; bottom: 108px; z-index: 11; max-width: calc(100% - 48px); height: 76px; display: flex; align-items: center; gap: 14px; padding: 0 10px 0 20px; border-radius: 24px; animation: mv-in .2s cubic-bezier(.2,.8,.2,1); }
+@keyframes mv-in { from { opacity: 0; transform: translateY(12px); } }
+.mv-bar-i { display: grid; color: var(--fg); }
+.mv-bar-h { font-size: 17px; font-weight: 600; white-space: nowrap; }
+.mv-slots { display: flex; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.mv-slot { position: relative; flex: none; width: 80px; height: 45px; border-radius: 10px; border: 2px dashed rgba(255,255,255,.28); }
+.mv-slot.on { border: 0; background: rgba(255,255,255,.16); }
+.mv-slot.pending { opacity: .55; }
+.mv-slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 10px; }
+.mv-x { position: absolute; right: -10px; top: -10px; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--glass-line); background: var(--glass-strong); color: var(--fg); display: grid; place-items: center; }
+.mv-x::before { content: ''; position: absolute; inset: -10px; } /* (a finger's worth to press) */
+.mv-x svg { width: 14px; height: 14px; }
+.mv-count { color: var(--fg-2); font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .mv-bar { left: 12px; max-width: calc(100% - 24px); gap: 10px; padding-left: 14px; } .mv-bar-h, .mv-count { display: none; } .mv-slot { width: 64px; height: 36px; } }
+/* A card that plays something wears a "+" while tiles are being added; one already added, a tick and a white line (mvadd.js marks). */
+body.mv-adding :is(.card, .ep):is([href^="#/play/"], [data-play], [data-nf-play], [data-w-play]) > .art::after {
+  content: ''; position: absolute; top: 10px; right: 10px; z-index: 5; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--glass-line); pointer-events: none;
+  background: var(--glass) var(--mv-plus) center / 20px no-repeat; backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
+body.flat.mv-adding :is(.card, .ep) > .art::after { backdrop-filter: none; -webkit-backdrop-filter: none; background-color: var(--panel-2); }
+@media (prefers-reduced-motion: reduce) { .mv-bar { animation: none; } }

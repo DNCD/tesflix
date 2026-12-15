@@ -145,6 +145,14 @@ await car.req('POST', '/api/car/state', { car: CAR, state: { view: 'player', sk:
 await wait(300);
 const last = JSON.parse(heard.split('event: state\ndata: ').pop().split('\n')[0]);
 ok(last.view === 'player' && last.title === 'A film' && last.art === true && last.subs[0].label === 'English' && !('sk' in last) && !('id' in last) && !('thumb' in last), 'playing: title, state and its place, without the library’s ids or addresses');
+ok(last.sync && !('shift' in last.sync), '…a film never moved on the server: no shift');
+// A film recorded on the server and moved there keeps its stream: the device is told how far the film's time is from it (2026-12-14).
+await car.req('POST', '/api/car/state', { car: CAR, state: { view: 'player', sk: 'crunchyroll', id: 'film', title: 'Black Clover', state: 'playing', duration: 1430, sync: { t: 125.75, playing: true, rate: 1, at: Date.now(), shift: 1269.17 } } });
+await wait(300);
+const moved = JSON.parse(heard.split('event: state\ndata: ').pop().split('\n')[0]);
+ok(moved.sync && moved.sync.t === 125.75 && moved.sync.shift === 1269.17, `…moved on the server: its stream’s place and the shift to the film’s (${moved.sync && moved.sync.shift})`);
+await car.req('POST', '/api/car/state', { car: CAR, state: { view: 'player', sk: 'plex', id: '42', title: 'A film', sub: 'Plex', thumb: '/api/src/plex/img?thumb=%2Flibrary%2Fmetadata%2F42%2Fthumb', state: 'playing', duration: 600, tracks: { subs: [{ id: 3, label: 'English' }], audio: [] }, sync: { t: 0.5, playing: true, rate: 1, at: Date.now() } } });
+await wait(300);
 // Music: the vehicle's Now Playing (public/watch.js): the song, its place and Up next, each song's title, artist and length only.
 {
   const at = Date.now(), queue = Array.from({ length: 200 }, (_, k) => ({ title: `Song ${k}`, artist: 'An artist', duration: 200, id: `secret-${k}` }));
@@ -679,7 +687,7 @@ const out = { allowed: [], refused: [], public: [], bad: [] };
 for (const [m, p] of routes) {
   const url = sample(p), key = `${m} ${p}`;
   if (key === 'POST /api/watch/leave') { out.allowed.push(key); continue; } // (asked at the end: it removes the device)
-  if (/^\/api\/watch\/(events|mirror)$/.test(p) || p === '/api/car/events') { // (streams: the answer's status is all that is looked at)
+  if (/^\/api\/watch\/(events|mirror|view)$/.test(p) || p === '/api/car/events') { // (streams: the answer's status is all that is looked at)
     const ac = new AbortController(); const st = (await dev.req(m, url, null, { raw: true, signal: ac.signal }).catch(() => ({ status: 0 }))).status; ac.abort();
     (watch.allowed(m, url) ? (st < 400 || st === 409 ? out.allowed : out.bad) : st === 401 || st === 403 ? out.refused : out.bad).push(`${key} ${st}`);
     continue;
@@ -695,7 +703,7 @@ for (const [m, p] of routes) {
 }
 pairing.resetMisses();
 ok(out.bad.length === 0, `${routes.length} routes: ${out.allowed.length} on the device’s allow-list, ${out.refused.length} refused, ${out.public.length} public (the same with no cookie)${out.bad.length ? `; NOT: ${out.bad.join('; ')}` : ''}`);
-ok(out.allowed.length === 8 && out.allowed.every(x => / \/api\/watch\//.test(x)), `…the allow-list: ${out.allowed.join(', ')}`);
+ok(out.allowed.length === 9 && out.allowed.every(x => / \/api\/watch\//.test(x)), `…the allow-list: ${out.allowed.join(', ')}`);
 ok(out.allowed.some(x => x.startsWith('POST /api/watch/cmd 403')), '…its command route among them, refused at Watch');
 ok(out.refused.some(x => x.startsWith('POST /api/car/watchers/level')) && out.refused.some(x => x.startsWith('POST /api/car/watch-code')), '…setting a level, and making a code, refused to it');
 ok(routes.length > 250, `…the walk found the whole router (${routes.length} routes)`);

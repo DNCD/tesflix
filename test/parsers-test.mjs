@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { parseM3u, xmltvParser, setResume, isStreamList, linkKind, streamName } from '../lib/iptv.js';
 import { parseVtt } from '../public/captions.js';
-import { buildArgs, limitsFor } from '../lib/ffmpeg-args.js';
+import { buildArgs, feedArgs, limitsFor, MIX_DOWN } from '../lib/ffmpeg-args.js';
 import * as pairing from '../lib/pairing.js';
 import * as remote from '../lib/remote.js';
 import { friendAllowed } from '../lib/friends.js';
@@ -133,6 +133,9 @@ lines
   check(cues.length === 2 && cues[0].start === 1 && cues[0].end === 2.5, 'vtt: cue times and settings ignored');
   check(cues[0].text.includes('\u0001i\u0002Hello') && !cues[0].text.includes('<c'), 'vtt: keeps italics, drops class tags');
   check(cues[1].start === 65.25 && cues[1].text === 'Two\nlines', 'vtt: minutes and multi-line cues');
+  // (YouTube writes character references into its cues: "expectancy&nbsp;" was drawn as written, 2026-12-15)
+  const ent = parseVtt('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nlife expectancy&nbsp;crashes &amp; Tom&#39;s &quot;x&quot; &#x2014; &amp;lt; &bogus; AT&T &#0;\n')[0].text;
+  check(ent === 'life expectancy crashes & Tom\'s "x" — &lt; &bogus; AT&T', 'vtt: character references become their characters, once; an unknown one and a bare & stay; a void one goes');
 }
 
 // Quality and live ffmpeg options
@@ -148,7 +151,17 @@ lines
   check(s.includes('-reconnect_streamed 1') && s.includes('yadif'), 'live: reconnects and deinterlaces');
   // Speed: the sound is stretched and re-timed; never for a live channel, and only the speeds on offer.
   const af = (o) => { const x = buildArgs({ input: 'http://p.test/a.mp4', copyVideo: true, ...o }); const i = x.indexOf('-af'); return i < 0 ? '' : x[i + 1]; };
-  check(af({ speed: 1.5 }) === 'atempo=1.5,asetpts=STARTPTS+(PTS-STARTPTS)*1.5' && af({}) === '' && af({ speed: 1 }) === '' && af({ speed: 7 }) === '' && af({ speed: '1.5;x' }) === '' && af({ speed: 1.5, live: true }) === '', 'a speed stretches the sound (never live, never a speed not on offer)');
+  const st = 'atempo=1.5,asetpts=STARTPTS+(PTS-STARTPTS)*1.5';
+  check(af({ speed: 1.5 }) === `${MIX_DOWN},${st}` && af({}) === MIX_DOWN && af({ speed: 1 }) === MIX_DOWN && af({ speed: 7 }) === MIX_DOWN && af({ speed: '1.5;x' }) === MIX_DOWN && af({ speed: 1.5, live: true }) === MIX_DOWN, 'a speed stretches the sound after its mix-down (never live, never a speed not on offer)');
+  // Surround mixed down to stereo at its own level (lib/ffmpeg-args.js MIX_DOWN): in place of the bare -ac 2 that scaled it down,
+  // for a film, a channel, music and a multi-view tile's feed; -ar 48000 kept.
+  const mixed = (x) => { const i = x.indexOf('-af'); return i >= 0 && x[i + 1].includes(MIX_DOWN.replace(/^aresample=/, '')) && !x.includes('-ac') && x[x.indexOf('-ar') + 1] === '48000' && i < x.indexOf('-ar'); };
+  const film = buildArgs({ input: 'http://p.test/a.mkv', start: 30 }), chan = buildArgs({ input: 'http://p.test/live.ts', live: true, deinterlace: true }), song = buildArgs({ input: 'http://p.test/song.flac', audioOnly: true });
+  const feed = feedArgs({ input: 'http://p.test/a.mkv', w: 960, h: 540 }), faf = feed[feed.indexOf('-af') + 1];
+  check(/^aresample=rematrix_maxval=10,aformat=channel_layouts=stereo,alimiter=limit=0\.9:.*latency=1/.test(MIX_DOWN) && mixed(film) && mixed(chan) && mixed(song) && mixed(feed),
+    'mix-down: a film, a live channel, music and a tile’s feed each mix down unscaled, with the limiter, and no bare -ac 2');
+  check(faf === `aresample=async=1000:first_pts=0:${MIX_DOWN.replace(/^aresample=/, '')}` && feed.indexOf('-af') > feed.indexOf('pipe:1') && !feedArgs({ input: 'http://p.test/a.mkv', w: 960, h: 540, sound: false }).includes('-af'),
+    `mix-down: a tile's sound keeps its resampler's job (gaps filled by their times, from 0) in the same one (${faf.slice(0, 60)}…)`);
   // A live stream from further back: so many of its pieces before ffmpeg's own start (three from the end).
   const lb = (o) => { const x = buildArgs({ input: 'http://p.test/live.m3u8', inputHls: true, live: true, ...o }); const i = x.indexOf('-live_start_index'); return i < 0 ? '' : x[i + 1]; };
   check(lb({ liveBack: 120 }) === '-123' && lb({}) === '' && lb({ liveBack: 120, live: false }) === '', 'live: a stream can be started so many pieces behind live');
@@ -185,6 +198,48 @@ lines
   check(!('vod.7' in src.resume) && !('vod.7' in src.lengths), 'iptv: finished, both are let go');
   setResume(src, 'vod.8', 900, 0);
   check(src.resume['vod.8'] === 900 && !('vod.8' in src.lengths), 'iptv: no length known, only the place');
+}
+
+// Finished (public/finished.js): under a tenth of a video left, but never under 30 s nor over 5 minutes; the length not known,
+// never. The same rule for YouTube's and a Live TV provider's kept places, and for the player's own "go back to where it was?".
+{
+  const { finishedLeft, isFinished } = await import('../public/finished.js');
+  check(finishedLeft(240) === 30 && finishedLeft(1200) === 120 && finishedLeft(2700) === 270 && finishedLeft(10800) === 300 && finishedLeft(300) === 30 && finishedLeft(3000) === 300,
+    'finished: what may be left of 4 minutes is 30 s, of 20 minutes 2, of 45 minutes 4½, of 3 hours 5 (a tenth, within 30 s and 5 minutes)');
+  check(isFinished(211, 240) && !isFinished(210, 240) && isFinished(1081, 1200) && !isFinished(1079, 1200) && isFinished(2431, 2700) && !isFinished(2429, 2700) && isFinished(10501, 10800) && !isFinished(10499, 10800),
+    'finished: just inside what may be left is finished, just outside it is not (4 min, 20 min, 45 min, 3 h)');
+  check(!isFinished(5000, 0) && !isFinished(5000, undefined) && !isFinished(5000, NaN) && isFinished(20, 20) && isFinished(0, 20) && isFinished(9999, 600),
+    'finished: a length not known never is (as before); a video shorter than 30 s always is (nothing of it is gone back to); past the end is');
+  const src = {}, { resumeOf } = await import('../lib/iptv.js');
+  setResume(src, 'vod.1', 2400, 2700);
+  setResume(src, 'vod.2', 2500, 2700);
+  setResume(src, 'vod.3', 10200, 10800);
+  check(src.resume['vod.1'] === 2400 && !('vod.2' in src.resume) && src.resume['vod.3'] === 10200, 'iptv: 5 minutes left of 45 is kept, 3⅓ is finished and let go; 10 minutes left of 3 hours is kept');
+  src.resume['vod.4'] = 2500; src.lengths['vod.4'] = 2700; // (kept before the rule: 200 s from the end of 45 minutes)
+  check(resumeOf(src, 'vod.4') === 0 && resumeOf(src, 'vod.1') === 2400 && resumeOf(src, 'vod.4', 6000) === 2500 && resumeOf(src, 'nope') === 0, 'iptv: a place kept before the rule that is inside it now counts as finished (by the kept length, or the one given)');
+}
+// YouTube's own history (lib/youtube.js): finished by the same rule, it leaves Continue watching and plays from the start.
+{
+  const os = await import('node:os'), path = await import('node:path'), { settings } = await import('../lib/config.js'), config = await import('../lib/config.js');
+  const yt = await import('../lib/youtube.js'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-ytfin-'));
+  // (Settings read from a folder made for this, which stays the settings folder: what is saved later in this file goes there
+  // too, and it goes when the checks end.)
+  settings.configDir = dir; config.load();
+  process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} });
+  {
+    config.get().youtube = { history: [] };
+    const v = (id, duration) => ({ id, title: id, channel: 'c', duration });
+    yt.recordProgress(v('a', 2700), 'stopped', 2400);  // 5 minutes left of 45: kept
+    yt.recordProgress(v('b', 2700), 'stopped', 2500);  // 200 s left: finished
+    yt.recordProgress(v('c', 240), 'stopped', 200);    // 40 s left of 4 minutes: kept
+    yt.recordProgress(v('d', 240), 'stopped', 215);    // 25 s left: finished
+    yt.recordProgress(v('e', 0), 'stopped', 5000);     // length not known: kept
+    const ids = yt.continueList().map(x => x.id);
+    check(ids.join() === 'e,c,a' && yt.resumeOf('a') === 2400 && yt.resumeOf('b') === 0 && yt.resumeOf('d') === 0 && yt.resumeOf('e') === 5000,
+      `youtube: finished videos leave Continue watching and play from the start (${ids.join(',')})`);
+    config.get().youtube.history.push({ id: 'old', title: 'old', channel: 'c', duration: 10800, t: 10600, at: 1 }); // (kept before the rule: 200 s from the end of 3 hours)
+    check(!yt.continueList().some(x => x.id === 'old') && yt.resumeOf('old') === 0, 'youtube: a place kept before the rule that is inside it now is finished too');
+  }
 }
 
 // Remote permissions and commands
@@ -1399,7 +1454,7 @@ lines
     check(s.asked.length === 1 && found.map(t => `${t.title}:${t.tall}`).join('|') === 'A Series:true|B Series:true|A Film:true' && cr.foundOf(null).length === 0 && cr.foundOf('not json').length === 0,
       'crunchyroll: search reads its series and films from its own search, with names and posters; nothing found reads as nothing');
     // Read beside a film (reader.readAt, 2026-12-10): any of its pages from its player's own page, as on that page itself.
-    const watchAt = '/watch/G50UZ4E20/asta-and-yuno';
+    const watchAt = '/watch/GAAAA1111/the-first-one';
     const same = async (p) => (await run(p)).raw === (await run(watchAt, { src: cr.readAt(p) })).raw;
     const beside = await run(watchAt, { src: cr.readAt('/discover') });
     check(await same('/discover') && await same('/videos/new') && await same('/videos/popular') && await same('/watchlist') && await same('/simulcast')
@@ -1471,6 +1526,51 @@ lines
       buttons: [{ i: 3, text: 'SHOW', main: false }, { i: 4, text: 'LOG IN', main: true }, { i: 5, text: 'Hide', main: false }, { i: 6, text: 'Show more options', main: false }] });
     check(crForm.fields.map(f => f.label).join('|') === 'Email Address|Password' && crForm.buttons.map(b => `${b.text}${b.main ? '*' : ''}`).join('|') === 'LOG IN*|Show more options',
       'web services: a password box’s own SHOW or HIDE is not offered to the phone, and its word is not in the box’s label');
+    // Who is watching, read off a service's page for TesFlix's sheet (2026-12-15): profiles alone, the lock rule, outside data checked.
+    const { profilesOf, lockedBy, pinSayOf, profilesJs, profileAtJs } = await import('../lib/webvideo.js');
+    const tileOf = (n, o = {}) => ({ n, h: '', p: `https://disney.images.edge.bamgrid.com/a/${encodeURIComponent(n)}.png`, i: 1, x: 100, y: 200, ...o });
+    const dp = profilesOf(JSON.stringify([tileOf('Profile'), tileOf('Locked user', { h: 'avatar-image lock-icon' }), tileOf('User 2'), tileOf('Link Profile'), tileOf('Add Profile', { p: '', i: 0 }), tileOf('Edit Profiles', { p: '', i: 0 })]));
+    check(dp.map(p => `${p.name}${p.locked ? '*' : ''}`).join('|') === 'Profile|Locked user*|User 2' && dp.every(p => p.pic.startsWith('https://disney.images.edge.bamgrid.com/') && p.x === 100 && p.y === 200),
+      'who is watching: Disney+’s tiles read as its three profiles, the locked one marked; “Link Profile”, “Add Profile” and “Edit Profiles” left out');
+    const odd = profilesOf([tileOf('Help', { p: '', i: 0 }), tileOf('Ann'), tileOf('Bo', { p: 'javascript:alert(1)' }), tileOf('Cy', { p: 'data:image/png;base64,AAAA', i: 1 }), tileOf('x'.repeat(41)), tileOf('Ann'), tileOf('Kids'), tileOf('Kids Mode'), tileOf('Manage profiles'), tileOf('Pin', { h: 'Pin avatar' }), tileOf('Dee​'), tileOf(''), null, 'x']);
+    const bare = profilesOf([tileOf('Al', { p: '', i: 0 }), tileOf('Bea', { p: '', i: 0, h: 'isLocked' })]), many = profilesOf(Array.from({ length: 20 }, (_, k) => tileOf(`P${k}`)));
+    check(odd.map(p => `${p.name}:${p.pic ? 'pic' : '-'}${p.locked ? '*' : ''}`).join('|') === 'Ann:pic|Bo:-|Cy:-|Kids:pic|Pin:pic|Dee:pic' && bare.map(p => `${p.name}${p.locked ? '*' : ''}`).join('|') === 'Al|Bea*' && many.length === 12
+      && profilesOf('not json').length === 0 && profilesOf({ n: 'a' }).length === 0,
+      'who is watching: names of 40 characters at most, each once; pictures by http(s) only; at most 12; a link with no picture among pictured tiles isn’t a profile, though tiles with none (initials) are; “Kids” is a profile, “Kids Mode” isn’t; a profile named “Pin” isn’t taken for locked');
+    check(['isLocked', 'lock-icon', 'profile_lock', 'Padlock', 'PIN protected', 'pin-required', 'Locked'].every(lockedBy) && !['clock', 'unlocked', 'isUnlocked', 'spinner', 'pinned', 'blocked', '', null].some(lockedBy),
+      'who is watching: a lock is told by a lock mark’s name or class, “Locked” or “PIN” beside it; not by words that only hold those letters (clock, unlocked, spinner, pinned)');
+    check(pinSayOf(['Enter your Profile PIN', 'Forgot your PIN?', 'Incorrect PIN. Please try again.']) === 'Incorrect PIN. Please try again.' && pinSayOf(['Enter your Profile PIN', 'Cancel']) === '' && pinSayOf('not json') === ''
+      && pinSayOf([`That PIN is wrong ${'x'.repeat(150)}`]).length === 80,
+      'who is watching: a wrong PIN is said in the page’s own words of refusal, clipped; its other words (its heading, “Forgot your PIN?”) are not');
+    // Real names that start like a button's (2026-12-15 review): only whole entries that plainly aren't profiles are left out.
+    const named = profilesOf(['New York', 'Link', 'Newton', 'Adder', 'Switch Profiles', 'Add', 'Edit', 'Add a profile', 'Create Profile', 'New Profile', 'Manage Profiles', 'Editor'].map(n => tileOf(n)));
+    check(named.map(p => p.name).join('|') === 'New York|Link|Newton|Adder|Editor',
+      `who is watching: “New York”, “Link”, “Newton”, “Adder” and “Editor” are profiles; “Add”, “Edit”, “Switch Profiles”, “Add a profile”, “Create Profile”, “New Profile” and “Manage Profiles” aren’t (${named.map(p => p.name).join(', ')})`);
+    // Wrong PINs are counted for each person, service and profile: five, then none for five minutes; a right one or the wait starts again.
+    const { pinTries, PIN_TRIES, PIN_WAIT } = await import('../lib/netflix.js');
+    let clockNow = 1e6;
+    const tries = pinTries(() => clockNow), fourWrong = [1, 2, 3, 4].map(() => tries.wrong('a|kid'));
+    const fifth = tries.wrong('a|kid'), shutNow = tries.shut('a|kid'), otherOpen = !tries.shut('a|mum') && !tries.shut('b|kid');
+    clockNow += PIN_WAIT - 1; const stillShut = tries.shut('a|kid');
+    clockNow += 2; const openAgain = !tries.shut('a|kid'), firstAgain = tries.wrong('a|kid');
+    [1, 2, 3].forEach(() => tries.wrong('a|mum')); tries.right('a|mum');
+    const rightResets = [1, 2, 3, 4].every(() => !tries.wrong('a|mum')) && !tries.shut('a|mum');
+    const pinSrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), counted = pinSrc.split('\n').filter(l => l.includes('pinCount.wrong('));
+    check(counted.length === 1 && /^\s*if \(r\.wrong\) \{ if \(pinCount\.wrong\(key\)\)/.test(counted[0]) && /\{ stuck: true \}/.test(pinSrc),
+      'who is watching: a PIN counts as wrong only where the page said so in its own words (pinOn’s `wrong`); one it says nothing of is stuck, not counted');
+    check(PIN_TRIES === 5 && fourWrong.every(x => x === false) && fifth === true && shutNow && otherOpen && stillShut && openAgain && firstAgain === false && rightResets,
+      'who is watching: four wrong PINs are said wrong; the fifth shuts that person’s profile (no other’s) for five minutes; the wait, or a right PIN, starts the count again');
+    const { pinTook, PROFILE_PAGES: PP, PIN_PAGES: PN } = await import('../lib/webvideo.js'), dg = { profiles: PP, pin: PN }, dHosts = WEB.get('disney').spec.hosts, dOut = WEB.get('disney').spec.signedOut;
+    check(pinTook('www.disneyplus.com/home', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/profiles/select', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/profiles/select/enter-pin/2', dg, dHosts, dOut)
+      && !pinTook('', dg, dHosts, dOut) && !pinTook('www.example.com/home', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/identity/login', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/', dg, dHosts, dOut),
+      'who is watching: a PIN that finds the PIN step gone counts as taken only on a page of the service’s own past “who is watching”, its PIN step and its sign-in (a slow first try that took)');
+    const wsrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), fnOf = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
+    const pinPath = [fnOf(wsrc, 'export async function pinOn(', '/** The server is stopping'), fnOf(wsrc, '  async function profilePin(', '  const profilePic ='), fnOf(wsrc, '  const keyIn =', '  const tabOf =')].join('\n');
+    const srvSrc = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8'), pinRoute = srvSrc.split('\n').find(l => l.startsWith("app.post('/api/web/:svc/profiles/pin',")) || '';
+    const wbad = [['profilesJs', profilesJs()], ['profilesJs(sel)', profilesJs('.a[b="c"]')], ['profileAtJs', profileAtJs('', 'A "b" \\ `c` ${d}')]].filter(([, s]) => { try { new Function('return ' + s); return false; } catch { return true; } }).map(([n]) => n);
+    check(!wbad.length && pinPath.length > 600 && !/console\.|log\.|writeFile|\.pinFor = pin|it\.pin\b/.test(pinPath) && /req\.body\.pin/.test(pinRoute) && !/query/.test(pinRoute) && WEB.get('disney').spec.profilePage === '/profiles/select'
+      && ['hbomax', 'paramount', 'hulu', 'crunchyroll'].every(k => !WEB.get(k).spec.profilePage) && ['profiles', 'chooseProfile', 'profilePin', 'profilePic'].every(k => typeof WEB.get('hulu')[k] === 'function'),
+      `who is watching: what it runs in a service’s page is sound JavaScript; a PIN comes in a request’s body alone and is typed into the page, never logged, written or kept; Disney+’s page is known, the others’ looked for${wbad.length ? ' (not: ' + wbad.join(', ') + ')' : ''}`);
     check(crs.spec.seekByPlayer === true && WEB.get('hulu').spec.seekByPlayer === true && !['disney', 'hbomax', 'paramount'].some(k => WEB.get(k).spec.seekByPlayer),
       'crunchyroll: its film is moved with its own player’s bar, never by its video’s time (set back past what it had fetched, it stalled for good)');
     // Browsing while a film plays: only a reader that reads any page from any other (readAt) is read beside the film.
@@ -1482,11 +1582,42 @@ lines
     // A film started by its id is left when its player closes, wherever the screen is (public/web.js leaveOnClose).
     const { filmLeft } = await import('../public/util.js');
     const fl = (o) => filmLeft({ sk: 'crunchyroll', hidden: false, showing: 'crunchyroll', starting: false, pageOwns: false, ...o });
-    const webSrc = fs.readFileSync(new URL('../public/web.js', import.meta.url), 'utf8');
+    const src = (f) => fs.readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+    const webSrc = src('web.js'), nfSrc = src('netflix.js'), atvSrc = src('appletv.js'), utilSrc = src('util.js');
     check(fl({ hidden: true }) && !fl({ hidden: true, pageOwns: true }) && fl({ showing: 'plex' }) && fl({ showing: 'plex', pageOwns: true }) && !fl({}) && !fl({ pageOwns: true })
       && !fl({ hidden: true, starting: true }) && !fl({ showing: 'plex', starting: true })
-      && /openPlayer\(svc, 'film'\);\s*leaveOnClose\(id\);/.test(webSrc) && /filmLeft\(\{/.test(webSrc),
+      && /openPlayer\(svc, 'film'\);\s*leaveOnClose\(id\);/.test(webSrc) && /export function leaveOnClose[\s\S]{0,400}filmLeft\(\{/.test(utilSrc),
       'web services: a film is left when its player closes with no page of the service’s up to do it, or goes on to another source; never while one starts, and every start watches for it');
+    // Netflix and Apple TV started by id (a phone, Up Next, Play here) were left only from their own page: the same watch now (2026-12-14).
+    check(/openPlayer\('netflix', 'film'\);[\s\S]{0,400}leaveOnClose\('netflix', \{[\s\S]{0,300}\/api\/netflix\/leave/.test(nfSrc)
+      && /openPlayer\('appletv', r\.id, false, true\);[\s\S]{0,400}leaveOnClose\('appletv', \{[^}]*pageOwns: \(\) => false[\s\S]{0,200}\/api\/appletv\/leave/.test(atvSrc) && !/function watchLoop/.test(atvSrc),
+      'netflix, apple tv: a title started by id is left when its player closes or goes on to another source, wherever the screen is (not only from their own page)');
+    // A recording asked for again after the service's page went on to its next episode by itself: not moved to the old place (2026-12-14).
+    const { goesTo } = await import('../lib/webvideo.js');
+    const tab = { lenFor: 'www.crunchyroll.com/watch/E1' };
+    const g1 = goesTo(tab, 300, { t: 10, dur: 1430 }), g2 = goesTo(tab, 600, { t: 300, dur: 1430 });
+    tab.lenFor = 'www.crunchyroll.com/watch/E2';
+    const g3 = goesTo(tab, 1426, { t: 0.3, dur: 1430 }), g4 = goesTo(tab, 900, { t: 5, dur: 1430 });
+    check(g1 && g2 && !g3 && g4 && !goesTo({}, 1429.5, { t: 0.3, dur: 1430 }) && !goesTo({}, 300, { t: 10, dur: 1430, ad: { left: '0:30' } }) && !goesTo({}, 300, { t: 10, dur: 0 }),
+      'web services: a recording goes to the place asked, but not once the page went on to its next episode by itself since the last (it jumped to that one’s end), nor past the end, through an advert or with no length');
+    // A title opening: Play is pressed on its own address or a page it led to, never on a catalogue page of the service's (2026-12-14).
+    const { ownAt, catalogueAt } = await import('../lib/webvideo.js'), { SPECS } = await import('../lib/webservices.js'), crSpec = SPECS.find(x => x.id === 'crunchyroll');
+    check(ownAt('www.crunchyroll.com/watch/GAAAA1111/the-first-one', '/watch/GAAAA1111') && ownAt('www.crunchyroll.com/de/watch/GAAAA1111', '/watch/GAAAA1111') && ownAt('www.paramountplus.com/shows/home/', '/shows/home/')
+      && !ownAt('www.crunchyroll.com/discover', '/watch/GAAAA1111') && !ownAt('www.crunchyroll.com/watch/GBBBB2222/another-one', '/watch/GAAAA1111') && !ownAt('www.crunchyroll.com/watch/GAAAA111199', '/watch/GAAAA1111') && !ownAt('www.crunchyroll.com/', '/'),
+      'web services: a title’s own address is the one asked, with a language before it or a name after it; no other title’s, and not the front page');
+    check(SPECS.every(sp => { const host = new URL(sp.origin).host; return catalogueAt(sp, host + new URL(sp.start).pathname) && catalogueAt(sp, host + '/') && catalogueAt(sp, host) && sp.pages.every(pg => catalogueAt(sp, host + pg[2]) && catalogueAt(sp, host + '/en-us' + pg[2])) && catalogueAt(sp, host + new URL(sp.search('x')).pathname); })
+      && catalogueAt(crSpec, 'www.crunchyroll.com/de/discover') && catalogueAt(crSpec, 'www.crunchyroll.com/pt-br/videos/new/')
+      && !catalogueAt(crSpec, 'www.crunchyroll.com/watch/GAAAA1111/the-first-one') && !catalogueAt(crSpec, 'www.crunchyroll.com/series/GCCCC3333/some-series') && !catalogueAt(crSpec, 'www.crunchyroll.com/de/series/GCCCC3333')
+      && !catalogueAt(SPECS.find(x => x.id === 'paramount'), 'www.paramountplus.com/shows/home/') && !catalogueAt(SPECS.find(x => x.id === 'hulu'), 'www.hulu.com/series/home-abc') && !catalogueAt(SPECS.find(x => x.id === 'disney'), 'www.disneyplus.com/en-us/browse/entity-123'),
+      'web services: each service’s front page, tabs and search are catalogue pages, in any language; a title’s or a series’ page is not');
+    const nfSrcLib = fs.readFileSync(new URL('../lib/netflix.js', import.meta.url), 'utf8');
+    const wvSrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), openSrc = wvSrc.slice(wvSrc.indexOf('async function open(item)'), wvSrc.indexOf('async function leave()'));
+    check(/return alone\(it, \(\) => opening\(it, item, url\)\)/.test(openSrc) && !/while \(it\.reading\)/.test(openSrc)
+      && /const own = ownAt\(at, url\.pathname\), stray = !own && catalogueAt\(spec, at\)/.test(openSrc) && /if \(s\.watch && s\.has && !stray\)/.test(openSrc) && /\(own \|\| \(i >= 5 && !stray\)\)/.test(openSrc) && /s\.watch \|\| spec\.watch\.test\(at\) \? PLAY_HERE : PLAY_JS/.test(openSrc)
+      && /stray && i >= 5 && !again[\s\S]{0,300}Page\.navigate[\s\S]{0,200}stray && again && i >= 10[\s\S]{0,300}return \{ ok: true, own: true \}/.test(openSrc)
+      && /if \(it\.filming \|\| justOpened\(it\)\) \{[^\n]*return \{ own: true \}/.test(wvSrc) && /it\.viewers\.size \|\| it\.filming \|\| justOpened\(it\)\) throw/.test(wvSrc)
+      && (nfSrcLib.match(/it\.filming \|\| justOpened\(it\)/g) || []).length === 4 && /it\.native = true; it\.openedAt = Date\.now\(\)/.test(nfSrcLib),
+      'web services: a title opens with its tab held from catalogue reads, which wait and then leave its film alone; Play is never pressed on a catalogue page, nor a link to another episode on its player’s page: the title is asked for once more, then its own page is shown. Netflix’s reads leave a title just opened alone too');
   }
   const down = nf.inputOf({ t: 'down', x: 99999, y: -5 }), key = nf.inputOf({ t: 'key', k: 'Enter' });
   check(down[0][0] === 'Input.dispatchMouseEvent' && down[0][1].x === 1279 && down[0][1].y === 0 && key.length === 3 && key[0][1].windowsVirtualKeyCode === 13 && nf.inputOf({ t: 'text', s: 'a' })[0][1].text === 'a'
@@ -2047,6 +2178,144 @@ lines
   check(friendAllowed('POST', '/api/plexlive/enable') && friendAllowed('GET', '/api/src/plexlive/live/guide') && friendAllowed('POST', '/api/sources/plexlive') && !friendAllowed('POST', '/api/sources/plexlive/remove'), 'friends: may switch their own Plex Channels, read its guide and hide its groups');
   globalThis.fetch = realFetch;
   fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
+}
+// Scores (lib/scores.js, public/scoresview.js): ESPN's scoreboard read and checked, each person's settings, what the strip
+// works out, and the server's asking (a stand-in on this machine for ESPN: SCORES_URL; nothing here asks ESPN).
+{
+  const sc = await import('../lib/scores.js');
+  const sv = await import('../public/scoresview.js');
+  const NFL = sc.LEAGUES.find(l => l.id === 'nfl');
+  const team = (id, abbr, name, extra = {}) => ({ id, abbreviation: abbr, displayName: name, logo: `https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/${abbr.toLowerCase()}.png`, ...extra });
+  const ev = (id, state, detail, home, away, more = {}) => ({ id, date: '2026-12-14T18:00Z', competitions: [{ status: { type: { state, shortDetail: detail } }, competitors: [{ homeAway: 'home', score: home[2], team: team(home[0], home[1], `${home[1]} Home`) }, { homeAway: 'away', score: away[2], team: team(away[0], away[1], `${away[1]} Away`) }], ...more }] });
+  const board = { leagues: [{ abbreviation: 'NFL', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png', rel: ['full', 'default'] }, { href: 'https://a.espncdn.com/i/teamlogos/leagues/500-dark/nfl.png', rel: ['full', 'dark'] }] }], events: [
+    ev('401', 'post', 'Final', ['17', 'NE', '9'], ['16', 'MIN', '10']),
+    ev('402', 'in', 'Q3 4:12', ['4', 'CIN', '24'], ['12', 'KC', '20']),
+    ev('403', 'pre', '12/15 - 8:15 PM EST', ['5', 'CLE', '0'], ['1', 'ATL', '0']),
+    ev('402', 'in', 'again', ['4', 'CIN', '1'], ['12', 'KC', '2']), // (the same game twice)
+    ev('404', 'halftime', 'odd state', ['4', 'CIN', '1'], ['12', 'KC', '2']),
+    { id: '405', competitions: [{ status: { type: { state: 'post' } }, competitors: [{ homeAway: 'home', team: team('9', 'GB', 'Green Bay') }] }] }, // (one team)
+    { id: '406', competitions: [{ status: { type: { state: 'post', shortDetail: 'Final\u0007\n/OT' } }, competitors: [
+      { homeAway: 'away', score: { displayValue: '31' }, team: { id: '20', abbreviation: 'DET', displayName: 'Detroit\u0000 Lions', logo: 'https://evil.test/x.png' } },
+      { homeAway: 'home', score: '<b>', team: { id: '21', abbreviation: '', displayName: 'Tennessee Titans', logo: 'http://a.espncdn.com/i/x.png' } }] }] },
+    null, 'nope', { id: '../x', competitions: [] },
+  ] };
+  const b = sc.parseBoard(board, NFL);
+  check(b.id === 'nfl' && b.name === 'NFL' && b.logo === 'https://a.espncdn.com/i/teamlogos/leagues/500-dark/nfl.png', 'scores: a league is our own id and name, with the logo drawn for dark backgrounds');
+  check(b.games.map(g => `${g.id}:${g.state}`).join() === '401:post,402:in,403:pre,406:post', `scores: final, in-progress and upcoming games kept; the same game twice, an unknown state, one team and nonsense left out (${b.games.map(g => g.id).join()})`);
+  check(b.games[0].teams.map(t => `${t.abbr} ${t.score}`).join(' @ ') === 'MIN 10 @ NE 9' && b.games[0].detail === 'Final' && b.games[0].start === Date.parse('2026-12-14T18:00Z'), 'scores: the away team first, each with its score; the status line and start time');
+  const odd = b.games[3];
+  check(odd.detail === 'Final /OT' && odd.teams[0].name === 'Detroit Lions' && odd.teams[0].score === '31' && odd.teams[0].logo === null && odd.teams[1].abbr === 'TENN' && odd.teams[1].score === '' && odd.teams[1].logo === null,
+    'scores: outside text is cleaned (no control characters), a score that isn’t one is dropped, a logo off ESPN’s picture host (or not https) isn’t kept, a team without a short name gets one');
+  check(b.games[0].teams[0].logo === 'https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/min.png', 'scores: a team’s logo on ESPN’s picture host is kept');
+  check([null, undefined, 'x', 7, {}, { events: 'no' }, { leagues: 'x', events: [{}] }, []].every(j => sc.parseBoard(j, NFL).games.length === 0), 'scores: an empty or wrong answer gives no games');
+  const big = sc.parseBoard({ events: Array.from({ length: 200 }, (_, i) => ev(String(1000 + i), 'post', 'Final', ['1', 'A', '1'], ['2', 'B', '2'])) }, NFL);
+  check(big.games.length === 80, `scores: a league’s games have an end (${big.games.length})`);
+  const ts = sc.parseTeams({ sports: [{ leagues: [{ teams: [{ team: { id: '16', abbreviation: 'MIN', displayName: 'Minnesota Vikings', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/nfl/500/min.png', rel: ['full', 'default'] }] } }, { team: { id: '17', abbreviation: 'NE', displayName: 'New England Patriots' } }, { team: { id: '16', displayName: 'Again' } }, { team: { displayName: 'No id' } }, null] }] }] });
+  check(ts.map(t => `${t.id}:${t.abbr}`).join() === '16:MIN,17:NE' && ts[0].logo === 'https://a.espncdn.com/i/teamlogos/nfl/500/min.png' && ts[1].logo === null && sc.parseTeams({}).length === 0, 'scores: a league’s teams for the search, each once, by name; a wrong answer gives none');
+  // Each person's settings, checked on the way in.
+  const d = sc.clean({});
+  check(d.on === false && d.leagues.join() === 'nfl,nba,nhl' && d.move === 'scroll' && d.spoilers === true && d.favFirst === true && d.teams.length === 0, 'scores settings: off until turned on; three leagues to start with, scrolling, spoilers shown');
+  const c = sc.clean({ on: 'yes', leagues: ['mls', 'xfl', 'nfl', 'nfl', 7], move: 'sideways', spoilers: false, teams: [{ league: 'nfl', id: '16', abbr: 'MIN', name: 'Minnesota Vikings', extra: 1 }, { league: 'nfl', id: '16', abbr: 'MIN' }, { league: 'xfl', id: '1' }, { league: 'nba', id: '../1' }, 'x'] }, { ...sc.DEFAULTS, on: true });
+  check(c.on === true && c.leagues.join() === 'nfl,mls' && c.move === 'scroll' && c.spoilers === false && JSON.stringify(c.teams) === '[{"league":"nfl","id":"16","abbr":"MIN","name":"Minnesota Vikings"}]',
+    `scores settings: only known leagues (in the strip’s order) and well-formed teams, each once; a field that isn’t right keeps what was there (${JSON.stringify(c)})`);
+  check(sc.clean({ teams: Array.from({ length: 50 }, (_, i) => ({ league: 'nba', id: String(i), abbr: 'X' })) }).teams.length === 30 && sc.clean({ move: 'page' }).move === 'page', 'scores settings: thirty favourite teams at most; the page movement');
+  // What the strip works out.
+  const favs = [{ league: 'nfl', id: '12' }, { league: 'nba', id: '16' }];
+  check(sv.ordered(b.games, 'nfl', favs, true).map(g => g.id).join() === '402,401,403,406' && sv.ordered(b.games, 'nfl', favs, false).map(g => g.id).join() === '401,402,403,406' && sv.ordered(b.games, 'nba', favs, true).map(g => g.id).join() === '401,402,403,406',
+    'scores strip: with Favourites first a favourite’s games lead its own league (a team of that id in another league doesn’t count); off, as they came');
+  check(sv.isFav(favs, 'nfl', { id: '12' }) && !sv.isFav(favs, 'nba', { id: '12' }) && !sv.isFav([], 'nfl', { id: '12' }), 'scores strip: a favourite is a team of that league');
+  check(sv.blurred({ state: 'in' }, false) && !sv.blurred({ state: 'post' }, false) && !sv.blurred({ state: 'pre' }, false) && !sv.blurred({ state: 'in' }, true), 'scores strip: spoilers off blurs only games still being played');
+  check(sv.loser(b.games[0]) === 1 && sv.loser(b.games[1]) === -1 && sv.loser({ state: 'post', teams: [{ score: '2' }, { score: '2' }] }) === -1 && sv.loser({ state: 'post', teams: [{ score: '' }, { score: '3' }] }) === -1, 'scores strip: the team that lost a game that is over (none for a draw, a game on, a missing score)');
+  const marks = [{ left: 0, id: 'nfl' }, { left: 900, id: 'nba' }, { left: 1500, id: 'nhl' }];
+  check(sv.leagueAt(marks, 0, 2000) === 'nfl' && sv.leagueAt(marks, -899, 2000) === 'nba' && sv.leagueAt(marks, -1499, 2000) === 'nhl' && sv.leagueAt(marks, -2100, 2000) === 'nfl' && sv.leagueAt(marks, -1000, 2000) === 'nba' && sv.leagueAt([], 0, 10) === null,
+    'scores strip: the tab names the league whose games are at the left edge, coming round with the run');
+  check(JSON.stringify(sv.pagesOf([300, 300, 300, 500], 1000)) === '[[0,1,2],[3]]' && JSON.stringify(sv.pagesOf([500, 500], 1000)) === '[[0,1]]' && JSON.stringify(sv.pagesOf([400, 1200, 300], 1000)) === '[[0],[1],[2]]' && JSON.stringify(sv.pagesOf([], 1000)) === '[]',
+    'scores strip: a page holds only whole games that fit (one that fits exactly stays; one wider than the strip has a page to itself)');
+  check(JSON.stringify(sv.pagesOf([300, 300, 300, 300, 300], 1280)) === '[[0,1,2,3],[4]]' && JSON.stringify(sv.pagesOf([300, 300, 300, 300, 300], 1830)) === '[[0,1,2,3,4]]', 'scores strip: a narrower strip, more pages');
+  const steps = sv.pageSteps([{ id: 'nfl', pages: 2 }, { id: 'nba', pages: 1 }]);
+  check(steps.map(s => `${s.league}${s.page + 1}/${s.of}`).join() === 'nfl1/2,nfl2/2,nba1/1' && sv.stepOn(2, 1, 3) === 0 && sv.stepOn(0, -1, 3) === 2 && sv.stepOn(0, 1, 0) === 0, 'scores strip: every league’s pages in turn, coming round at either end');
+  check(Math.abs(sv.speedFor(1920) - 0.06) < 1e-9 && Math.abs(sv.speedFor(1280) - 0.04) < 1e-9, 'scores strip: about 60 px a second at 1920 wide, in step with the width');
+  // The server's asking, against a stand-in.
+  const http = await import('node:http'), os = await import('node:os'), path = await import('node:path'), config = await import('../lib/config.js'), whoM = await import('../lib/who.js');
+  const asked = [];
+  let failing = false;
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=', 'base64');
+  const srv = http.createServer((req, res) => {
+    asked.push({ url: req.url, ua: req.headers['user-agent'], cookie: req.headers.cookie, referer: req.headers.referer });
+    if (req.url.startsWith('/pic/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(req.url === '/pic/NE.png' ? Buffer.alloc(300 * 1024, 1) : PNG); } // (NE's: too big to be a logo)
+    if (failing) { res.writeHead(500); return res.end(); }
+    const j = req.url === '/football/nfl/scoreboard' ? { ...board, events: board.events.slice(0, 3).map(e => ({ ...e, competitions: [{ ...e.competitions[0], competitors: e.competitions[0].competitors.map(x => ({ ...x, team: { ...x.team, logo: `http://127.0.0.1:${srv.address().port}/pic/${x.team.abbreviation}.png` } })) }] })) }
+      : req.url === '/football/nfl/teams?limit=1000' ? { sports: [{ leagues: [{ teams: [{ team: { id: '16', abbreviation: 'MIN', displayName: 'Minnesota Vikings' } }] }] }] }
+      : req.url === '/basketball/nba/scoreboard' ? { leagues: [{}], events: [] } : null;
+    if (!j) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j));
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  process.env.SCORES_URL = `http://127.0.0.1:${srv.address().port}`;
+  const was = config.settings.configDir, realNow = Date.now;
+  config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-scores-'));
+  config.load();
+  let ahead = 0;
+  Date.now = () => realNow() + ahead;
+  const owner = whoM.OWNER, friend = whoM.make('friend', '55', null), friendKid = whoM.make('friend', '55', 'kid');
+  try {
+    check((await whoM.run(owner, () => sc.now())).on === false && asked.length === 0, 'scores server: a person who hasn’t turned it on asks nothing of the source');
+    whoM.run(owner, () => sc.setMine({ on: true, leagues: ['nba', 'nfl'] }));
+    whoM.run(friendKid, () => sc.setMine({ on: true, leagues: ['nhl'] }));
+    const n1 = await whoM.run(owner, () => sc.now()), n2 = await whoM.run(owner, () => sc.now());
+    const boards = () => asked.filter(a => a.url.endsWith('/scoreboard')).map(a => a.url);
+    check(boards().join() === '/football/nfl/scoreboard,/basketball/nba/scoreboard' && JSON.stringify(n1) === JSON.stringify(n2), `scores server: each league asked once, the answer shared while it is under 20 s old (${boards().join()})`);
+    check(n1.on && n1.leagues.map(l => l.id).join() === 'nfl' && n1.leagues[0].games.length === 3 && n1.settings.leagues.join() === 'nfl,nba', 'scores server: only leagues with games, in the strip’s order, with the person’s settings');
+    const logo = n1.leagues[0].games[0].teams[0].logo;
+    check(/^\/api\/scores\/img\?u=http%3A%2F%2F127\.0\.0\.1%3A\d+%2Fpic%2FMIN\.png$/.test(logo) && n1.leagues[0].logo.startsWith('/api/scores/img?u=https%3A%2F%2Fa.espncdn.com'), `scores server: logos go through our own picture route (${logo})`);
+    check(asked.every(a => a.ua === 'Mozilla/5.0 (compatible)' && !a.cookie && !a.referer) && boards().every(u => !u.includes('?')), 'scores server: a plain browser’s name and the league, nothing else');
+    const u = decodeURIComponent(logo.split('u=')[1]);
+    const pic = await sc.image({ u, w: '96', h: '96' });
+    check(pic && pic.type === 'image/png' && pic.body.equals(PNG), 'scores server: a logo the answer named is served');
+    check(await sc.image({ u: `${process.env.SCORES_URL}/pic/OTHER.png` }) === null && await sc.image({ u: 'https://example.com/x.png' }) === null && await sc.image({}) === null, 'scores server: an address no answer named, or off the picture host, isn’t fetched');
+    const picsAsked = asked.filter(a => a.url.startsWith('/pic/')).length;
+    await sc.image({ u, w: '80', h: '80' });
+    check(asked.filter(a => a.url.startsWith('/pic/')).length === picsAsked, 'scores server: a logo is kept, not asked for again at the same size');
+    const both = await Promise.all([sc.image({ u, w: '160' }), sc.image({ u, w: '150' }), sc.image({ u, w: '140' })]);
+    check(asked.filter(a => a.url.startsWith('/pic/')).length === picsAsked + 1 && both.every(x => x && x.body.equals(PNG)), 'scores server: strips asking for the same logo at once share one fetch of it');
+    check(await sc.image({ u: u.replace('/MIN.png', '/NE.png') }) === null, 'scores server: a logo over 200 kB isn’t kept or served');
+    ahead = 25e3;
+    await whoM.run(owner, () => sc.now());
+    check(boards().length === 4, `scores server: asked again once 20 s old and someone asks (${boards().length})`);
+    failing = true; ahead = 50e3;
+    const stale = await whoM.run(owner, () => sc.now());
+    check(stale.leagues.map(l => l.id).join() === 'nfl' && stale.leagues[0].games.length === 3, 'scores server: a failed read answers with the last copy');
+    const askedFailing = boards().length;
+    ahead = 75e3; // (25 s after the failed read: past the 20 s a copy is kept, within the 30 s a refusal is let be)
+    const backedOff = await whoM.run(owner, () => sc.now());
+    check(boards().length === askedFailing && backedOff.leagues.map(l => l.id).join() === 'nfl', `scores server: a source that refused isn't asked again for 30 s; the last copy answers meanwhile (${boards().length - askedFailing} asked)`);
+    ahead = 81e3;
+    await whoM.run(owner, () => sc.now());
+    check(boards().length > askedFailing, 'scores server: …and is asked again after that');
+    ahead = 7 * 60e3;
+    const gone = await whoM.run(owner, () => sc.now());
+    check(gone.on && gone.leagues.length === 0, 'scores server: after five minutes of failures, nothing (never an error)');
+    failing = false;
+    const tl = await sc.teamsOf('nfl');
+    check(tl.length === 1 && tl[0].abbr === 'MIN', 'scores server: a league’s teams for the search');
+    check(await sc.teamsOf('xfl').then(() => false, e => e.status === 404), 'scores server: no teams for a league it doesn’t offer');
+    process.env.SCORES_URL = 'http://127.0.0.1:9'; // (pointed at nothing)
+    ahead = 20 * 60e3;
+    const none = await whoM.run(owner, () => sc.now());
+    check(none.on && none.leagues.length === 0, 'scores server: a source that can’t be reached gives nothing, not an error');
+    check(whoM.run(friendKid, () => sc.mine()).leagues.join() === 'nhl' && whoM.run(friend, () => sc.mine()).on === false, 'scores settings: each person their own (a friend’s Plex Home profile its own)');
+    whoM.run(friend, () => sc.setMine({ on: true }));
+    sc.forget('55');
+    check(Object.keys(config.get().scores.people).join() === 'owner', 'scores settings: a friend who is gone takes theirs, every profile');
+    check(friendAllowed('GET', '/api/scores') && friendAllowed('POST', '/api/scores/settings') && friendAllowed('GET', '/api/scores/teams') && friendAllowed('GET', '/api/scores/img') && !friendAllowed('DELETE', '/api/scores/settings'), 'friends: may read and set their own Scores');
+    process.env.SCORES = '0';
+    check(!sc.on(), 'scores: SCORES=0 turns it off for the server');
+    delete process.env.SCORES;
+  } finally {
+    Date.now = realNow; delete process.env.SCORES_URL;
+    srv.close();
+    fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
+  }
 }
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

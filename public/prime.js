@@ -21,6 +21,7 @@ import { askWhere } from './follow.js';
 import { SD_LINE } from './signin-form.js';
 import { fitBillboard as fit, slideSrc, startBillboard, stopBillboard, ticksHtml } from './billboard.js';
 import { eventCard, eventText, guideHtml, guideRing, liveTap, setNow, startGuide, stationCard, stationText, stopGuide, tickGuide } from './prime-live.js';
+import { takeTile } from './mvadd.js';
 
 const here = () => /^#\/prime(\/|$)/.test(routeNow());
 const TABS = [['home', 'Home'], ['movie', 'Movies'], ['tv', 'TV shows'], ['sports', 'Sports'], ['news', 'News'], ['live', 'Live TV']];
@@ -346,6 +347,7 @@ document.addEventListener('click', (e) => {
  *  the person's hidden browser on the server, and the vehicle's player takes the picture and sound from there (as YouTube
  *  TV's playYtv does). A following screen at Choose is asked "Play where?" first (public/follow.js); `justHere`: answered. */
 export async function playPrime(id, title = '', station = '', onAir = false, justHere = false) {
+  if (takeTile('prime', id, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (opening) return;
   if (!justHere && askWhere('video', { sk: 'prime', id: String(id), title }, () => playPrime(id, title, station, onAir, true))) return;
   opening = true;

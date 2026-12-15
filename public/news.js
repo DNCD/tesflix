@@ -59,6 +59,19 @@ const ART = {
   card: () => { const it = realItems()[0]; return it ? CARD(PIC(it.poster || it.thumb || it.art, 240, 240, 'ta-cover'), it.title, subOf(it) || 'TesFlix', 'w52') : CARD('<span class="ta-cover c2">Cover art</span>', 'Your film', 'TesFlix', 'w52'); },
   skip: () => { const it = realItems().find(x => x.type === 'episode') || realItems()[0];
     return `<div class="ta-skip">${it ? PIC(it.art || it.thumb, 800, 450, '') : ''}<span class="ta-skip-btn"><svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="19" fill="none" stroke="#C9C9CF" stroke-width="4"></circle><circle class="ta-ring" cx="23" cy="23" r="19" fill="none" stroke="#050506" stroke-width="4" stroke-linecap="round" transform="rotate(-90 23 23)"></circle><text x="23" y="29" text-anchor="middle" font-size="17" font-weight="700" fill="#050506">3</text></svg>Skip Intro</span></div>`; },
+  // A multi-view as the player draws it: four of this person's own pictures in the grid, the sound going from one to the
+  // next (the speaker on each tile, as in the player), and the layout pill.
+  multi: () => { const its = realItems().slice(0, 4), spk = `<span class="ta-mv-spk"><i>${ICONS.speakerOff}</i><i>${ICONS.speaker}</i></span>`;
+    const tile = (k) => { const it = its[k]; return `<span class="ta-mv-tile m${k + 1}">${it ? PIC(it.art || it.thumb, 400, 225, '') + `<b>${esc(it.title)}</b>` : ''}${spk}</span>`; };
+    return `<div class="ta-mv"><div class="ta-mv-screen">${[0, 1, 2, 3].map(tile).join('')}</div><span class="ta-mv-pill"><i class="on">${ICONS.mvGrid}</i><i>${ICONS.mvSide}</i><i>${ICONS.mvOver}</i></span></div>`; },
+  // Scores: the player with its strip under the picture (plain shapes for the logos), the scoreboard button pressed.
+  scores: () => { const g = (a, b, x, y, st, k) => `<span class="ta-sc-g"><i class="c${k}"></i>${a}<b>${x}</b><i class="c${k + 1}"></i>${b}<b>${y}</b><small${st === 'Q3 4:12' ? ' class="live"' : ''}>${st}</small></span>`;
+    const frame = (tab, run) => `<div class="ta-sc"><div class="ta-sc-pic"><span class="ta-sc-btn">${ICONS.scores}</span></div><div class="ta-sc-strip"><span class="ta-sc-tab">${tab}</span><span class="ta-sc-run">${run}</span></div></div>`;
+    // (Real games and logos where the server has some to give, through its own picture route: the plain drawing until then, and where it has none.)
+    const logo = (u) => (u ? `<img src="${esc(sized(u, 48, 48))}" alt="">` : '');
+    const real = (r) => r && r.league && Array.isArray(r.games) && r.games.length ? frame(`${logo(r.league.logo)}${esc(r.league.name)}`, r.games.map(x => `<span class="ta-sc-g">${x.teams.map(t => `${logo(t.logo)}${esc(t.abbr)}${x.state === 'pre' ? '' : `<b>${esc(t.score)}</b>`}`).join('')}<small${x.state === 'in' ? ' class="live"' : ''}>${esc(x.detail)}</small></span>`).join('')) : null;
+    return { now: frame('<i class="c0"></i>NFL', `${g('MIN', 'NE', 10, 9, 'Final', 1)}${g('KC', 'CIN', 20, 24, 'Q3 4:12', 3)}${g('ATL', 'CLE', 13, 27, 'Final', 5)}`),
+      later: session.scoresOk ? api('/api/scores/sample').then(real, () => null) : Promise.resolve(null) }; },
   watched: () => { const it = realItems()[1] || realItems()[0]; return `<div class="ta-held">${it ? `<span class="ta-heldcard">${PIC(it.art || it.thumb, 400, 225, '')}<b>${esc(it.title)}</b></span>` : '<i></i>'}<div><span class="on">Mark as watched</span><span>Mark as unwatched</span></div></div>`; },
 };
 
@@ -85,6 +98,13 @@ export const TOUR = [
 // 2026-12-08d, and the rear screen's of 2026-12-03 were taken out on 2026-12-11: the first meant nothing to someone
 // new, the second was said again, with allowing, by 2026-12-08c.)
 export const RELEASES = [
+  { id: '2026-12-15b', when: 'December 15', items: [
+    { title: 'Scores', art: ART.scores, text: 'Live scores for the leagues and teams you pick, in a strip under the picture.',
+      next: () => (!session.scoresOk ? null : { label: 'Open Settings', go: '#/settings/scores' }) }, // (each person's own, friends too; hidden when the server has it off: SCORES)
+  ] },
+  { id: '2026-12-15', when: 'December 15', items: [
+    { title: 'Multi-view', art: ART.multi, text: 'Watch up to four things at once and choose which one you hear. Press the grid button in the player.', next: () => ({}) },
+  ] },
   { id: '2026-12-14b', when: 'December 14', items: [
     { title: 'Plex Channels', service: true, svc: 'plexlive', icon: ICONS.liveTv, text: 'Plex’s free live channels, in Live TV, with your Plex sign-in.',
       next: () => !has('plex') ? null : has('plexlive') ? { label: 'Open', go: '#/tv', on: true }

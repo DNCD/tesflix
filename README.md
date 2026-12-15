@@ -28,6 +28,8 @@ One Docker container on your home server. The vehicle opens its address in the T
 - **Watch:** Plex, Jellyfin, Netflix, Prime Video, Apple TV, Disney+, HBO Max, Paramount+, Hulu, Crunchyroll, YouTube, YouTube TV, Twitch, Stremio and Live TV.
 - **Music:** Plex, Jellyfin, YouTube Music and Spotify. The steering wheel buttons and the vehicle's Now Playing card work.
 - **Games:** your PC through Sunshine, PS5 and PS4 Remote Play, Xbox Cloud Gaming and your own Xbox, and GeForce NOW. Gamepad or on-screen touch controller.
+- **Multi-view:** up to four films, channels or services on screen at once, with the sound of the one you choose.
+- **Scores:** live scores for the leagues and teams you pick, in a strip under the picture. Each person turns it on in Settings.
 - **Live TV:** a week's guide with categories and favourites, from your provider's login, a playlist, a stream link or Plex's free channels.
 - **Player:** one player for everything, with skip intro, next episode, subtitles, audio tracks, quality and speed.
 - **People:** each person signs in to their own services. Friends you share Plex with get their own TesFlix.

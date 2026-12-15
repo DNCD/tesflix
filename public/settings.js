@@ -4,7 +4,7 @@ import { openNews, openTour, releasesFor, tourFor } from './news.js';
 import { LEVEL_SAY, followerRows, goTo, levelChip, levelSaid, levelSeg, ringedInitial, rowLevel, rowSay } from './util.js';
 import { runDiagnostics, checkSpeed, checkLocation, setup as diagSetup } from './diagnostics.js';
 import { MAX_PINS, backdrop, chrome, dockApps, goFullscreen, isTesla, lastArt, pins, renderFs, togglePin } from './app.js';
-import { GAME_QUALITY, allSections, api, forgetHome, myBuild, pref, prefs, reloadSession, session, sourceName, sources, toast, undoable, view } from './core.js';
+import { GAME_QUALITY, allSections, api, forgetHome, myBuild, pref, prefs, reloadSession, session, sized, sourceName, sources, toast, undoable, view } from './core.js';
 import { BRAND, ICONS } from './icons.js';
 import { BACK_SVG, showLogin } from './setup.js';
 import { isFriend, whoRow } from './profiles.js';
@@ -13,6 +13,7 @@ import { SERVICES, TYPES, inType, serviceOf, serviceOfKind } from './services.js
 import { answerFollow, asksWaiting, setFollowerLevel, showPicker } from './follow.js';
 import { PAD_SVG, PC_SVG, pcStatus, psStatus, setStatus } from './games.js';
 import { requestsSeen } from './signedout.js'; // (each imports the other: neither uses the other's until a page is drawn)
+import { scoresChanged } from './scores.js';
 
 // ---- Settings -----------------------------------------------------------------------------
 
@@ -128,7 +129,7 @@ export async function showSettings(section = 'sources', arg) {
   if (section === 'car') section = 'about'; // old link
   if (section === 'source' && (!sources().some(x => x.id === arg) || sources().find(x => x.id === arg).shared || (isFriend() && !['youtube', 'ytmusic', 'spotify', 'twitch', 'stremio'].includes(arg) && !sources().find(x => x.id === arg).live))) section = 'sources'; // (a friend opens what is their own: their sign-ins, and the Live TV they added)
   if (section === 'service' && !SERVICES.some(v => v.id === arg && v.signout && session[v.flag])) section = 'sources'; // (a service signed in to, with a page here: Netflix, YouTube TV)
-  if (section !== 'source' && section !== 'device' && section !== 'service' && !setSections().some(s => s[0] === section)) section = 'sources';
+  if (section !== 'source' && section !== 'device' && section !== 'service' && !(section === 'scores' && session.scoresOk) && !setSections().some(s => s[0] === section)) section = 'sources'; // (Scores: a page of Playback's, only where the server has it, SCORES)
   // Your gaming PCs and PlayStations, listed with the sources (owner only).
   const games = !isFriend() && (section === 'sources' || section === 'device') ? await api('/api/games').catch(() => null) : null;
   const realGames = (pc) => pc.games.filter(g => g.source !== 'desktop' && g.source !== 'bigpicture').length;
@@ -237,11 +238,15 @@ export async function showSettings(section = 'sources', arg) {
         ${toggle('resume', p.resume, 'Resume where you left off')}
         ${toggle('autoNext', p.autoNext, 'Play the next episode')}
         ${toggle('skipIntro', p.skipIntro, 'Skip intros automatically', 'Where your server has found them')}
-        ${toggle('skipCredits', p.skipCredits, 'Skip credits automatically', 'Goes on to the next episode sooner')}</div>
+        ${toggle('skipCredits', p.skipCredits, 'Skip credits automatically', 'Goes on to the next episode sooner')}
+        ${session.scoresOk ? `<a class="set-row" href="#/settings/scores"><span class="set-label grow">Scores</span><span class="hint">${session.scores ? 'On' : 'Off'}</span>${CHEVRON}</a>` : ''}</div>
       <p class="group-h">Subtitles</p>
       <div class="group">${toggle('captions', p.captions, 'Show subtitles')}
         <div class="set-row col"><span class="set-label">Size</span>${seg('capSize', p.capSize, [['s', 'Small'], ['m', 'Standard'], ['l', 'Large']])}
         <div class="cap-preview cap-${esc(p.capSize)}"><span>Subtitles look like this.</span></div></div></div>`;
+  } else if (section === 'scores') {
+    body = `<a class="set-back" href="#/settings/playback">${BACK_SVG}Playback</a>
+      <h1>Scores</h1><div id="sc-set"><div class="group">${'<div class="set-row"><span class="grow"><span class="sk sk-line"></span></span></div>'.repeat(3)}</div></div>`;
   } else if (section === 'people') {
     body = `<h1>People</h1><div id="people"><div class="group">${'<div class="set-row who"><span class="sk sk-av"></span><span class="grow"><span class="sk sk-line"></span></span></div>'.repeat(3)}</div></div>`;
   } else if (section === 'devices') {
@@ -291,7 +296,7 @@ export async function showSettings(section = 'sources', arg) {
       </div>
       ${releasesFor().length || tourFor().length ? `<p class="group-h">What’s new</p><div class="group">${tourFor().length ? `<button class="set-row" type="button" id="tour-row"><span class="grow"><span class="set-label">Welcome tour</span><span class="hint">What TesFlix can do</span></span>${CHEVRON}</button>` : ''}${releasesFor().map(r => `<button class="set-row" type="button" data-news="${esc(r.id)}"><span class="grow"><span class="set-label">${esc(r.when)}</span><span class="hint">${esc(r.names.join(' · '))}</span></span>${CHEVRON}</button>`).join('')}</div>` : ''}`;
   }
-  view.innerHTML = `<div class="settings"><nav class="set-nav glass" aria-label="Settings">${setNav(section === 'source' || section === 'device' || section === 'service' ? 'sources' : section)}</nav><div class="set-main fade-in">${body}</div></div>`;
+  view.innerHTML = `<div class="settings"><nav class="set-nav glass" aria-label="Settings">${setNav(section === 'source' || section === 'device' || section === 'service' ? 'sources' : section === 'scores' ? 'playback' : section)}</nav><div class="set-main fade-in">${body}</div></div>`;
   wireSettings();
   fillNames();
   if (section === 'diagnostics') { runDiagnostics(); $('loc-check').onclick = checkLocation; if ($('speed-check')) $('speed-check').onclick = checkSpeed; }
@@ -315,6 +320,7 @@ export async function showSettings(section = 'sources', arg) {
     });
   }
   if (section === 'people') renderPeople();
+  if (section === 'scores') renderScores();
   if ($('fs-set')) { $('fs-set').onclick = goFullscreen; renderFs(); }
   if (section === 'display') wireThisScreen();
   if (section === 'devices') {
@@ -329,6 +335,110 @@ export async function showSettings(section = 'sources', arg) {
       try { await api('/api/phone-keep', { body: { keep: b.dataset.v } }); await reloadSession(); showSettings('devices'); } catch (err) { toast(err.message); }
     });
   }
+}
+
+// ---- Settings → Playback → Scores: each person's own (lib/scores.js), saved as each control changes ----------------------------
+// The switch; the leagues as chips; favourite teams found by name in the chosen leagues' team lists (each asked for once,
+// when the search is first used) and kept as chips, a tap on one taking it off; how the strip moves; spoilers.
+let scSet = null, scLeagues = [];
+const scTeams = new Map(); // league id -> its teams (a promise), for the search and the chosen teams' logos
+const teamsOf = (id) => { if (!scTeams.has(id)) scTeams.set(id, api(`/api/scores/teams?league=${enc(id)}`).then(r => r.teams || [], () => { scTeams.delete(id); return []; })); return scTeams.get(id); };
+const scLogo = (u) => (u ? `<img src="${esc(sized(u, 96, 96))}" alt="">` : '');
+const scName = (id) => (scLeagues.find(l => l.id === id) || {}).name || '';
+function scRow(key, on, label, hint) {
+  return `<label class="set-row"><span><span class="set-label">${esc(label)}</span><span class="hint">${esc(hint)}</span></span><input type="checkbox" class="switch" data-sc="${key}" aria-label="${esc(label)}" ${on ? 'checked' : ''}></label>`;
+}
+async function renderScores() {
+  const box = $('sc-set');
+  if (!box) return;
+  try { const r = await api('/api/scores/settings'); scSet = r.settings; scLeagues = r.leagues || []; }
+  catch (err) { if (box.isConnected) box.innerHTML = `<div class="group"><div class="set-row"><span class="hint">${esc(err.message)}</span></div></div>`; return; }
+  if (!box.isConnected) return;
+  const s = scSet;
+  box.innerHTML = `<div class="group">${scRow('on', s.on, 'Scores in the player', 'Adds a scoreboard button to the player; it shows a strip under the picture.')}</div>
+    <div class="sc-needs${s.on ? '' : ' off'}" id="sc-needs"${s.on ? '' : ' inert'}>
+    <p class="group-h">Leagues</p>
+    <div class="group"><div class="set-row"><div class="chips sc-chips" role="group" aria-label="Leagues">${scLeagues.map(l => `<button type="button" class="chip${s.leagues.includes(l.id) ? ' on' : ''}" data-lg="${esc(l.id)}" aria-pressed="${s.leagues.includes(l.id)}">${scLogo(l.logo)}${esc(l.name)}</button>`).join('')}</div></div></div>
+    <p class="group-h">Favourite teams</p>
+    <div class="group"><div class="set-row col"><input class="field-s sc-find" id="sc-find" type="search" placeholder="Find a team" aria-label="Find a team" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      <div class="chips sc-chips" id="sc-found" role="group" aria-label="Teams found" hidden></div><div class="chips sc-chips" id="sc-favs" role="group" aria-label="Favourite teams"></div></div>
+      ${scRow('favFirst', s.favFirst, 'Favourites first', 'Their games lead each league.')}</div>
+    <p class="group-h">The strip</p>
+    <div class="group"><div class="set-row"><span><span class="set-label">Movement</span><span class="hint">Scrolling can be dragged; it waits a few seconds after you let go.</span></span>
+      <div class="seg sc-seg" role="radiogroup" aria-label="Movement" data-sc="move">${[['scroll', 'Scrolling'], ['page', 'A page at a time']].map(([v, label]) => `<button type="button" role="radio" aria-checked="${v === s.move}" class="${v === s.move ? 'on' : ''}" data-v="${v}">${label}</button>`).join('')}</div></div>
+      ${scRow('spoilers', s.spoilers, 'Show spoilers', 'Off blurs the scores of games still being played.')}</div>
+    </div>`;
+  drawFavs();
+  for (const id of new Set(s.teams.map(t => t.league))) teamsOf(id).then(() => drawFavs()); // (their logos)
+  // Each change is made here first (so a second made quickly builds on it: two teams added at once are both kept) and
+  // saved one after another. One not saved: the controls are drawn again as last saved.
+  let saved = { ...scSet }, line = Promise.resolve(), queued = 0;
+  const needs = () => { const n = $('sc-needs'); if (n) { n.classList.toggle('off', !scSet.on); n.inert = !scSet.on; } }; // (greyed out, and out of reach of keys too)
+  const redraw = () => {
+    box.querySelectorAll('input.switch[data-sc]').forEach(i => { i.checked = !!scSet[i.dataset.sc]; });
+    box.querySelectorAll('[data-lg]').forEach(b => { const on = scSet.leagues.includes(b.dataset.lg); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    box.querySelectorAll('.seg[data-sc="move"] button').forEach(x => { const on = x.dataset.v === scSet.move; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    needs(); drawFavs();
+  };
+  const save = (patch) => {
+    scSet = { ...scSet, ...patch }; queued++;
+    needs();
+    line = line.then(async () => {
+      try { saved = (await api('/api/scores/settings', { body: patch })).settings; scoresChanged(saved); if (queued === 1) { scSet = saved; drawFavs(); } }
+      catch (err) { toast(err.message); scSet = { ...saved }; if (box.isConnected) redraw(); }
+      finally { queued--; }
+    });
+    return line;
+  };
+  box.querySelectorAll('input.switch[data-sc]').forEach(i => { i.onchange = () => save({ [i.dataset.sc]: i.checked }); });
+  box.querySelector('.seg[data-sc="move"]').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]'); if (!b) return;
+    b.parentElement.querySelectorAll('button').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    save({ move: b.dataset.v });
+  });
+  box.querySelectorAll('[data-lg]').forEach(b => { b.onclick = () => {
+    const on = !b.classList.contains('on');
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    save({ leagues: [...box.querySelectorAll('[data-lg].on')].map(x => x.dataset.lg) });
+  }; });
+  // Find a team: by name or short name, in the chosen leagues (in all of them while none is chosen); a tap adds it.
+  let found = [], seq = 0;
+  const find = $('sc-find'), list = $('sc-found');
+  const look = async () => {
+    const q = find.value.trim().toLowerCase(), me = ++seq;
+    if (q.length < 2) { list.hidden = true; list.innerHTML = ''; return; }
+    const ids = scSet.leagues.length ? scSet.leagues : scLeagues.map(l => l.id);
+    const all = (await Promise.all(ids.map(async id => (await teamsOf(id)).map(t => ({ ...t, league: id }))))).flat();
+    if (me !== seq || !list.isConnected) return;
+    const has = new Set(scSet.teams.map(t => `${t.league}|${t.id}`));
+    found = all.filter(t => !has.has(`${t.league}|${t.id}`) && (t.name.toLowerCase().includes(q) || t.abbr.toLowerCase() === q)).slice(0, 8);
+    list.innerHTML = found.length ? found.map((t, i) => `<button type="button" class="chip" data-add="${i}">${scLogo(t.logo)}${esc(t.name)} · ${esc(scName(t.league))}</button>`).join('') : '<span class="hint">No team by that name.</span>';
+    list.hidden = false;
+  };
+  let typing = 0;
+  find.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(look, 150); });
+  list.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    const t = found[Number(b.dataset.add)]; if (!t) return;
+    find.value = ''; list.hidden = true; list.innerHTML = '';
+    save({ teams: [...scSet.teams, { league: t.league, id: t.id, abbr: t.abbr, name: t.name }] });
+    drawFavs();
+  });
+  $('sc-favs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm]'); if (!b) return;
+    save({ teams: scSet.teams.filter(t => `${t.league}|${t.id}` !== b.dataset.rm) });
+    drawFavs();
+  });
+}
+// The chosen teams, each a chip with its logo (once its league's list is here) and an × to take it off.
+async function drawFavs() {
+  const box = $('sc-favs');
+  if (!box || !scSet) return;
+  const lists = new Map(await Promise.all([...new Set(scSet.teams.map(t => t.league))].filter(id => scTeams.has(id)).map(async id => [id, await scTeams.get(id)])));
+  if (!box.isConnected) return;
+  box.innerHTML = scSet.teams.map(t => { const full = (lists.get(t.league) || []).find(x => x.id === t.id);
+    return `<button type="button" class="chip on" data-rm="${esc(`${t.league}|${t.id}`)}" aria-label="Remove ${esc(t.name)}">${scLogo(full && full.logo)}${esc(t.abbr)} · ${esc(scName(t.league))}<span class="sc-x" aria-hidden="true">✕</span></button>`; }).join('');
+  box.hidden = !scSet.teams.length;
 }
 
 // ---- Settings → Display: this screen's name, and which main screen it follows -------------------------------------

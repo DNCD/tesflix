@@ -11,7 +11,8 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-routes-'));
 fs.writeFileSync(path.join(dir, 'tesflix.json'), '{}');
 const PORT = 18096, BASE = `http://127.0.0.1:${PORT}`;
-Object.assign(process.env, { CONFIG_DIR: dir, PORT: String(PORT), ACCESS_CODE: 'DEV', UPDATE_CHECK: '0', YTDLP_AUTOUPDATE: '0', PUBLIC_URL: '', SPOTIFY: '0', NETFLIX: '0', PRIMEVIDEO: '0', APPLETV: '0', PLEX_URL: 'http://127.0.0.1:9' });
+Object.assign(process.env, { CONFIG_DIR: dir, PORT: String(PORT), ACCESS_CODE: 'DEV', UPDATE_CHECK: '0', YTDLP_AUTOUPDATE: '0', PUBLIC_URL: '', SPOTIFY: '0', NETFLIX: '0', PRIMEVIDEO: '0', APPLETV: '0', PLEX_URL: 'http://127.0.0.1:9',
+  TEST_SOURCE: '1' }); // (the test pattern: a multi-view's tiles, below)
 const { app } = await import('../server.js');
 const { WEB } = await import('../lib/webservices.js');
 
@@ -100,8 +101,8 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
 // method and a whole path; test/watch-test.mjs walks every route with only that cookie.
 {
   const watch = await import('../lib/watch.js');
-  const yes = ['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/subs/3', 'POST /api/watch/leave', 'POST /api/watch/cmd'];
-  const no = ['GET /api/watch/cmd', 'POST /api/watch/cmd/x', 'POST /api/watch/cmdx', 'POST /api/watch/level', 'POST /api/car/watchers/level', 'POST /api/car/front', 'POST /api/remote/cmd', 'POST /api/watch/session', 'GET /api/watch/leave', 'PUT /api/watch/cmd'];
+  const yes = ['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/view', 'GET /api/watch/subs/3', 'POST /api/watch/leave', 'POST /api/watch/cmd'];
+  const no = ['GET /api/watch/cmd', 'POST /api/watch/view', 'GET /api/watch/view/x', 'POST /api/watch/cmd/x', 'POST /api/watch/cmdx', 'POST /api/watch/level', 'POST /api/car/watchers/level', 'POST /api/car/front', 'POST /api/remote/cmd', 'POST /api/watch/session', 'GET /api/watch/leave', 'PUT /api/watch/cmd'];
   ok(yes.every(k => watch.allowed(...k.split(' '))) && !no.some(k => watch.allowed(...k.split(' '))), `a watch-along cookie: these ${yes.length} routes and no others (${no.length} near ones refused)`);
   ok(order.includes('POST /api/watch/cmd') && order.includes('POST /api/car/watchers/level'), '…its command route and the vehicle’s level route are routes of the router');
   // "Which one is that?" and renaming a follower (2026-12-09): the main screen's alone, on no other list.
@@ -120,7 +121,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   // The ones left account-wide by that review, bound since (2026-12-10): the screen's report, a following screen's stream, following,
   // asking, the picker's list and stills name this sign-in's own screen (myScreen, or reportingScreen for the report); a one-player
   // claim, a screen not another sign-in's (boundTo). The two lists filter by the id named and claim nothing. test/watch-test.mjs tries each.
-  const bound = { 'POST /api/car/state': /\breportingScreen\(/, 'GET /api/car/mirror': /\bmyScreen\(/, 'POST /api/car/follow': /\bmyScreen\(/, 'GET /api/car/mains': /\bmyScreen\(/, 'GET /api/car/still': /\bmyScreen\(/, 'POST /api/car/follow-ask': /\bmyScreen\(/, 'POST /api/car/take': /\bboundTo\(/ };
+  const bound = { 'POST /api/car/state': /\breportingScreen\(/, 'GET /api/car/mirror': /\bmyScreen\(/, 'GET /api/car/mirror/view': /\bmyScreen\(/, 'POST /api/car/follow': /\bmyScreen\(/, 'GET /api/car/mains': /\bmyScreen\(/, 'GET /api/car/still': /\bmyScreen\(/, 'POST /api/car/follow-ask': /\bmyScreen\(/, 'POST /api/car/take': /\bboundTo\(/ };
   const unbound = Object.entries(bound).filter(([k, rx]) => { const h = handler(k); return !h || !rx.test(h) || (k !== 'POST /api/car/take' && /\bcarOf\(/.test(h)); }).map(([k]) => k);
   const claims = ['GET /api/car/remotes', 'GET /api/car/watchers'].filter(k => /\bcarOf\(/.test(handler(k)));
   const carOfLeft = (source.match(/(?<!function )\bcarOf\(req\)/g) || []).length; // (/api/car/events, and /api/car/take once boundTo has passed)
@@ -137,6 +138,64 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   ok(!never.some(k => remote.chooserAllowed(...k.split(' '))) && remote.chooserAllowed('GET', '/api/src/plex/home') && remote.chooserAllowed('POST', '/api/remote/cmd'), `…none of ${never.length} near ones (naming itself, a title’s item, a stream, levels, other feeds, a deeper path)`);
 }
 
+// Multi-view (lib/multiview.js): its routes ahead of the API's "not here", none for a stranger; a screen's second view takes
+// the place of its first, two asked for at once too; MAX_MULTIVIEWS (4 unless set) for the whole server, whoever's and
+// whichever screen's; a view is its own person's and screen's, to read, change or end.
+{
+  const multiview = await import('../lib/multiview.js');
+  const ROUTES = ['POST /api/multi', 'GET /api/multi/:id', 'DELETE /api/multi/:id', 'GET /api/multi/:id/stream', 'GET /api/multi/:id/events', 'POST /api/multi/:id/tiles',
+    'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape', 'POST /api/multi/:id/heard'];
+  const notHere = app.router.stack.findLastIndex(l => !l.route && l.handle && /isn’t here any more/.test(l.handle.toString()));
+  const idx = (k) => app.router.stack.findIndex(l => l.route && [].concat(l.route.path).includes(k.split(' ')[1]) && l.route.methods[k.split(' ')[0].toLowerCase()]);
+  ok(notHere > 0 && ROUTES.every(k => idx(k) > 0 && idx(k) < notHere), `the ${ROUTES.length} multi-view routes are the router's, ahead of its “not here”`);
+  const bare = await Promise.all(ROUTES.map(k => k.split(' ')).map(([m, p]) => [m, p.replace(':id', '0a1b2c3d4e5f').replace(':slot', '1')])
+    .map(([m, p]) => fetch(BASE + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: m === 'POST' ? '{"tiles":[]}' : undefined }).then(r => r.status)));
+  ok(bare.every(s => s === 401), `…each refuses a request with no sign-in (${bare.join(', ')})`);
+  const ac = new AbortController(), A = 'scr-routes-multi-a01', B = 'scr-routes-multi-b01', C = 'scr-routes-multi-c01';
+  for (const c of [A, B, C]) await fetch(`${BASE}/api/car/events?car=${c}&screen=s1`, { headers: { Cookie: cookie }, signal: ac.signal }); // (three screens of this sign-in's, on)
+  const tiles = [{ sk: 'test', id: '1' }, { sk: 'test', id: '2' }];
+  const first = await req('POST', `/api/multi?car=${A}`, { tiles }), second = await req('POST', `/api/multi?car=${A}`, { tiles });
+  ok(first.status === 200 && second.status === 200 && second.body.id !== first.body.id && !multiview.get(first.body.id) && !!multiview.get(second.body.id) && multiview.count() === 1,
+    'a second view on the same screen takes the place of the first (the first ends)');
+  ok((await req('GET', `/api/multi/${first.body.id}?car=${A}`)).status === 404, '…the first is gone');
+  const config = await import('../lib/config.js');
+  ok(config.settings.maxMultiviews === 4, `MAX_MULTIVIEWS is four unless the owner sets it (${config.settings.maxMultiviews})`);
+  const onB = await req('POST', `/api/multi?car=${B}`, { tiles });
+  ok(onB.status === 200 && multiview.count() === 2 && !!multiview.get(second.body.id), `another screen has a view of its own beside it (${onB.status}, ${multiview.count()} playing)`);
+  // Another person's view (a friend's, on a screen of theirs; made here as the server keeps one): this sign-in may not read, change or end it.
+  const theirs = { id: 'fa1b2c3d4e5f', uid: 'friend-55', car: 'scr-routes-friend', ended: false, tiles: [], subs: new Set(), onEnd: [], epochs: [] };
+  multiview._views.set(theirs.id, theirs);
+  const atTheirs = await Promise.all([['GET', ''], ['GET', '/events'], ['POST', '/shape', { shape: 'side' }], ['DELETE', '']].map(([m, p, b]) => req(m, `/api/multi/${theirs.id}${p}?car=${A}`, b).then(r => r.status)));
+  ok(atTheirs.every(x => x === 404) && multiview.get(theirs.id) === theirs && multiview.count() === 3, `two people each hold a view at once; neither may touch the other's (${atTheirs.join(', ')})`);
+  config.settings.maxMultiviews = 3;
+  const busy = await req('POST', `/api/multi?car=${C}`, { tiles });
+  ok(busy.status === 503 && busy.body.code === 'MULTI_BUSY' && /plays 3 multi-views at a time, and 3 are playing/.test(busy.body.error) && multiview.count() === 3,
+    `the limit reached (three here): a fourth screen's view is refused, said plainly (${busy.status} “${busy.body && busy.body.error}”)`);
+  ok((await req('POST', `/api/multi?car=${A}`, { tiles })).status === 200 && multiview.count() === 3, '…while a screen that has one may still start another in its place');
+  multiview.end(theirs); config.settings.maxMultiviews = 4;
+  const whoM = await import('../lib/who.js');
+  const friendTest = await whoM.run(whoM.make('friend', '55', null), () => multiview.create({ car: 'scr-routes-friend', uid: '55', tiles: [{ sk: 'test', id: '1' }] })).then((v) => { multiview.end(v); return 'made'; }, (e) => e.code);
+  ok(friendTest === 'MULTI_NO_SOURCE', `a friend's multi-view has no test-pattern tile (the test stream is the owner's, as on the stream route: ${friendTest})`);
+  const twice = await Promise.all([1, 2].map(() => req('POST', `/api/multi?car=${C}`, { tiles })));
+  ok(twice.every(r => r.status === 200) && multiview.onScreen(C).length === 1 && twice.filter(r => multiview.get(r.body.id)).length === 1, `two asked for one screen at once: one view there (${twice.map(r => r.status).join(', ')}; ${multiview.onScreen(C).length} on it)`);
+  for (const v of [...multiview.onScreen(B), ...multiview.onScreen(C)]) await multiview.end(v);
+  second.body.id = multiview.forCar(A).id;
+  const id2 = second.body.id, asB = await Promise.all([['GET', ''], ['GET', '/stream?t=0'], ['GET', '/events'], ['POST', '/tiles', { sk: 'test', id: '3' }], ['DELETE', '/tiles/1'], ['POST', '/tiles/1', { play: false }], ['POST', '/shape', { shape: 'side' }], ['DELETE', '']]
+    .map(([m, p, b]) => req(m, `/api/multi/${id2}${p}${p.includes('?') ? '&' : '?'}car=${B}`, b).then(r => r.status)));
+  const still = multiview.get(id2);
+  ok(asB.every(s => s === 403) && still && still.tiles.filter(Boolean).length === 2 && still.shape === 'grid' && still.tiles[1].status !== 'paused', `…and that screen may not read, change or end it (${asB.join(', ')})`);
+  ok((await req('POST', `/api/multi?car=${A}`, { tiles: [] })).status === 400 && (await req('POST', `/api/multi?car=${A}`, { tiles: [...tiles, ...tiles, tiles[0]] })).status === 400 && multiview.get(id2), 'no tile, or five, is refused (one to four)');
+  ok((await req('POST', `/api/multi?car=${A}`, { tiles, shape: 'nothing' })).status === 400 && multiview.get(id2), '…and a shape there is not (the view playing left as it was)');
+  const solo = await req('POST', `/api/multi?car=${A}`, { tiles: [tiles[0]], shape: 'over' });
+  ok(solo.status === 200 && solo.body.tiles.length === 1 && solo.body.shape === 'over' && solo.body.large === 0 && solo.body.epochs[0].cells[0].w === 1440, `one tile is a view (${solo.status}, ${solo.body && solo.body.shape}, its cell ${solo.body && solo.body.epochs && solo.body.epochs[0].cells.map(c => `${c.w}×${c.h}`).join()})`);
+  second.body.id = solo.body.id;
+  ok((await req('DELETE', `/api/multi/${second.body.id}?car=${A}`)).status === 200 && multiview.count() === 0, 'its own screen ends it');
+  const after = await req('POST', `/api/multi?car=${B}`, { tiles });
+  ok(after.status === 200 && multiview.count() === 1, '…and then the other screen may start one');
+  multiview.endAll();
+  ac.abort();
+}
+
 // What a friend may call (lib/friends.js friendAllowed, each a method and a whole path since 2026-12-10): every route of the
 // router behind the sign-in gate (the routes ahead of it answer to a code or token of their own), each answered as listed
 // here. A route added later fails here until it is put in one list on purpose. The admin page's are refused by their prefix
@@ -149,31 +208,34 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     if (!layer.route && layer.handle && /\bwhoFor\(/.test(layer.handle.toString())) gate = true;
     if (gate && layer.route) for (const p of [].concat(layer.route.path)) for (const m of Object.keys(layer.route.methods)) if (m !== '_all') gated.add(`${m.toUpperCase()} ${p}`);
   }
-  const car = ['GET events', 'GET clock', 'GET mirror', 'GET mains', 'GET still', 'GET followers', 'GET remotes', 'GET watchers', 'POST follow', 'POST follow-ask', 'POST follow-answer', 'POST followers/level', 'POST followers/remove', 'POST followers/point',
+  const car = ['GET events', 'GET clock', 'GET mirror', 'GET mirror/view', 'GET mains', 'GET still', 'GET followers', 'GET remotes', 'GET watchers', 'POST follow', 'POST follow-ask', 'POST follow-answer', 'POST followers/level', 'POST followers/remove', 'POST followers/point',
     'POST followers/name', 'POST followers/stop', 'POST name', 'POST rear-signin', 'POST front', 'POST state', 'POST remote-code', 'POST remotes/disconnect', 'POST remotes/remove', 'POST remotes/level', 'POST queue', 'POST queue/next', 'POST watch-code',
     'POST watchers/remove', 'POST watchers/level', 'POST watchers/point', 'POST watchers/name', 'POST take'].map(k => k.replace(' ', ' /api/car/'));
   const svc = (base, gets, posts) => [...gets.map(a => `GET ${base}/${a}`), ...posts.map(a => `POST ${base}/${a}`)];
   const YES = new Set([
     'GET /api/session', 'POST /api/news/seen', 'POST /api/tips/seen', 'POST /api/pins', 'POST /api/accounts/name', 'POST /api/vehicle', 'POST /api/client-error', 'POST /api/phone-keep', 'POST /api/card-art', 'GET /api/speed', 'POST /api/health', 'GET /api/avatar',
     'GET /api/profiles', 'POST /api/profiles/ask', 'POST /api/profiles/switch', 'POST /api/pair', 'GET /api/pair/:code/status', ...car,
-    ...svc('/api/remote', ['session', 'events'], ['queue', 'name', 'cmd']), ...svc('/api/watch', ['session', 'events', 'clock', 'mirror', 'art', 'subs/:sub'], ['cmd', 'leave']),
+    ...svc('/api/remote', ['session', 'events'], ['queue', 'name', 'cmd']), ...svc('/api/watch', ['session', 'events', 'clock', 'mirror', 'art', 'view', 'subs/:sub'], ['cmd', 'leave']),
     'GET /api/sources', 'POST /api/sources/:sk', 'GET /api/sources/:sk/libraries', 'POST /api/sources/:sk/libraries', 'POST /api/sources/:sk/streams/remove', 'POST /api/sources/:sk/refresh', 'POST /api/sources/:sk/remove', // (their own Live TV's: eight hex digits)
     'GET /api/stream/:sk/:id', 'GET /api/src/netflix/home', 'GET /api/src/prime/home', 'GET /api/src/prime/search', 'GET /api/src/appletv/home', 'GET /api/src/appletv/search', 'GET /api/src/netflix/item/:id', 'GET /api/src/netflix/next/:id', 'POST /api/src/netflix/progress',
     'GET /api/src/ytv/item/:id', 'GET /api/src/ytv/next/:id', 'POST /api/src/ytv/progress', 'GET /api/src/prime/item/:id', 'GET /api/src/prime/next/:id', 'GET /api/src/appletv/next/:id', 'GET /api/src/appletv/item/:id',
     ...svc('/api/src/:sk', ['home', 'section/:key', 'section/:key/:what', 'search', 'children/:id', 'item/:id', 'next/:id', 'music/:key', 'music/:key/:what', 'mpl/:id', 'tracks/:id', 'img', 'subs/:id/:sub', 'live/groups', 'live/channels', 'live/guide'], ['progress', 'watched', 'live/fav']),
     'GET /api/src/tv/live/groups', 'GET /api/src/tv/live/channels', 'POST /api/plexlive/enable', // (Plex Channels: their own switch)
+    'GET /api/scores', 'GET /api/scores/settings', 'POST /api/scores/settings', 'GET /api/scores/teams', 'GET /api/scores/img', 'GET /api/scores/sample', // (Scores: their own settings and strip)
     ...svc('/api/yt', ['status', 'signin', 'music-rate/:id', 'live', 'live/:cat', 'feed/:kind'], ['signin', 'signout', 'enable', 'warm', 'music', 'music-rate', 'music-warm']),
     ...svc('/api/ytv', ['status', 'signin', 'guide', 'home', 'play', 'category', 'library'], ['signin', 'signout', 'open', 'leave']),
     ...svc('/api/prime', ['signin', 'status', 'home', 'more', 'row', 'guide', 'search', 'subs'], ['signin', 'signout', 'open', 'seek', 'control', 'subs']),
     ...svc('/api/appletv', ['status', 'check', 'home', 'row', 'room', 'search', 'subs'], ['signin', 'pair', 'signout', 'open', 'leave', 'seek', 'control', 'subs']),
     ...svc('/api/netflix', ['status', 'playing', 'home', 'more', 'search', 'title/:id', 'subs'], ['pair', 'control', 'profile', 'open', 'seek', 'subs', 'leave', 'close', 'signout']),
-    ...svc('/api/web/:svc', ['status', 'playing', 'home', 'search', 'subs'], ['to-signin', 'pair', 'control', 'open', 'seek', 'subs', 'leave', 'close', 'signout']),
+    ...svc('/api/web/:svc', ['status', 'playing', 'home', 'search', 'subs', 'profiles/pic/:n'], ['to-signin', 'pair', 'control', 'open', 'seek', 'subs', 'leave', 'close', 'signout', 'profiles', 'profiles/pick', 'profiles/pin', 'profiles/cancel']), // (profiles: their own sheet, public/svcwho.js)
     ...svc('/api/spotify', ['ready', 'liked/:id'], ['pair', 'liked', 'speed', 'seek', 'picture', 'release', 'signout']),
     ...svc('/api/gfn', ['status', 'signin', 'games', 'session'], ['signin', 'signout', 'session', 'ad']), 'DELETE /api/gfn/session',
     ...svc('/api/xbox', ['status', 'signin', 'games', 'consoles', 'consoles/:id/status'], ['signin', 'consoles/:id/wake', 'signout']),
     ...svc('/api/stremio', ['signin', 'streams/:id'], ['signin', 'signout', 'stream']),
     ...svc('/api/twitch', ['status', 'signin', 'top', 'categories', 'category/:name', 'search', 'following', 'channel/:login'], ['enable', 'signin', 'signout', 'follow']),
     'GET /api/games/art', 'POST /api/ps/pair', 'GET /api/ps/psn', 'GET /api/ps/psn/:id/status', 'POST /api/ps/signout',
+    'POST /api/multi', 'GET /api/multi/:id', 'DELETE /api/multi/:id', 'GET /api/multi/:id/stream', 'GET /api/multi/:id/events', // (a multi-view of their own, on their own screen)
+    'POST /api/multi/:id/tiles', 'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape', 'POST /api/multi/:id/heard',
   ]);
   // A route of several actions (`:act`): the actions a friend has, and near ones refused. (Each action's own route, where it has
   // one, is listed above.)
@@ -187,7 +249,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     'POST /api/games/ps/:id/remove', 'POST /api/games/pc/window', 'POST /api/games/link', 'GET /api/games/pc/:id/status', 'POST /api/games/pc/:id/remove']);
   const admin = (k) => / \/api\/admin\//.test(k);
   const SAMPLE = { sk: 'plex', id: '101', code: 'ABCD2345', svc: 'disney', key: '1', what: 'all', sub: '3', name: 'x', login: 'someone', kind: 'home', cat: 'gaming', file: 'x', n: '1', sid: 'x' };
-  const OVER = { '/api/sources/': { sk: '0a1b2c3d' }, '/api/ps/psn/': { id: '0123456789abcdef' }, '/api/netflix/title/': { id: '81758875' }, '/api/xbox/consoles/': { id: 'F400000000000001' } };
+  const OVER = { '/api/multi/': { id: '0a1b2c3d4e5f', slot: '3' }, '/api/sources/': { sk: '0a1b2c3d' }, '/api/ps/psn/': { id: '0123456789abcdef' }, '/api/netflix/title/': { id: '81758875' }, '/api/xbox/consoles/': { id: 'F400000000000001' } };
   const fill = (k) => { const [m, p] = k.split(' '), o = Object.entries(OVER).find(([pre]) => p.startsWith(pre)); return [m, p.replace(/:(\w+)/g, (_, n) => (o && o[1][n]) || SAMPLE[n] || 'x1')]; };
   const unlisted = [...gated].filter(k => !YES.has(k) && !NO.has(k) && !ACTS[k] && !admin(k));
   const stale = [...YES, ...NO, ...Object.keys(ACTS)].filter(k => !gated.has(k));
@@ -200,8 +262,8 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   // Near ones: a method a route doesn't have, a deeper or longer path, another source's settings, case, the test stream.
   const near = ['GET /api/car/state', 'POST /api/car/events', 'GET /api/car/follow', 'POST /api/car/statex', 'POST /api/car/state/x', 'GET /api/car/followers/level', 'POST /api/profiles', 'GET /api/profiles/switch', 'GET /api/sources/0a1b2c3d', 'GET /api/sources/0a1b2c3d/remove',
     'POST /api/sources/plex', 'POST /api/sources/youtube/remove', 'POST /api/sources/plex/remove', 'POST /api/sources/plex-friendown01x/remove', 'POST /api/sources/plex-friendown01x/refresh', 'POST /api/sources/plex-friendown01x/streams/remove', 'GET /api/sources/plex-friendown01x', 'POST /api/sources/plex-FRIENDOWN/libraries', 'POST /api/sources/plex-/libraries', 'POST /api/sources/plex-friendown01xyz/libraries', 'POST /api/sources/plexx/libraries', 'GET /api/sources/youtube/libraries', 'POST /api/sources/plex-a/libraries/x', 'POST /api/src/plex/home', 'DELETE /api/src/plex/home', 'GET /api/src/plex/home/x', 'GET /api/src/plex/progress', 'GET /api/src/plex/item/1/x',
-    'GET /api/stream/test', 'GET /api/stream/TEST/x', 'GET /api/stream/plex/1/x', 'GET /api/twitch/top/x', 'GET /api/twitch/category', 'GET /api/yt/feed/a/b', 'POST /api/yt/status', 'GET /api/yt/enable', 'POST /api/netflix/status', 'GET /api/netflix/open',
-    'POST /api/web/disney/home', 'GET /api/web/disney/pair', 'POST /api/remote/session', 'GET /api/remote/cmd', 'POST /api/watch/events', 'GET /api/watch/cmd', 'GET /api/accounts/name', 'GET /api/spotify/pair', 'POST /api/spotify/ready',
+    'GET /api/stream/test', 'GET /api/stream/TEST/x', 'POST /api/multi/0a1b2c3d4e5f/tiles/4', 'DELETE /api/multi/0a1b2c3d4e5f/tiles/x', 'PUT /api/multi/0a1b2c3d4e5f/shape', 'GET /api/multi/0a1b2c3d4e5f/tiles', 'GET /api/stream/plex/1/x', 'GET /api/twitch/top/x', 'GET /api/twitch/category', 'GET /api/yt/feed/a/b', 'POST /api/yt/status', 'GET /api/yt/enable', 'POST /api/netflix/status', 'GET /api/netflix/open',
+    'POST /api/web/disney/home', 'GET /api/web/disney/pair', 'GET /api/web/disney/profiles/pick', 'GET /api/web/disney/profiles', 'GET /api/web/disney/profiles/cancel', 'GET /api/web/disney/profiles/pic/123', 'GET /api/web/disney/profiles/pic/x', 'POST /api/web/disney/profiles/pin/1', 'POST /api/remote/session', 'GET /api/remote/cmd', 'POST /api/watch/events', 'GET /api/watch/cmd', 'GET /api/accounts/name', 'GET /api/spotify/pair', 'POST /api/spotify/ready',
     'GET /api/admin/live', 'GET /api/Admin/live', 'GET /API/car/state', 'POST /api/CAR/state', 'GET /api/diag/', 'PUT /api/car/state', 'DELETE /api/car/queue'];
   // Their Plex servers: which libraries show for them (the owner's as shared with them, and the others on their account), and a name for one of their own.
   const plexOwn = ['GET /api/sources/plex/libraries', 'POST /api/sources/plex/libraries', 'GET /api/sources/plex-friendown01x/libraries', 'POST /api/sources/plex-friendown01x/libraries', 'POST /api/sources/plex-friendown01x'].filter(k => !friendAllowed(...k.split(' ')));
@@ -210,7 +272,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   ok(!nearWrong.length, `friends: ${near.length} near ones refused (a method a route doesn't have, a longer path, another source's settings, case)${nearWrong.length ? ` (ALLOWED: ${nearWrong.join(', ')})` : ''}`);
   // A friend's phone, watch-along device and chooser reach no more than a friend does (each list sits inside this one).
   const inside = (list) => list.filter(r => !friendAllowed(...fill(r)));
-  const out = [...inside(remote.PHONE), ...inside(remote.CHOOSER), ...inside(['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/subs/:sub', 'POST /api/watch/cmd', 'POST /api/watch/leave'].filter(k => watch.allowed(...fill(k))))];
+  const out = [...inside(remote.PHONE), ...inside(remote.CHOOSER), ...inside(['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/view', 'GET /api/watch/subs/:sub', 'POST /api/watch/cmd', 'POST /api/watch/leave'].filter(k => watch.allowed(...fill(k))))];
   ok(!out.length, `friends: a friend's phone (${remote.PHONE.length}), a chooser (${remote.CHOOSER.length}) and a watch-along device reach only what a friend may${out.length ? ` (NOT A FRIEND'S: ${out.join(', ')})` : ''}`);
 }
 

@@ -13,7 +13,10 @@
 // pick what plays for everyone (askWhere). The server checks the level on every command.
 // It follows only once the main screen has allowed it, on any network (askFollow); with more than one
 // main screen on, the person chooses (showPicker).
-import { FrameMeter, Player, audioContext, followPlace, followSongKey, followVolume, movedOnFrom, setMasterVolume, soundLines } from './player.js';
+// A multi-view on the main screen: its tiles, as that screen has them, the tile heard heard (public/mvmirror.js); the
+// controls are the tile heard's (its time, play or pause and skips at Control), and at Control a tap on another tile hears
+// it for everyone. No subtitles.
+import { FrameMeter, Player, audioContext, filmShift, followPlace, followSongKey, followVolume, movedOnFrom, setMasterVolume, soundLines } from './player.js';
 import { playGame } from './game.js';
 import { $, LEVEL_NAME, closeLockCard, drawFsBtn, enc, esc, fsToggle, levelChip, lockCard, onFsChange, pulseChip, queueRows, queueTo, routeNow, skipTally } from './util.js';
 import { carId, isRear, setScreenRole } from './phones.js';
@@ -25,6 +28,7 @@ import { holdButton } from './settings.js';
 import { CaptionLayer, SubLoader } from './captions.js';
 import { isOne, mayPlay, movedNotice } from './takeover.js';
 import { closeBrowse, openBrowse } from './choose.js';
+import { openMirror } from './mvmirror.js';
 
 // ---- The server's clock --------------------------------------------------------------------
 // The quickest of five round trips: the server's time is taken to be halfway through it.
@@ -96,7 +100,7 @@ function levelSaid(was) {
 }
 
 // ---- Following --------------------------------------------------------------------------
-let lead = null, st = null, view = null, fp = null, gp = null, shown = '', retryTimer = null, hideTimer = null;
+let lead = null, st = null, view = null, fp = null, gp = null, mv = null, shown = '', retryTimer = null, hideTimer = null; // (mv: a multi-view's mirror, whose player is fp)
 let subPick, subShown = null, seeking = false; // (subPick: this screen's own choice of subtitles; undefined: the front's)
 let captions = null, subs = null;
 
@@ -162,6 +166,7 @@ function ensureView() {
   { let mouseAt = 0; view.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY) || performance.now() - mouseAt < 250) return; mouseAt = performance.now(); showControls(); }); }
   view.addEventListener('click', (e) => {
     const b = e.target.closest('[data-f]');
+    if (!b && mv && q('.f-menu').hidden && hearTap(e)) return;
     if (!b) { if (!q('.f-menu').hidden) return closeMenu(); return q('.controls').classList.contains('hide') ? showControls() : hideControls(); }
     e.stopPropagation();
     act(b.dataset.f);
@@ -205,6 +210,14 @@ function ensureView() {
 }
 
 const skip = skipTally((d) => toFront({ type: 'skip', d: Math.max(-600, Math.min(600, d)) }).catch(() => {}));
+// A multi-view: a tap on a tile not heard, at Control, hears it for everyone (the main screen does, and this one follows).
+function hearTap(e) {
+  const slot = mv.tileAt(e.clientX, e.clientY);
+  if (slot == null || slot === mv.p.heard || !can('control') || offline) return false;
+  toFront({ type: 'hear', slot }).catch(() => {});
+  showControls();
+  return true;
+}
 function act(f) {
   if (f === 'close') return closeAsk();
   if (f === 'cc') return q('.f-menu').hidden ? openSubs() : closeMenu();
@@ -429,9 +442,11 @@ function render() {
   q('.f-who').setAttribute('aria-label', `${mainName()}, ${LEVEL_NAME[level] || 'Watch'}`);
   q('[data-f="browse"]').hidden = !can('choose'); // (Browse: at Choose only)
   view.classList.toggle('f-game', !!st && st.view === 'game');
-  view.classList.toggle('f-live', !!st && !!st.live);
-  q('.f-title').textContent = (st && st.title) || '';
-  q('.f-sub').textContent = (st && st.sub) || '';
+  const h = mv && mv.heardTile(); // (a multi-view: its tile heard, as this screen has it already)
+  view.classList.toggle('f-multi', !!mv);
+  view.classList.toggle('f-live', h ? !!h.live : !!st && !!st.live);
+  q('.f-title').textContent = (h ? h.title : st && st.title) || '';
+  q('.f-sub').textContent = h ? '' : (st && st.sub) || '';
   const playing = !!st && st.state === 'playing';
   const pb = q('[data-f="play"]');
   pb.innerHTML = playing ? PAUSE_SVG : PLAY_SVG;
@@ -448,15 +463,17 @@ const meter = new FrameMeter();
 function tick() {
   if (!view || view.hidden) return;
   if (st && st.view === 'music') return tickMusic();
-  const t = fp ? fp.currentTime : 0, d = (st && st.duration) || 0;
+  // (The film's time: the stream's, moved by the main screen's seeks, player.js filmShift. A multi-view: the tile heard's own.)
+  const h = mv && mv.heardTile(), live = h ? !!h.live : !!(st && st.live);
+  const t = h ? mv.heardTime() || 0 : fp && !mv ? fp.currentTime + filmShift(st) : 0, d = h ? h.duration || 0 : !mv && st && st.duration || 0;
   if (!seeking) {
-    q('.f-time').textContent = st && st.live ? 'Live' : fmt(t);
-    q('.f-dur').textContent = d && !(st && st.live) ? `−${fmt(Math.max(0, d - t))}` : '';
+    q('.f-time').textContent = live ? 'Live' : fmt(t);
+    q('.f-dur').textContent = d && !live ? `−${fmt(Math.max(0, d - t))}` : '';
     const pct = d ? Math.max(0, Math.min(100, t / d * 100)) : 0;
     q('.f-seek').value = String(Math.round(pct * 10)); q('.f-seek').style.setProperty('--pct', `${pct}%`);
   }
   q('.spinner').hidden = !(fp && fp.state === 'buffering');
-  subs.tick(fp ? t : -1);
+  subs.tick(fp && !mv ? t : -1);
   // Playback details (this screen's own setting): how far from the main screen, how evenly the pictures come (FrameMeter).
   const el = q('.follow-stats'), want = !!prefs().details;
   const on = want && fp && fp.state === 'playing' && frontAt();
@@ -472,6 +489,7 @@ function tick() {
 function closeAll() {
   closeMusicSound();
   clearTimeout(retryTimer);
+  if (mv) { mv.close(); mv = null; fp = null; } // (its player with it)
   if (fp) { fp.destroy(); fp = null; }
   meter.watch(null);
   if (gp) { const g = gp; gp = null; try { g.stop(); } catch {} } // (only this screen's watching ends: the server passes nothing of it to the game)
@@ -497,7 +515,13 @@ function open() {
   if (!lead || !at) return;
   shown = `${st.sk}/${st.id}`;
   subPick = undefined; subShown = null; subs.want(null);
-  const me = fp = new Player(q('canvas'), (t) => `/api/car/mirror?car=${enc(carId)}&t=${Math.max(0, t).toFixed(3)}`, { silent: true, follow: frontAt, movedOn: movedOnFrom(shown, () => (lead && st && st.view === 'player' ? `${st.sk}/${st.id}` : '')) });
+  const urlFor = (t) => `/api/car/mirror?car=${enc(carId)}&t=${Math.max(0, t).toFixed(3)}`, movedOn = movedOnFrom(shown, () => (lead && st && st.view === 'player' ? `${st.sk}/${st.id}` : ''));
+  // A multi-view: its tiles from its sheet, laid out as the main screen has them (its small ones clear of this screen's buttons).
+  if (st.sk === 'multi') {
+    mv = openMirror({ canvas: q('canvas'), box: view, urlFor, stateUrl: `/api/car/mirror/view?car=${enc(carId)}`, follow: frontAt, movedOn, keepOf: () => [...view.querySelectorAll('.p-close, .p-tools, .transport, .vbright:not([hidden])')] });
+    mv.onChange = () => { if (mv && view) render(); };
+  }
+  const me = fp = mv ? mv.p : new Player(q('canvas'), urlFor, { silent: true, follow: frontAt, movedOn });
   if (soundOn) me.sound(true); // (on from an earlier title: this one starts with it)
   me.addEventListener('info', () => { if (fp === me) drawVol(); });
   // (The front moved to a stream this one can't carry on from, or its stream isn't kept yet: start again where the front is.)
@@ -507,7 +531,7 @@ function open() {
     if (e.detail.state === 'playing') showControls(); else if (e.detail.state === 'paused') showControls(true);
   });
   me.open(at.t);
-  loadSubs();
+  if (!mv) loadSubs();
 }
 
 /** The server says whom this screen follows (null: it is on its own; `d`: why, and what was playing). */
@@ -550,8 +574,8 @@ export function update(state) {
   if (shown !== `${state.sk}/${state.id}`) { closeAll(); shown = ''; blank(); }
   // (Once the front says where it is: open() waits for that. And once its picture plays: before, the server may not have its
   // stream yet, and asking then is refused, NOT_HELD, which said "Stream answered 409" at every title change.)
-  if (!fp && (state.state === 'playing' || state.state === 'paused')) open();
-  else if (fp) loadSubs();
+  if (!fp && (state.state === 'playing' || state.state === 'paused' || state.sk === 'multi')) open(); // (a multi-view's sheet plays whatever its tile heard is doing: starting, failed)
+  else if (fp && !mv) loadSubs();
   syncClock();
 }
 // ---- Music on the main screen ------------------------------------------------------------------------------------
@@ -658,7 +682,7 @@ function unfollow(d = {}) {
 }
 
 // What Diagnostics (and a test) can see: this screen's place and the front's, now.
-export const followStats = () => { const fp_ = fp || mp; return fp_ && { music: !fp && !!mp, t: fp_.currentTime, state: fp_.state, front: fp ? frontAt() : musicAt(), drawn: fp_.stats.drawn, dropped: fp_.stats.dropped,
+export const followStats = () => { const fp_ = fp || mp; return fp_ && { music: !fp && !!mp, multi: mv ? { heard: fp_.heard, tile: mv.heardTime(), anchors: mv.anchorsOf(fp_.heard), shown: fp_.shown.map(r => ({ ...r })), frozen: [...fp_.frozen.keys()], track: fp_.sTrack, slots: fp_.soundSlots.slice() } : null, t: fp_.currentTime, state: fp_.state, front: fp ? frontAt() : musicAt(), drawn: fp_.stats.drawn, dropped: fp_.stats.dropped, stalls: fp_.stats.stalls, ahead: fp_._ahead(),
   sound: fp_.hasAudio ? (fp_.volume ? 'on' : 'muted') : fp_.soundIn ? 'starting' : 'off', soundable: fp_.soundable, latency: fp_.clock && fp_.clock.latency, trim: fp_.clock && fp_.clock.trim,
   trimLo: fp_.clock && fp_.clock.trimLo, trimHi: fp_.clock && fp_.clock.trimHi, lined: fp_.clock && fp_.clock.lined, anchors: fp_.stats.anchors || 0, ctx: fp_.clock && fp_.clock.ctx ? fp_.clock.ctx.state : null, subs: subShown, cues: captions ? captions.cues.length : 0 }; };
 

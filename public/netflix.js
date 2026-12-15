@@ -4,18 +4,20 @@
 // Signed in: a live picture of this person's Netflix, running in a Chrome on the server, to
 // look around and pick something. When a film is playing, "Watch here" hands it to the
 // vehicle's own player (a clean recording of Netflix's player, which plays in Drive too).
-import { $, esc, goTo, isTesla, routeNow } from './util.js';
+import { $, esc, goTo, isTesla, leaveOnClose, routeNow } from './util.js';
 import { backdrop, chrome, lastArt } from './app.js';
 import { api, hooks, reloadSession, signedOutBy, toast, view as page } from './core.js';
 import { closePlayer, current, netflixSync, openPlayer } from './playback.js';
 import { readyLine, setupPage, waitLine } from './setup.js';
 import { attach, viewUrl } from './netflix-view.js';
-import { addRows, asking, homeWaiting, renderHome, renderPin, renderSearch, renderTitle, stopHome } from './netflix-home.js';
+import { addRows, asking, homeWaiting, profilesNow, renderHome, renderSearch, renderTitle, stopHome } from './netflix-home.js';
+import { whoSheet } from './svcwho.js';
 import { skeletonWideCards } from './cards.js';
 import { stopMusic } from './music.js';
 import { mayPlay, maySignIn } from './takeover.js';
 import { askWhere } from './follow.js';
 import { formHtml, formParts, newDevice, ownForm, renewQr, signinUrl } from './signin-form.js';
+import { takeTile } from './mvadd.js';
 
 let view = null, timer = null, watching = false, armed = true, asked = 0;
 export function closeNetflix() { clearTimeout(timer); stopHome(); if (view) { view.close(); view = null; } }
@@ -172,7 +174,7 @@ async function growRows(g) {
   }
 }
 // What the buttons on our pages do.
-const handlers = () => ({ play: (id, title) => begin(id, title), title: titlePage, tab: (k) => ours(k), own: () => { stopHome(); live(false); }, back: () => ours(tabNow), search: searchPage, profile: changeProfile });
+const handlers = () => ({ play: (id, title) => begin(id, title), title: titlePage, tab: (k) => ours(k), own: () => { stopHome(); live(false); }, back: () => ours(tabNow), search: searchPage, who: openWho });
 // Netflix's own search, its titles drawn as ours. The one search box at the top searches Netflix while Netflix's page is up (app.js).
 let searchSeq = 0, searchShown = ''; // (the newest search wins; what is showing isn't searched for again)
 export function searchNetflix(q, typing) {
@@ -190,19 +192,22 @@ async function searchPage(q) {
   renderSearch(q, (r && r.items) || [], handlers());
   watchLoop(() => searchPage(q));
 }
-// Another of the account's profiles. One with a lock on it is opened on Netflix's own page, which asks for its PIN.
-async function changeProfile(p) {
-  if (!p || p.current) return ours('home');
-  const change = async (pin) => {
-    await api('/api/netflix/profile', { body: pin ? { id: p.id, pin } : { id: p.id }, timeout: 45000 });
-    toast(`Watching as ${p.name}`);
-    if (here()) ours('home', true); // (another person's rows: nothing kept from the last one)
+// Who is watching: the account's profiles (as read with its front page) in TesFlix's sheet (svcwho.js). One with a lock
+// on it gets our keypad: its PIN is passed to Netflix's page, which says whether it is right, and kept nowhere. Netflix's
+// own page whenever a change doesn't take; refused in one line while a film is open (its one tab).
+function openWho() {
+  const told = (err) => { if (err && err.status === 409) err.refused = true; if (err && err.code === 'NF_PIN') { err.wrong = true; err.message = 'That PIN isn’t right.'; } return err; };
+  const change = async (p, pin) => {
+    try { await api('/api/netflix/profile', { body: pin ? { id: p.id, pin } : { id: p.id }, timeout: 45000 }); return 'ok'; }
+    catch (err) { if (err && err.code === 'NF_PIN_ASKED') return { pin: 4 }; if (err && err.code === 'NF_PROFILE') return null; throw told(err); }
   };
-  // A profile with a lock on it: its PIN is asked for here and passed to Netflix, which says whether it is right.
-  if (p.locked) return renderPin(p, { back: () => ours(tabNow), pin: async (pin) => { try { await change(pin); return ''; } catch (err) { return err && err.code === 'NF_PIN' ? 'That PIN isn’t right. Try again.' : (err && err.message) || 'Netflix didn’t answer.'; } } });
-  homeWaiting('home', skeletonWideCards());
-  try { await change(''); }
-  catch (err) { toast((err && err.message) || 'Netflix didn’t change the profile.'); if (here()) ours('home'); }
+  whoSheet({ name: 'Netflix',
+    list: async () => profilesNow(),
+    pick: async (p) => (p.on ? 'same' : p.locked ? { pin: 4 } : change(p, '')),
+    pin: (p, digits) => change(p, digits),
+    own: () => { stopHome(); live(false); },
+    done: (p) => { toast(`Watching as ${p.name}`); if (here()) ours('home', true); }, // (another person's rows: nothing kept from the last one)
+  });
 }
 // A title's own page: what it is, and for a show its seasons and episodes.
 async function titlePage(id) {
@@ -235,6 +240,7 @@ function watchLoop(again) {
 // asked "Play where?" first (public/follow.js); `justHere`: answered already.
 export const playNetflix = (id, justHere = false) => begin(id, '', justHere, true);
 async function begin(id, title = '', justHere = false, byId = false) {
+  if (takeTile('netflix', id, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (starting || (watching && !byId)) return;
   if (!justHere && askWhere('video', { sk: 'netflix', id: String(id), title }, () => begin(id, title, true, byId))) return;
   starting = true; watching = true; armed = false;
@@ -243,6 +249,10 @@ async function begin(id, title = '', justHere = false, byId = false) {
     stopMusic(); // (the person's one sound card on the server is Netflix's from here)
     stopHome(); // (the page under the player stops turning its hero over while a film plays)
     await api('/api/netflix/open', { body: { id: String(id) } }); openPlayer('netflix', 'film');
+    // (Left when its player closes or goes on to another source, wherever the screen is: a title started by id from a phone,
+    // Up Next or Play here was left only from Netflix's page of ours, and played on in its tab until it was put away. That page's loops do it while it is up.)
+    leaveOnClose('netflix', { watching: () => watching, starting: () => starting, pageOwns: () => here() && !!page.querySelector('.nfh, .nf'), showing: () => (current ? current.sk : ''),
+      leave: async () => { watching = false; await api('/api/netflix/leave', { body: {} }).catch(() => {}); } });
   }
   catch (err) { watching = false; toast((err && err.message) || 'Netflix didn’t open that.'); }
   finally { starting = false; }

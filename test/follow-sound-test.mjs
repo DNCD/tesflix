@@ -1,8 +1,9 @@
 // The rear screen following with sound (public/player.js): the speed that closes a difference
-// from the front, what is done at each size of difference, the volume slider's off and on, and
-// the audio clock's place staying whole through a new speed and a move.
+// from the front, what is done at each size of difference, the volume slider's off and on (and the main screen's, with its
+// boost: public/lift.js), and the audio clock's place staying whole through a new speed and a move.
 // Usage: node test/follow-sound-test.mjs   (part of npm test)
-import { followTrim, followHow, followVolume, followPlace, followSongKey, streamSecond, soundHeard, Player, TRIM_MAX, FOLLOW_VOL_MIN, _FollowClock, soundCapable, aacPlayable, copySound } from '../public/player.js';
+import { followTrim, followHow, followVolume, followPlace, followSongKey, streamSecond, soundHeard, recordedFrom, filmShift, Player, TRIM_MAX, FOLLOW_VOL_MIN, _FollowClock, soundCapable, aacPlayable, copySound, BOOST_MAX as PLAYER_BOOST_MAX } from '../public/player.js';
+import { BOOST_MAX, LIFT_SNAP, LIFT_TOP, LIFTS_KEPT, boostIn, gainOf, keepLift, liftAt, liftFor, liftHeard, liftLevel, liftOf, liftSource } from '../public/lift.js';
 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
@@ -38,6 +39,50 @@ ok(followVolume(5, true, false) === 0 && followVolume(0, true, false) === 0, 'on
 ok(followVolume(2, true, true) === 0, 'on, touched at the bottom: off');
 ok(followVolume(140, true, false) === 100 && followVolume(-5, true, false) === 0, 'kept to 0–100');
 ok(followVolume(40, false, false) === 40, 'off at the bottom and dragged up again in the same touch: on');
+
+// ---- The main screen's slider, with its boost (public/lift.js) ----
+ok(BOOST_MAX === 4 && LIFT_TOP === 400 && PLAYER_BOOST_MAX === BOOST_MAX, 'the boost goes up to 400 % (+12 dB), the same number the player keeps to');
+ok(liftAt(0) === 0 && liftAt(50) === 0.25 && liftAt(100) === 0.5 && liftAt(250) === 0.75 && liftAt(400) === 1, 'muted at the foot, 100 % at the middle mark, 400 % at the top, even steps each side');
+ok(liftOf(0) === 0 && liftOf(0.25) === 50 && liftOf(1) === 400 && near(liftOf(0.75), 250), 'a place on the slider is the level there');
+ok(liftOf(0.5) === 100 && liftOf(0.5 + LIFT_SNAP - 1e-6) === 100 && liftOf(0.5 - LIFT_SNAP + 1e-6) === 100, `within ${LIFT_SNAP * 100} % of the slider either side of the mark: 100 % (normal is easy to find again)`);
+ok(liftOf(0.5 + LIFT_SNAP + 0.001) > 100 && liftOf(0.5 - LIFT_SNAP - 0.001) < 100, '…past it: above or below');
+let round = true;
+for (let p = 0; p <= LIFT_TOP; p++) if (liftLevel(liftOf(liftAt(p))) !== p && Math.abs(liftAt(p) - 0.5) >= LIFT_SNAP) round = false;
+ok(round, 'every level outside the snap is found again at its own place');
+ok(liftLevel(-20) === 0 && liftLevel(999) === 400 && liftLevel(150.6) === 151 && liftLevel('x') === 0 && liftLevel(undefined) === 0, 'levels kept to 0–400, whole, nonsense muted');
+const h0 = liftHeard(0, false), h60 = liftHeard(60, false), h100 = liftHeard(100, false), h250 = liftHeard(250, false);
+ok(h0.vol === 0 && h0.boost === 1 && h60.vol === 0.6 && h60.boost === 1 && h100.vol === 1 && h100.boost === 1 && h250.vol === 1 && h250.boost === 2.5, 'heard: up to 100 % the volume, above it the boost (the volume full)');
+const video = { audioOnly: false }, song = { audioOnly: true };
+ok(boostIn(2.5, video) && boostIn(2.5, null), 'the boost is in the path for a video, and for a service’s own page or a multi-view (no player of its own, or one with a picture)');
+ok(!boostIn(2.5, song) && !boostIn(BOOST_MAX, song), 'never for music: a song is heard as sent, whatever the boost');
+ok(!boostIn(1, video) && !boostIn(1, null), 'at 100 % and under: no boost in the path (the sound goes straight out, as always)');
+ok([0, 60, 100, 250, 400].every(p => { const h = liftHeard(p, true); return h.vol === 1 && h.boost === 1 && !boostIn(h.boost, video); }), 'a phone: no boost and no slider level, whatever level was kept (the sound as sent; the phone’s own keys set how loud)');
+// The slider under 100 % is for what is watched only, in both directions (2026-12-15 review: muted, music was silent too).
+ok(gainOf(1, h0.vol, video) === 0 && gainOf(1, h60.vol, video) === 0.6 && gainOf(1, h0.vol, song) === 1 && gainOf(1, h60.vol, song) === 1 && gainOf(1, h60.vol, null) === 0.6,
+  'the main screen’s slider: a video (or a service’s own page, a multi-view) muted or at 60 %; music heard as sent at full, and the video’s level again once a video is heard');
+ok(gainOf(0.3, 1, song) === 0.3 && gainOf(0.3, 1, video) === 0.3 && gainOf(0.5, 0.5, video) === 0.25 && gainOf(2, -1, video) === 0 && gainOf(0.4, 0, song) === 0.4,
+  'a following screen’s own volume is for everything it plays, music too; out-of-range levels are kept to 0–1');
+
+// ---- A level for each source (public/lift.js; public/playback.js liftFollow) ----
+{
+  let l = [];
+  ok(liftFor(l, 'plex-1') === 100 && liftFor(null, 'youtube') === 100 && liftFor('junk', 'x') === 100 && liftFor([['x', 250]], '') === 100, 'each source starts at 100 %, a list never kept (or spoilt) too');
+  l = keepLift(l, 'plex-1', 250); l = keepLift(l, 'youtube', 60);
+  ok(liftFor(l, 'plex-1') === 250 && liftFor(l, 'youtube') === 60 && liftFor(l, 'netflix') === 100 && l[0][0] === 'youtube', 'a level set is kept for its source alone, the latest first; another source is still at 100 %');
+  l = keepLift(l, 'plex-1', 180);
+  ok(l.length === 2 && l[0][0] === 'plex-1' && liftFor(l, 'plex-1') === 180, 'set again: one entry for the source, moved first, with the new level');
+  ok(keepLift(l, 'plex-1', 0) === l || JSON.stringify(keepLift(l, 'plex-1', 0)) === JSON.stringify(l), 'muted is never kept: the source keeps the level it had');
+  ok(keepLift(l, 'netflix', 999)[0][1] === 400 && keepLift(l, 'netflix', 33.4)[0][1] === 33 && JSON.stringify(keepLift(l, '', 150)) === JSON.stringify(l) && JSON.stringify(keepLift(l, null, 150)) === JSON.stringify(l), 'a level kept to 0–400 and whole; no source, nothing kept');
+  let many = [];
+  for (let i = 0; i < LIFTS_KEPT + 15; i++) many = keepLift(many, `src-${i}`, 110 + i);
+  ok(LIFTS_KEPT === 40 && many.length === LIFTS_KEPT && many[0][0] === `src-${LIFTS_KEPT + 14}` && liftFor(many, 'src-14') === 100 && liftFor(many, 'src-15') === 125, `at most ${LIFTS_KEPT} kept: the ones longest unheard go first (and are back at 100 %)`);
+  many = keepLift(many, 'src-15', 300);
+  const after = keepLift(many, 'new-one', 120);
+  ok(many.length === LIFTS_KEPT && many[0][0] === 'src-15' && liftFor(after, 'src-15') === 300 && liftFor(after, 'src-16') === 100 && liftFor(after, 'new-one') === 120, '…one heard again moves first, so it is not the next to go (the next oldest is)');
+  ok(liftSource('plex-1', 'youtube') === 'plex-1' && liftSource('multi', 'youtube') === 'youtube' && liftSource('multi', null) === null && liftSource(null, 'x') === null && liftSource('', '') === null,
+    'the source whose level is heard: what plays; in a multi-view the heard tile’s source (none yet: none, the slider stays as it is)');
+  ok(JSON.parse(JSON.stringify(keepLift([], '12345', 150)))[0][0] === '12345' && liftFor(JSON.parse(JSON.stringify([['9', 70], ['10', 80]])), '10') === 80, 'kept as a list, so a source named by a number keeps its place in it (an object’s number keys would be moved first)');
+}
 
 // ---- The audio clock ----
 // A stand-in AudioContext: a clock that is moved by hand, gains and sources that record what they are told.
@@ -123,6 +168,26 @@ ok(followSongKey(null) === '' && followSongKey({ view: 'browse' }) === '', 'noth
   T = pair.m + 0.3;
   ok(near(p.streamTime, pair.r + 0.2, 1e-6), 'at 1.5×, 0.3 s of the episode is 0.2 s of the stream');
   delete globalThis.window;
+}
+
+// ---- A film recorded on the server, asked for again after its service went on by itself (2026-12-14) ----
+{
+  const rec = { realtime: true, liveSeek: () => 0, live: false };
+  ok(recordedFrom(1428, '0.27', rec) === 0.27, 'a recording of a service’s player asked for at 1428 s that starts at 0.27 s (its next episode): its place is the stream’s');
+  ok(recordedFrom(100, '101.5', rec) === 100 && recordedFrom(100, null, rec) === 100 && recordedFrom(100, '', rec) === 100 && recordedFrom(100, 'x', rec) === 100, '…within 2 s, or with no start said: where it was asked');
+  ok(recordedFrom(1428, '0', { ...rec, live: true }) === 1428 && recordedFrom(1428, '0', { ...rec, realtime: false }) === 1428 && recordedFrom(1428, '0', { realtime: true, live: false }) === 1428,
+    '…never for a live channel, a stream that isn’t a recording, or a follower (no liveSeek: it keeps the stream’s own clock)');
+  ok(filmShift({ sync: { t: 120, shift: 1247.08 } }) === 1247.08 && filmShift({ sync: { t: 1 } }) === 0 && filmShift(null) === 0 && filmShift({ sync: { shift: 'x' } }) === 0,
+    'watch along: the film’s time is the stream’s plus the main screen’s shift once its film was moved on the server (none: as it is)');
+  // A follower whose stream ended (the main screen opened a new stream of the film) asks again where the main screen is, not at its own place.
+  const p = Object.create(Player.prototype), asked = [];
+  Object.assign(p, { retries: 0, destroyed: false, stats: { reconnects: 0 }, clock: { started: true, now: () => 156.8, latency: 0, rate: 1 }, followFn: () => ({ t: 1406.1, playing: true }),
+    _resume: () => false, _open: (t) => asked.push(t), _teardown() {}, _set() {} });
+  const warn = console.warn; console.warn = () => {};
+  p._fail(Object.assign(new Error('The video stopped. Try again.'), { fatal: false }));
+  await new Promise(r => setTimeout(r, 900));
+  console.warn = warn;
+  ok(asked.length === 1 && asked[0] === 1406.1, `a follower’s stream cut short: asked again where the main screen is (${asked[0]} s), not at its own 156.8 s, which only the ended stream held`);
 }
 
 // ---- Can this browser play it at all (a watch-along device: an older iPad has the picture's decoder, not the sound's) ----

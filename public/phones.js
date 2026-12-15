@@ -13,6 +13,7 @@ import { channelStep, current, hasChannels, player, qualities, setAudio, setFav,
 import { closeGame, game, gameInfo, inPip, openGame } from './games.js';
 import { askEnded, askRearSignin, askScreenRole, chosenBy as followChosen, follow,followAsk, followAsked, followConn, offerFront, pointed, serverNow, setLevel, setMyName, syncClock, update as followUpdate } from './follow.js';
 import { chosenBy, closePlayer, musicChosen, setRear, setWatchNotice } from './playback.js';
+import { multiCommand, multiMoved, multiNow } from './multiview.js';
 import { isOne, mayPlay, movedNotice } from './takeover.js';
 import { devicesChanged, setMyScreenName } from './settings.js';
 import { buttonTip, comeGo } from './tip.js';
@@ -109,7 +110,11 @@ export function connectCar() {
   };
 }
 
+let countWas = 0;
 export function renderRemoteCount() {
+  // (a phone joined while the sheet is open: its mark nods once and a ring leaves the tile)
+  if (remoteCount > countWas) for (const t of document.querySelectorAll('.sc-dev:not(.watch)')) { t.classList.remove('joined'); void t.offsetWidth; t.classList.add('joined'); }
+  countWas = remoteCount;
   if (remoteCount) $('remote-count').textContent = String(remoteCount);
   comeGo($('remote-count'), !!remoteCount, 260); // (scale and fade, as the (i))
   const text = remoteCount ? `${remoteCount} phone${remoteCount > 1 ? 's' : ''} connected` : 'No phones connected';
@@ -140,6 +145,12 @@ function carState() {
   // A PC game on screen: the phones offer their keyboard.
   if (game && gameInfo && !inPip()) return { view: 'game', kind: gameInfo.kind, hash: routeNow(), title: gameInfo.name, sub: gameInfo.where }; // (a following screen watches it; the phones' keyboard is for a PC's)
   if (!current || !player) return { view: 'browse', hash: routeNow() };
+  // A multi-view: the tile heard, as if it alone played (its title, live or not, playing or paused, its own time).
+  const mv = current.sk === 'multi' ? multiNow() : null;
+  if (mv) return { ...playerState(), title: mv.title, sub: '', thumb: mv.thumb, live: mv.live, relay: false, onAir: false, fav: null, chan: false, state: mv.state, time: mv.time, duration: mv.duration, levels: [] };
+  return playerState();
+}
+function playerState() {
   return {
     view: 'player', hash: routeNow(), sk: current.sk, id: current.id,
     title: current.title || $('p-title').textContent, sub: current.subtitle || $('p-sub').textContent, thumb: current.thumb || null,
@@ -150,7 +161,11 @@ function carState() {
     subId: current.sub, audio: current.audio, tracks: current.tracks,
     error: $('perror').hidden || !$('perror-text') ? '' : $('perror-text').textContent,
     // Exactly where it is, on its stream's own clock, at this moment of the server's: a following screen follows it (public/follow.js).
-    sync: { t: Math.round((player.currentTime - (player.tShift || 0)) * 1000) / 1000, playing: player.state === 'playing', rate: player.rate || 1, at: serverNow() },
+    // A film moved on the server (player.js _rebase: Netflix, Crunchyroll, …) keeps its stream, whose clock is then that far from
+    // the film's (`shift`): a follower shows the film's time and subtitles by it. While the move is under way the stream's last
+    // second is told, not the film's new place on the old reckoning (a follower jumped there, a second the stream never had).
+    sync: { t: Math.round((player.rebasing && Number.isFinite(player.rawHeld) ? player.rawHeld : player.currentTime - (player.tShift || 0)) * 1000) / 1000, playing: player.state === 'playing', rate: player.rate || 1, at: serverNow(),
+      ...(player.tShift ? { shift: Math.round(player.tShift * 1000) / 1000 } : {}) },
   };
 }
 
@@ -188,7 +203,8 @@ export function publishState(now) {
 // it says where the title went.
 function lostPlayer(d) {
   if (!d || !d.sk) return;
-  if (current && current.sk === d.sk) { if (current.mini) closePlayer(); else leavePlayer(); }
+  if (current && current.sk === 'multi') multiMoved(d); // (a multi-view: the tile of that service alone, the rest play on)
+  else if (current && current.sk === d.sk) { if (current.mini) closePlayer(); else leavePlayer(); }
   else if (curTrack() && curTrack().sk === d.sk) stopMusic();
   movedNotice(d);
 }
@@ -197,6 +213,8 @@ function lostPlayer(d) {
 const songOf = (list, i) => { const t = curTrack(); return t && (list || []).some(x => x && x.sk === t.sk && String(x.id) === String(t.id)) ? t.title : ((list || [])[i || 0] || {}).title || ''; };
 function handleCmd(c) {
   const p = player;
+  // A multi-view: play, pause and skips are the tile heard's; `hear` another tile (public/multiview.js).
+  if (current && current.sk === 'multi' && ['toggle', 'pause', 'resume', 'skip', 'seek', 'hear'].includes(c.type) && multiCommand(c)) { if (c.type !== 'hear') showControls(); return; }
   switch (c.type) {
     case 'play': {
       const hash = `#/play/${c.sk}/${enc(c.id)}`;
@@ -346,6 +364,9 @@ function upNextSheet(q) {
 
 // The pairing sheet. With watch along on (lib/watch.js), a two-way switch at its top: Phone remote | Watch along, each
 // side with its own code. The Phone remote side is as it always was.
+// The pairing sheet's own mark: the phone button's drawing (style.css, "bt- morph cue"), larger, turning from a phone into a
+// tablet and back for as long as the sheet is open. The Watch along side begins on the tablet (.watch).
+const DEVICE = '<span class="bt-ico" aria-hidden="true"><span class="bt-o"><i class="bt-cam"></i><i class="bt-home"></i></span></span>';
 const WATCH_SVG = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="2.5" width="17" height="19" rx="2.5"></rect><path d="M10.2 9v6l5-3z" fill="currentColor"></path></svg>';
 let pairShown = 0, watchCodeTimer = null; // (which showing of the sheet this is: an answer for an earlier one is dropped)
 const pairTabs = (side) => !session.watchAlong ? '' : `<div class="seg pair-tabs" role="radiogroup" aria-label="Join as">${[['remote', 'Phone remote'], ['watch', 'Watch along']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${v === side}" class="${v === side ? 'on' : ''}" data-pair="${v}">${l}</button>`).join('')}</div>`;
@@ -375,7 +396,7 @@ export async function showRemotePair(side = 'remote') {
   card.innerHTML = `${pairTabs(side)}<div class="pair-sheet fade-in">
       <div class="sc-qr"><div class="qr">${r.qr}</div></div>
       <div class="sc-body">
-        <span class="sc-tile orange">${PHONE_SVG}</span>
+        <span class="sc-tile sc-dev orange">${DEVICE}</span>
         <h1>Phone remote</h1>
         <p class="sc-lede">Scan on a phone in the vehicle.</p>
         ${allowRow(PHONE_LEVELS, phoneJoin, 'pjoins', PHONE_SAY)}
@@ -467,7 +488,7 @@ async function showWatchCode(me) {
   card.innerHTML = `${pairTabs('watch')}<div class="pair-sheet fade-in">
       <div class="sc-qr"><div class="qr">${r.qr}</div></div>
       <div class="sc-body">
-        <span class="sc-tile blue">${WATCH_SVG}</span>
+        <span class="sc-tile sc-dev watch blue">${DEVICE}</span>
         <h1>Watch along</h1>
         <p class="sc-lede">Scan on a tablet or phone in the vehicle.</p>
         ${allowRow(['watch', 'control', 'choose'], joinLevel, 'joins', LEVEL_SAY)}

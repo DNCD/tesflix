@@ -305,6 +305,12 @@ const phoneMq = typeof matchMedia === 'function' ? matchMedia(PHONE_MQ) : null;
 export const onPhone = () => !!(phoneMq && phoneMq.matches);
 /** Call `fn` whenever the screen becomes or stops being a phone's width. */
 export const onPhoneChange = (fn) => { if (phoneMq) phoneMq.addEventListener('change', fn); };
+// A phone either way up: a phone's width, or on its side a phone's height with a finger for a pointer (style.css's player
+// rules for a phone, upright and on its side; follow.js's sound button). For what a phone goes without either way up.
+export const ANY_PHONE_MQ = `${PHONE_MQ}, (max-height: 520px) and (pointer: coarse)`;
+const anyPhoneMq = typeof matchMedia === 'function' ? matchMedia(ANY_PHONE_MQ) : null;
+export const anyPhone = () => !!(anyPhoneMq && anyPhoneMq.matches);
+export const onAnyPhoneChange = (fn) => { if (anyPhoneMq) anyPhoneMq.addEventListener('change', fn); };
 export const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 export function fsCan() {
   if (isTesla) return false;
@@ -470,3 +476,17 @@ export function closeLockCard() { clearTimeout(lockTimer); removeEventListener('
  *  closed (`hidden`) while no page of the service's is up to do it (`pageOwns`: its own loops leave it and draw the page
  *  again), or its player gone on to another source (`showing`: the source the player shows). Never while one is starting. */
 export const filmLeft = ({ sk, hidden, showing, starting, pageOwns }) => !starting && (hidden ? !pageOwns : showing !== sk);
+/** Watch service `sk`'s film from its start until it is left (filmLeft), wherever the screen is, and then `leave()` it. The
+ *  service's page says the rest as functions: `watching()` (false once left, or another service's page took over), `starting()`,
+ *  `pageOwns()` and `showing()` (the source the vehicle's player shows). Every one-player service started by id uses it
+ *  (public/web.js, netflix.js, appletv.js): before, Netflix's and Apple TV's were left only from their own page. */
+const closeWatch = new Map();
+export function leaveOnClose(sk, { watching, starting, pageOwns, showing, leave }) {
+  clearTimeout(closeWatch.get(sk));
+  const poll = async () => {
+    if (!watching()) return;
+    if (filmLeft({ sk, hidden: !$('player') || $('player').hidden, showing: showing(), starting: starting(), pageOwns: pageOwns() })) { await leave(); return; }
+    closeWatch.set(sk, setTimeout(poll, 300));
+  };
+  closeWatch.set(sk, setTimeout(poll, 300));
+}
