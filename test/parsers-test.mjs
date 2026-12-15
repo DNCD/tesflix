@@ -1399,7 +1399,7 @@ lines
     check(s.asked.length === 1 && found.map(t => `${t.title}:${t.tall}`).join('|') === 'A Series:true|B Series:true|A Film:true' && cr.foundOf(null).length === 0 && cr.foundOf('not json').length === 0,
       'crunchyroll: search reads its series and films from its own search, with names and posters; nothing found reads as nothing');
     // Read beside a film (reader.readAt, 2026-12-10): any of its pages from its player's own page, as on that page itself.
-    const watchAt = '/watch/G50UZ4E20/asta-and-yuno';
+    const watchAt = '/watch/GAAAA1111/the-first-one';
     const same = async (p) => (await run(p)).raw === (await run(watchAt, { src: cr.readAt(p) })).raw;
     const beside = await run(watchAt, { src: cr.readAt('/discover') });
     check(await same('/discover') && await same('/videos/new') && await same('/videos/popular') && await same('/watchlist') && await same('/simulcast')
@@ -1500,6 +1500,24 @@ lines
     const g3 = goesTo(tab, 1426, { t: 0.3, dur: 1430 }), g4 = goesTo(tab, 900, { t: 5, dur: 1430 });
     check(g1 && g2 && !g3 && g4 && !goesTo({}, 1429.5, { t: 0.3, dur: 1430 }) && !goesTo({}, 300, { t: 10, dur: 1430, ad: { left: '0:30' } }) && !goesTo({}, 300, { t: 10, dur: 0 }),
       'web services: a recording goes to the place asked, but not once the page went on to its next episode by itself since the last (it jumped to that one’s end), nor past the end, through an advert or with no length');
+    // A title opening: Play is pressed on its own address or a page it led to, never on a catalogue page of the service's (2026-12-14).
+    const { ownAt, catalogueAt } = await import('../lib/webvideo.js'), { SPECS } = await import('../lib/webservices.js'), crSpec = SPECS.find(x => x.id === 'crunchyroll');
+    check(ownAt('www.crunchyroll.com/watch/GAAAA1111/the-first-one', '/watch/GAAAA1111') && ownAt('www.crunchyroll.com/de/watch/GAAAA1111', '/watch/GAAAA1111') && ownAt('www.paramountplus.com/shows/home/', '/shows/home/')
+      && !ownAt('www.crunchyroll.com/discover', '/watch/GAAAA1111') && !ownAt('www.crunchyroll.com/watch/GBBBB2222/another-one', '/watch/GAAAA1111') && !ownAt('www.crunchyroll.com/watch/GAAAA111199', '/watch/GAAAA1111') && !ownAt('www.crunchyroll.com/', '/'),
+      'web services: a title’s own address is the one asked, with a language before it or a name after it; no other title’s, and not the front page');
+    check(SPECS.every(sp => { const host = new URL(sp.origin).host; return catalogueAt(sp, host + new URL(sp.start).pathname) && catalogueAt(sp, host + '/') && catalogueAt(sp, host) && sp.pages.every(pg => catalogueAt(sp, host + pg[2]) && catalogueAt(sp, host + '/en-us' + pg[2])) && catalogueAt(sp, host + new URL(sp.search('x')).pathname); })
+      && catalogueAt(crSpec, 'www.crunchyroll.com/de/discover') && catalogueAt(crSpec, 'www.crunchyroll.com/pt-br/videos/new/')
+      && !catalogueAt(crSpec, 'www.crunchyroll.com/watch/GAAAA1111/the-first-one') && !catalogueAt(crSpec, 'www.crunchyroll.com/series/GCCCC3333/some-series') && !catalogueAt(crSpec, 'www.crunchyroll.com/de/series/GCCCC3333')
+      && !catalogueAt(SPECS.find(x => x.id === 'paramount'), 'www.paramountplus.com/shows/home/') && !catalogueAt(SPECS.find(x => x.id === 'hulu'), 'www.hulu.com/series/home-abc') && !catalogueAt(SPECS.find(x => x.id === 'disney'), 'www.disneyplus.com/en-us/browse/entity-123'),
+      'web services: each service’s front page, tabs and search are catalogue pages, in any language; a title’s or a series’ page is not');
+    const nfSrcLib = fs.readFileSync(new URL('../lib/netflix.js', import.meta.url), 'utf8');
+    const wvSrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), openSrc = wvSrc.slice(wvSrc.indexOf('async function open(item)'), wvSrc.indexOf('async function leave()'));
+    check(/return alone\(it, \(\) => opening\(it, item, url\)\)/.test(openSrc) && !/while \(it\.reading\)/.test(openSrc)
+      && /const own = ownAt\(at, url\.pathname\), stray = !own && catalogueAt\(spec, at\)/.test(openSrc) && /if \(s\.watch && s\.has && !stray\)/.test(openSrc) && /\(own \|\| \(i >= 5 && !stray\)\)/.test(openSrc) && /s\.watch \|\| spec\.watch\.test\(at\) \? PLAY_HERE : PLAY_JS/.test(openSrc)
+      && /stray && i >= 5 && !again[\s\S]{0,300}Page\.navigate[\s\S]{0,200}stray && again && i >= 10[\s\S]{0,300}return \{ ok: true, own: true \}/.test(openSrc)
+      && /if \(it\.filming \|\| justOpened\(it\)\) \{[^\n]*return \{ own: true \}/.test(wvSrc) && /it\.viewers\.size \|\| it\.filming \|\| justOpened\(it\)\) throw/.test(wvSrc)
+      && (nfSrcLib.match(/it\.filming \|\| justOpened\(it\)/g) || []).length === 4 && /it\.native = true; it\.openedAt = Date\.now\(\)/.test(nfSrcLib),
+      'web services: a title opens with its tab held from catalogue reads, which wait and then leave its film alone; Play is never pressed on a catalogue page, nor a link to another episode on its player’s page: the title is asked for once more, then its own page is shown. Netflix’s reads leave a title just opened alone too');
   }
   const down = nf.inputOf({ t: 'down', x: 99999, y: -5 }), key = nf.inputOf({ t: 'key', k: 'Enter' });
   check(down[0][0] === 'Input.dispatchMouseEvent' && down[0][1].x === 1279 && down[0][1].y === 0 && key.length === 3 && key[0][1].windowsVirtualKeyCode === 13 && nf.inputOf({ t: 'text', s: 'a' })[0][1].text === 'a'
