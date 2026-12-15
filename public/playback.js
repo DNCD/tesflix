@@ -1,6 +1,7 @@
 // Playing a video: opening it, the controls, Skip Intro and Credits, the next episode,
 // quality, audio and subtitles.
 import { $, esc, enc, anyPhone, onAnyPhoneChange, onPhone, onPhoneChange } from './util.js';
+import { markOf } from './mark.js';
 import { cardMeta, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
 import { LEVEL_SAY, followerRows, goTo, levelSaid, levelSeg, ringedInitial, routeNow, rowLevel, rowSay } from './util.js';
 import { Player, setBoost, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
@@ -118,6 +119,8 @@ let seeking = false;
 let fpsFrom = null, fpsNow = 0;
 function renderTime() {
   if (!player || !current) return;
+  // (the mark of the service that plays, before the line over the title: drawn when what plays is from another)
+  const pm = $('p-mark'); if (pm && pm.dataset.sk !== String(current.sk || '')) { pm.dataset.sk = String(current.sk || ''); pm.innerHTML = markOf(current.sk); pm.hidden = !pm.firstChild; }
   const d = player.duration || 0, t = player.currentTime;
   if (!current.live) keepPosition(d, t);
   const back = liveBack();

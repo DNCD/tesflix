@@ -5,7 +5,7 @@
 // is handed to the vehicle's own player.
 import { $, esc, goTo, isTesla, leaveOnClose as watchClose, routeNow } from './util.js';
 import { backdrop, chrome, lastArt } from './app.js';
-import { api, hooks, reloadSession, signedOutBy, toast, view as page } from './core.js';
+import { api, dropHome, hooks, reloadSession, signedOutBy, toast, view as page } from './core.js';
 import { closePlayer, current, netflixSync, openPlayer } from './playback.js';
 import { readyLine, setupPage, waitLine } from './setup.js';
 import { attach } from './netflix-view.js';
@@ -18,8 +18,10 @@ import { askWhere } from './follow.js';
 import { serviceOf } from './services.js';
 import { SD_LINE, formHtml, formParts, newDevice, ownForm, renewQr, signinUrl } from './signin-form.js';
 import { takeTile } from './mvadd.js';
+import { whoButton, whoSheet } from './svcwho.js';
 
 let svc = '', view = null, timer = null, watching = false, armed = true, asked = 0, starting = false, tabNow = 'home', tabs = [], noPhone = false;
+let me = null; // who is watching the service, as it last said ({name, pic}: its status, a pick in the sheet)
 const keptPages = new Map(); // `${service}|${tab}` -> {at, data}
 const base = (id) => `/api/web/${id}`;
 const nameOf = (id) => (serviceOf(id) || {}).name || id;
@@ -38,7 +40,7 @@ async function signedInNow() {
 export async function showWeb(id, onScreen) {
   const s = serviceOf(id);
   if (!s || !s.web) return goTo('#/settings/sources');
-  if (svc !== id) { watching = false; armed = true; tabNow = 'home'; tabs = []; }
+  if (svc !== id) { watching = false; armed = true; tabNow = 'home'; tabs = []; me = null; }
   svc = id;
   const name = s.name, sd = s.sd ? `<p class="muted nf-note nf-sd">${SD_LINE}</p>` : '';
   chrome(false);
@@ -59,6 +61,7 @@ export async function showWeb(id, onScreen) {
     return;
   }
   if (Array.isArray(st.tabs)) tabs = st.tabs;
+  if (st.me) me = (me && me.name === st.me.name && !st.me.pic) ? me : st.me; // (a picture known here is kept for the same profile)
   noPhone = st.phone === false;
   if (onScreen) return live(!st.kept && !st.signedIn);
   if (st.kept || st.signedIn) return ours();
@@ -108,7 +111,7 @@ function head(tab) {
   return `<div class="lib-head nfh-head"><h1>${esc(name)}</h1>
   ${tabs.length > 1 ? `<nav class="chips lib-tabs" aria-label="${esc(name)}">${tabs.map(t => `<button class="chip${t.k === tab ? ' on' : ''}" type="button" data-w-tab="${esc(t.k)}"${t.k === tab ? ' aria-current="page"' : ''}>${esc(t.l)}</button>`).join('')}</nav>` : ''}
   <span class="grow"></span>
-  <button class="chip" type="button" data-w-own>${esc(name)}’s page</button></div>`;
+  <button class="chip" type="button" data-w-own>${esc(name)}’s page</button>${whoButton(me, 'data-w-who')}</div>`;
 }
 const tile = (t) => `<a class="card${t.tall ? '' : ' wide'} nfh-card" href="#/w/${esc(svc)}" data-w-play="${esc(t.id)}" aria-label="${esc(t.title)}">
   <div class="art">${t.art ? `<img loading="lazy" src="${esc(t.art)}" alt="">` : `<span class="noart">${esc(t.title)}</span>`}${t.at > 0 && t.len > 0 ? `<div class="prog"><i data-w="${Math.min(100, t.at / t.len * 100)}"></i></div>` : ''}</div>
@@ -118,6 +121,7 @@ function wire(root) {
     const p = e.target.closest('[data-w-play]'), t = e.target.closest('[data-w-tab]'), o = e.target.closest('[data-w-own]'), c = e.target.closest('[data-w-cat]'), g = e.target.closest('[data-w-pg]');
     const hp = e.target.closest('[data-w-hplay]');
     if (hp) { e.preventDefault(); playHero(heroNow[Number(hp.dataset.wHplay)]); return; }
+    if (e.target.closest('[data-w-who]')) { e.preventDefault(); openWho(); return; }
     if (g) { e.preventDefault(); turn(g.closest('.wv-paged'), Number(g.dataset.wPg)); return; }
     if (!p && !t && !o && !c) return;
     e.preventDefault();
@@ -210,7 +214,7 @@ async function ours(tab = tabNow, fresh = false, cat = '') {
     toast((err && err.message) || `${nameOf(svc)} didn’t answer.`);
   }
   if (!here() || tabNow !== tab) return;
-  if (data && data.gate) return live(false, true); // (asking who is watching: picked on its own page, then back here)
+  if (data && data.gate) return openWho(true); // (asking who is watching: picked in our sheet, else on its own page, then back here)
   // A list of the person's own with nothing saved in it yet (Disney+'s Watchlist): its page of ours, saying so.
   if (data && data.empty && Array.isArray(data.rows)) {
     if (Array.isArray(data.tabs)) tabs = data.tabs;
@@ -297,7 +301,7 @@ async function begin(item, title = '', justHere = false, byId = false) {
   } catch (err) {
     watching = false;
     toast((err && err.message) || `${nameOf(svc)} didn’t open that.`);
-    if (err && err.code === 'WEB_GATE') live(false, true); // (it asks who is watching: picked on its own page, then back here)
+    if (err && err.code === 'WEB_GATE') openWho(true); // (it asks who is watching: picked in our sheet, else on its own page, then back here)
     if (err && err.code === 'WEB_SIGNED_OUT') { await reloadSession().catch(() => {}); showWeb(svc); }
   } finally { starting = false; }
 }
@@ -310,6 +314,28 @@ const leaveOnClose = (id) => watchClose(id, {
   watching: () => watching && svc === id, // (left already, or another service's page opened)
   starting: () => starting, pageOwns: () => here() && !!page.querySelector('.wv, .nf'), showing: () => (current ? current.sk : ''),
   leave: async () => { watching = false; await api(`${base(id)}/leave`, { body: {} }).catch(() => {}); } });
+
+// ---- Who is watching: its own profiles in TesFlix's sheet (svcwho.js) ----
+// Read off its "who is watching" page and pressed there by the server; a locked one's PIN on our keypad, typed into its
+// page's boxes. A pick that took drops what was kept of its pages here and reads its Home again, as the new profile's.
+// Whenever they can't be read or a pick doesn't take, its own page is shown instead. `gate`: it asked who is watching by
+// itself (its Home, a title opening): put away with no pick, its own page is shown, as before the sheet.
+const dropKept = (id) => { for (const k of [...keptPages.keys()]) if (k.startsWith(`${id}|`)) keptPages.delete(k); };
+function openWho(gate = false) {
+  const id = svc, name = nameOf(id), mine = () => here() && svc === id;
+  let onGate = gate; // (its page shows "who is watching": its own page then says to choose there, and comes back by itself)
+  const told = (err) => { if (err && err.code === 'WEB_PLAYING') err.refused = true; if (err && err.code === 'WEB_PIN') err.wrong = true; return err; };
+  const own = (r) => { onGate = !!r.gate; return null; };
+  const ask = async (path, body) => { try { return await api(`${base(id)}/${path}`, { ...(body ? { body } : {}), timeout: 60000 }); } catch (err) { throw told(err); } };
+  whoSheet({ name,
+    list: async () => { const r = await ask('profiles'); return r.own ? own(r) : r.list; },
+    pick: async (p) => { const r = await ask('profiles/pick', { name: p.name }); return r.own ? own(r) : r.pin ? { pin: r.pin } : 'ok'; },
+    pin: async (p, digits) => { const r = await ask('profiles/pin', { pin: digits }); return r.own ? own(r) : 'ok'; }, // (the digits in the body alone)
+    own: () => { dropKept(id); if (mine()) live(false, onGate); },
+    done: (p) => { me = { name: p.name, pic: p.pic }; dropKept(id); dropHome(); toast(`Watching as ${p.name}`); if (mine()) ours('home', true); },
+    dismissed: gate ? () => { if (mine()) live(false, true); } : null,
+  });
+}
 
 // ---- The service's own page: a live picture of it ----
 async function live(signingIn, gate) {

@@ -14,6 +14,7 @@
 import { $, enc, esc, goTo, routeNow } from './util.js';
 import { api, pref, toast } from './core.js';
 import { ICONS } from './icons.js';
+import { markOf } from './mark.js';
 import { carId, publishState } from './phones.js';
 import { closePlayer, current, hideControls, openPlayer, player, showControls } from './playback.js';
 import { leavePlayer } from './app.js';
@@ -470,6 +471,7 @@ function tileHtml(t, big) {
   return `${say ? `<div class="mv-say"><b>${esc(t.title)}</b><span>${esc(say)}</span></div>` : ''}
     <button class="glass-btn mv-spk${heard ? ' on' : ''}" type="button" data-mv="hear" aria-pressed="${heard}" aria-label="Hear ${name}">${heard ? ICONS.speaker : ICONS.speakerOff}</button>
     ${seekable(t) ? `<div class="mv-time glass"><span>${clockOf(at, t.duration)}</span><div class="mv-seek" role="slider" tabindex="0" aria-label="Position in ${name}" aria-valuemin="0" aria-valuemax="${Math.floor(t.duration)}" aria-valuenow="${Math.floor(at)}"><i class="mv-fill"></i><i class="mv-knob"></i></div><span>${clockOf(t.duration, t.duration)}</span></div>` : ''}
+    <span class="mv-mark" aria-hidden="true">${markOf(t.sk)}</span>
     <div class="mv-ctl glass">
       ${pausable(t) || !playing ? `<button class="cap icon" type="button" data-mv="play" aria-label="${playing ? `Pause ${name}` : `Play ${name}`}">${playing ? ICONS.pauseS : ICONS.playS}</button>` : ''}
       ${t.duration > 0 ? `<button class="cap icon" type="button" data-mv="back" aria-label="Back 10 seconds">${ICONS.back10}</button><button class="cap icon" type="button" data-mv="fwd" aria-label="Forward 10 seconds">${ICONS.fwd10}</button>` : ''}

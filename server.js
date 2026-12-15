@@ -20,7 +20,7 @@ import * as pairing from './lib/pairing.js';
 import * as remote from './lib/remote.js';
 import * as relay from './lib/rangeproxy.js';
 import * as guard from './lib/guardrelay.js';
-import { webUrl, readCapped } from './lib/netguard.js';
+import { webUrl, readCapped, guardedFetch } from './lib/netguard.js';
 import * as identity from './lib/identity.js';
 import * as xbox from './lib/games/xbox.js';
 import * as gfn from './lib/games/gfn.js';
@@ -1648,6 +1648,20 @@ app.post('/api/web/:svc/subs', wrap(async (req, res) => res.json(await webOf(req
 app.post('/api/web/:svc/leave', wrap(async (req, res) => { await webOf(req).leave(); res.json({ ok: true }); }));
 app.post('/api/web/:svc/close', wrap(async (req, res) => { webOf(req).close(); res.json({ ok: true }); }));
 app.post('/api/web/:svc/signout', wrap(async (req, res) => { await webOf(req).signOut(); res.json({ ok: true }); }));
+// Who is watching (TesFlix's own sheet, public/svcwho.js): the service's profiles as its page draws them, one pressed there,
+// and a locked one's PIN typed into its page's boxes. The PIN comes in the body alone and is passed on, never kept or logged.
+app.get('/api/web/:svc/profiles', wrap(async (req, res) => res.json(await webOf(req).profiles())));
+app.post('/api/web/:svc/profiles/pick', wrap(async (req, res) => res.json(await webOf(req).chooseProfile(str((req.body || {}).name, 40)))));
+app.post('/api/web/:svc/profiles/pin', wrap(async (req, res) => res.json(await webOf(req).profilePin(typeof (req.body || {}).pin === 'string' ? req.body.pin.slice(0, 8) : ''))));
+// A profile's picture, fetched only from an address the last read of its profiles named (never one sent by the page).
+app.get('/api/web/:svc/profiles/pic/:n', wrap(async (req, res) => {
+  const u = /^\d{1,2}$/.test(req.params.n) ? webOf(req).profilePic(Number(req.params.n), str(req.query.v, 16)) : '';
+  const r = u ? await guardedFetch(u, { signal: AbortSignal.timeout(10000) }).catch(() => ({ ok: false })) : { ok: false }; // (outside data: never a home-network address, on any hop)
+  const type = r.ok ? r.headers.get('content-type') || '' : '';
+  if (!/^image\/(jpeg|png|webp|gif|avif)/.test(type)) return res.status(404).end();
+  res.set('Content-Type', type).set('Cache-Control', 'private, max-age=86400').set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.send(await readCapped(r, 2 * 1024 * 1024));
+}));
 
 // ---- Spotify (lib/spotify.js) -------------------------------------------------------------
 // Is Spotify there yet? (Just after an update or restart it is still being put in: a page waits on this.)
