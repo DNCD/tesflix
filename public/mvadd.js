@@ -90,7 +90,7 @@ function render() {
   const list = A.shown();
   const slot = (t) => !t ? '<li class="mv-slot" aria-label="Empty"></li>'
     : `<li class="mv-slot on${t.pending ? ' pending' : ''}">${t.art ? `<img src="${esc(t.art)}" alt="" loading="lazy">` : ''}<span class="sr-only">${esc(t.title || '')}</span>${t.slot != null ? `<button class="mv-x" type="button" data-x="${t.slot}" aria-label="Remove ${esc(t.title || 'this tile')}">${ICONS.close}</button>` : ''}</li>`;
-  bar.innerHTML = `<span class="mv-bar-i" aria-hidden="true">${ICONS.mvGrid}</span><b class="mv-bar-h">Multi-view</b>
+  bar.innerHTML = `<span class="mv-bar-i" aria-hidden="true">${ICONS.mvAdd}</span><b class="mv-bar-h">Multi-view</b>
     <ul class="mv-slots">${Array.from({ length: SLOTS }, (_, k) => slot(list[k])).join('')}</ul>
     <span class="mv-count" aria-live="polite">${list.length} of ${SLOTS}</span>
     <button class="btn-s primary mv-done" type="button" data-done="1">Done</button>`;

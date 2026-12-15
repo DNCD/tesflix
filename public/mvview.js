@@ -191,10 +191,11 @@ export const FULL_SAY = 'Multi-view is full.';
 const same = (a, b) => !!a && !!b && a.sk === b.sk && String(a.id) === String(b.id);
 export function makeAdding(io) {
   const A = {
-    on: false, view: null, base: null, tiles: [], pending: [], chain: Promise.resolve(),
+    on: false, view: null, base: null, tiles: [], pending: [], chain: Promise.resolve(), arts: new Map(), // (arts: the picture each was added with, for a tile the server has none for)
     /** On: `from` {view, tiles} (a view plays) or {base: {sk, id, title, art, live, t()}} (one title does). */
     start(from = {}) {
       A.on = true; A.pending = [];
+      if (from.base && from.base.art) A.arts.set(`${from.base.sk}/${from.base.id}`, from.base.art);
       A.view = from.view || null;
       A.base = A.view ? null : from.base || null;
       A.tiles = A.view ? (from.tiles || []).slice() : [];
@@ -203,7 +204,7 @@ export function makeAdding(io) {
     stop() { if (!A.on) return; A.on = false; A.pending = []; io.changed(); },
     /** What the bar shows, in order: [{slot, sk, id, title, art, status, pending}]. */
     shown() {
-      const have = A.view ? A.tiles.slice().sort((a, b) => a.slot - b.slot) : A.base ? [{ slot: 0, ...A.base, status: 'playing' }] : [];
+      const have = A.view ? A.tiles.slice().sort((a, b) => a.slot - b.slot).map(t => (t.art ? t : { ...t, art: A.arts.get(`${t.sk}/${t.id}`) || '' })) : A.base ? [{ slot: 0, ...A.base, status: 'playing' }] : [];
       return [...have, ...A.pending.map(p => ({ ...p, slot: null, status: 'starting', pending: true }))];
     },
     count() { return A.shown().length; },
@@ -214,6 +215,7 @@ export function makeAdding(io) {
       const it = { sk: item.sk, id: String(item.id), title: item.title || '', art: item.art || '' };
       if (A.has(it)) return true;
       if (A.count() >= SLOTS) { io.toast(FULL_SAY); return true; }
+      if (it.art) A.arts.set(`${it.sk}/${it.id}`, it.art);
       A.pending.push(it);
       io.changed();
       A.chain = A.chain.then(async () => {

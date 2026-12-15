@@ -748,11 +748,27 @@ img.ta-cover { object-fit: cover; }
 .ta-skip-btn { position: absolute; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 22px 0 10px; border-radius: 32px; background: var(--fg); color: var(--bg); font-size: 19px; font-weight: 700; }
 .ta-ring { stroke-dasharray: 120; stroke-dashoffset: 120; animation: ta-ring 3s linear infinite; }
 @keyframes ta-ring { to { stroke-dashoffset: 0; } }
+.ta-mv { width: 100%; display: grid; justify-items: center; gap: 20px; }
+.ta-mv-screen { width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 5px; padding: 5px; border-radius: 18px; border: 3px solid #5A5A61; background: #000; }
+.ta-mv-tile { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-radius: 9px; }
+.ta-mv-tile.m1 { background: #23303A; } .ta-mv-tile.m2 { background: #3A2A23; } .ta-mv-tile.m3 { background: #23382C; } .ta-mv-tile.m4 { background: #2B2338; }
+.ta-mv-tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ta-mv-tile b { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 9px 7px; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.78)); }
+.ta-mv-tile::after { content: ''; position: absolute; inset: 0; border-radius: 9px; box-shadow: inset 0 0 0 3px var(--fg); }
+.ta-mv-spk { position: absolute; right: 7px; top: 7px; width: 30px; height: 30px; border-radius: 15px; background: rgba(20,20,22,.72); color: var(--fg-2); }
+.ta-mv-spk i { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 15px; } .ta-mv-spk svg { width: 16px; height: 16px; }
+.ta-mv-spk i + i { background: var(--fg); color: var(--bg); }
+.ta-mv-tile::after, .ta-mv-spk i + i { opacity: 0; animation: ta-mv 10s linear infinite; }
+.ta-mv-tile.m2::after, .ta-mv-tile.m2 i + i { animation-delay: 2.5s; } .ta-mv-tile.m3::after, .ta-mv-tile.m3 i + i { animation-delay: 5s; } .ta-mv-tile.m4::after, .ta-mv-tile.m4 i + i { animation-delay: 7.5s; }
+@keyframes ta-mv { 0% { opacity: 0; } 1.5%, 25% { opacity: 1; } 26.5%, 100% { opacity: 0; } }
+.ta-mv-pill { display: flex; gap: 2px; padding: 4px; border-radius: 26px; background: #26262A; color: var(--fg-2); }
+.ta-mv-pill i { width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; } .ta-mv-pill i.on { background: var(--fg); color: var(--bg); } .ta-mv-pill svg { width: 22px; height: 22px; }
 .ta-held { width: 100%; display: flex; gap: 16px; align-items: flex-start; }
 .ta-held > i { flex: 1 1 0; height: 150px; border-radius: 18px; background: #3A2A23; border: 3px solid var(--fg); box-sizing: border-box; }
 .ta-held > div { flex: 1 1 0; border-radius: 18px; background: #26262A; padding: 8px; display: grid; gap: 6px; font-size: 16px; font-weight: 600; }
 .ta-held span { display: flex; align-items: center; height: 52px; padding: 0 14px; border-radius: 12px; color: var(--fg-2); } .ta-held span.on { background: #3A3A40; color: var(--fg); }
 @media (prefers-reduced-motion: reduce) { .tour-art, .tour-body h2, .tour-body p, .ta-ring { animation: none; transition: none; } .ta-ring { stroke-dashoffset: 30; } }
+@media (prefers-reduced-motion: reduce) { .ta-mv-tile::after, .ta-mv-spk i + i { animation: none; } .ta-mv-tile.m1::after, .ta-mv-tile.m1 i + i { opacity: 1; } }
 .toast[hidden] { display: none; }
 /* With the music bar showing, a message sits above it, not over its buttons. */
 body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--panel-2); }

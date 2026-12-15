@@ -59,6 +59,11 @@ const ART = {
   card: () => { const it = realItems()[0]; return it ? CARD(PIC(it.poster || it.thumb || it.art, 240, 240, 'ta-cover'), it.title, subOf(it) || 'TesFlix', 'w52') : CARD('<span class="ta-cover c2">Cover art</span>', 'Your film', 'TesFlix', 'w52'); },
   skip: () => { const it = realItems().find(x => x.type === 'episode') || realItems()[0];
     return `<div class="ta-skip">${it ? PIC(it.art || it.thumb, 800, 450, '') : ''}<span class="ta-skip-btn"><svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true"><circle cx="23" cy="23" r="19" fill="none" stroke="#C9C9CF" stroke-width="4"></circle><circle class="ta-ring" cx="23" cy="23" r="19" fill="none" stroke="#050506" stroke-width="4" stroke-linecap="round" transform="rotate(-90 23 23)"></circle><text x="23" y="29" text-anchor="middle" font-size="17" font-weight="700" fill="#050506">3</text></svg>Skip Intro</span></div>`; },
+  // A multi-view as the player draws it: four of this person's own pictures in the grid, the sound going from one to the
+  // next (the speaker on each tile, as in the player), and the layout pill.
+  multi: () => { const its = realItems().slice(0, 4), spk = `<span class="ta-mv-spk"><i>${ICONS.speakerOff}</i><i>${ICONS.speaker}</i></span>`;
+    const tile = (k) => { const it = its[k]; return `<span class="ta-mv-tile m${k + 1}">${it ? PIC(it.art || it.thumb, 400, 225, '') + `<b>${esc(it.title)}</b>` : ''}${spk}</span>`; };
+    return `<div class="ta-mv"><div class="ta-mv-screen">${[0, 1, 2, 3].map(tile).join('')}</div><span class="ta-mv-pill"><i class="on">${ICONS.mvGrid}</i><i>${ICONS.mvSide}</i><i>${ICONS.mvOver}</i></span></div>`; },
   watched: () => { const it = realItems()[1] || realItems()[0]; return `<div class="ta-held">${it ? `<span class="ta-heldcard">${PIC(it.art || it.thumb, 400, 225, '')}<b>${esc(it.title)}</b></span>` : '<i></i>'}<div><span class="on">Mark as watched</span><span>Mark as unwatched</span></div></div>`; },
 };
 
@@ -86,7 +91,7 @@ export const TOUR = [
 // new, the second was said again, with allowing, by 2026-12-08c.)
 export const RELEASES = [
   { id: '2026-12-15', when: 'December 15', items: [
-    { title: 'Multi-view', icon: ICONS.mvGrid, text: 'Watch up to four things at once and choose which one you hear. Press the grid button in the player.', next: () => ({}) },
+    { title: 'Multi-view', art: ART.multi, text: 'Watch up to four things at once and choose which one you hear. Press the grid button in the player.', next: () => ({}) },
   ] },
   { id: '2026-12-14b', when: 'December 14', items: [
     { title: 'Plex Channels', service: true, svc: 'plexlive', icon: ICONS.liveTv, text: 'Plex’s free live channels, in Live TV, with your Plex sign-in.',
