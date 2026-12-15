@@ -305,6 +305,12 @@ const phoneMq = typeof matchMedia === 'function' ? matchMedia(PHONE_MQ) : null;
 export const onPhone = () => !!(phoneMq && phoneMq.matches);
 /** Call `fn` whenever the screen becomes or stops being a phone's width. */
 export const onPhoneChange = (fn) => { if (phoneMq) phoneMq.addEventListener('change', fn); };
+// A phone either way up: a phone's width, or on its side a phone's height with a finger for a pointer (style.css's player
+// rules for a phone, upright and on its side; follow.js's sound button). For what a phone goes without either way up.
+export const ANY_PHONE_MQ = `${PHONE_MQ}, (max-height: 520px) and (pointer: coarse)`;
+const anyPhoneMq = typeof matchMedia === 'function' ? matchMedia(ANY_PHONE_MQ) : null;
+export const anyPhone = () => !!(anyPhoneMq && anyPhoneMq.matches);
+export const onAnyPhoneChange = (fn) => { if (anyPhoneMq) anyPhoneMq.addEventListener('change', fn); };
 export const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 export function fsCan() {
   if (isTesla) return false;

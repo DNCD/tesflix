@@ -1,9 +1,10 @@
 // Playing a video: opening it, the controls, Skip Intro and Credits, the next episode,
 // quality, audio and subtitles.
-import { $, esc, enc, onPhone, onPhoneChange } from './util.js';
+import { $, esc, enc, anyPhone, onAnyPhoneChange, onPhone, onPhoneChange } from './util.js';
 import { cardMeta, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
 import { LEVEL_SAY, followerRows, goTo, levelSaid, levelSeg, ringedInitial, routeNow, rowLevel, rowSay } from './util.js';
-import { Player, BOOST_MAX, setBoost, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
+import { Player, setBoost, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
+import { LIFT_TOP, liftAt, liftHeard, liftLevel, liftOf } from './lift.js';
 import { MultiPlayer } from './multiplayer.js';
 import { endMulti, leftMulti, multiCommand, multiMedia, multiShown, startMulti } from './multiview.js';
 import { addingDone, adding, playerClosed, startAdding, takeTile } from './mvadd.js';
@@ -781,23 +782,22 @@ function setVol(pct, save) {
   if (save) pref.set('rearVolume', pct);
 }
 // The main screen's slider: muted at the bottom, the sound as sent (100 %) at the middle mark, boosted above it up to
-// BOOST_MAX times. Remembered on this car.
-const LIFT_TOP = BOOST_MAX * 100;
-const liftAt = (pct) => pct <= 100 ? pct / 200 : 0.5 + (pct - 100) / (LIFT_TOP - 100) / 2;
-// (Near the mark counts as on it, so normal is easy to find again.)
-const liftOf = (at) => Math.abs(at - 0.5) < 0.03 ? 100 : at < 0.5 ? at * 200 : 100 + (at - 0.5) * 2 * (LIFT_TOP - 100);
+// BOOST_MAX times (its arithmetic: lift.js). Remembered on this car.
 function setLift(pct, save) {
-  pct = Math.max(0, Math.min(LIFT_TOP, Math.round(Number(pct) || 0)));
+  pct = liftLevel(pct);
   const at = liftAt(pct), vv = $('p-vol'), fill = $('p-vol-fill');
   fill.style.height = `${at * 100}%`;
   if (pct > 100) fill.style.setProperty('--mark', `${50 / at}%`);
   vv.classList.toggle('low', at < 0.14);
   vv.classList.toggle('boosted', pct > 100);
+  vv.classList.toggle('reached', pct >= 100); // (the mark: a white line on the glass under it, a faint dark one on the fill over it)
+  vv.classList.toggle('muted', !pct);
   vv.dataset.pct = pct ? `${pct}%` : 'Muted';
   vv.setAttribute('aria-valuenow', String(pct));
   vv.setAttribute('aria-valuetext', pct === 100 ? '100%, as sent' : vv.dataset.pct);
-  setMasterVolume(Math.min(1, pct / 100));
-  setBoost(Math.max(1, pct / 100));
+  const heard = liftHeard(pct, anyPhone()); // (a phone has no slider and keys of its own: the sound as sent there)
+  setMasterVolume(heard.vol);
+  setBoost(heard.boost);
   if (save && pct) pref.set('boost', pct); // (muted isn't kept: the next visit isn't silent)
 }
 
@@ -1312,17 +1312,49 @@ export function wirePlayer() {
     if (!isRear) vv.setAttribute('aria-label', 'Volume, with a boost above normal');
     set(isRear ? pref.get('rearVolume', 100) : pref.get('boost', 100), false);
     const volY = (e) => { const r = vv.getBoundingClientRect(); return toVal(1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
-    let vdrag = false;
-    vv.addEventListener('pointerdown', (e) => { e.stopPropagation(); vdrag = true; vv.classList.add('drag'); try { vv.setPointerCapture(e.pointerId); } catch {} set(volY(e), true); showControls(true); });
-    vv.addEventListener('pointermove', (e) => { if (vdrag) set(volY(e), true); });
-    const vend = () => { if (vdrag) { vdrag = false; vv.classList.remove('drag'); showControls(); } };
+    // The main screen's: a tap on the speaker at its foot mutes, and another brings back the level it had (a ghost of the fill
+    // shows where); a tap elsewhere sets that level. Nothing changes as it is pressed: a move of 6 px makes it a drag, from
+    // anywhere (the speaker too), a lift in place a tap. Taken down to muted, the level brought back is the one from before,
+    // not the last on the way down. (A following screen's sets the level as it is pressed, as before.)
+    let vdrag = null, back = 100;
+    const now = () => Number(vv.getAttribute('aria-valuenow')) || 0;
+    const onIcon = (e) => e.clientY > vv.querySelector(':scope > .sun').getBoundingClientRect().top - 12;
+    const lift = (pct) => {
+      const was = now();
+      if (was && !liftLevel(pct)) { back = (vdrag && vdrag.from) || was; $('p-vol-back').style.height = `${liftAt(back) * 100}%`; }
+      setLift(pct, true);
+    };
+    const put = isRear ? (v) => setVol(v, true) : lift;
+    const mute = () => lift(now() ? 0 : back);
+    vv.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      vdrag = { y: e.clientY, from: now(), moved: isRear, icon: !isRear && onIcon(e) };
+      try { vv.setPointerCapture(e.pointerId); } catch {}
+      if (isRear) { vv.classList.add('drag'); put(volY(e)); }
+      showControls(true);
+    });
+    vv.addEventListener('pointermove', (e) => {
+      if (!vdrag) return;
+      if (!vdrag.moved) { if (Math.abs(e.clientY - vdrag.y) < 6) return; vdrag.moved = true; vv.classList.add('drag'); }
+      put(volY(e));
+    });
+    const vend = (e) => {
+      const d = vdrag;
+      if (!d) return;
+      vdrag = null; vv.classList.remove('drag');
+      if (!d.moved && e.type === 'pointerup') { if (d.icon) mute(); else put(volY(e)); }
+      showControls();
+    };
     vv.addEventListener('pointerup', vend); vv.addEventListener('pointercancel', vend);
     vv.addEventListener('click', (e) => e.stopPropagation());
     vv.addEventListener('keydown', (e) => {
-      const cur = Number(vv.getAttribute('aria-valuenow')) || 0;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { set(cur + step, true); e.preventDefault(); }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { set(cur - step, true); e.preventDefault(); }
+      const cur = now();
+      if (!isRear && (e.key === 'm' || e.key === 'M' || e.key === ' ')) { mute(); e.preventDefault(); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { put(cur + step); e.preventDefault(); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { put(cur - step); e.preventDefault(); }
     });
+    // (A phone has no slider: style.css. The kept level comes back as the window stops being a phone's.)
+    if (!isRear) onAnyPhoneChange(() => setLift(now(), false));
   }
 
   // Vertical brightness slider: drag anywhere on it.

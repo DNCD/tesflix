@@ -85,8 +85,10 @@
       <svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
     </div>
     <div class="vbright vvol glass" id="p-vol" role="slider" aria-label="Volume on this screen" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="0" hidden>
-      <div class="vfill" id="p-vol-fill"></div>
-      <svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path></svg>
+      <!-- (The main screen's speaker is drawn twice in one place: light on the glass, dark inside the fill, which cuts it at its own edge. style.css .vvol.boost) -->
+      <div class="vghost" id="p-vol-back"></div>
+      <div class="vfill" id="p-vol-fill"><svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path class="s-on" d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path><path class="s-off" d="M16 9.5l5 5M21 9.5l-5 5"></path></svg></div>
+      <svg class="sun" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path class="s-on" d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"></path><path class="s-off" d="M16 9.5l5 5M21 9.5l-5 5"></path></svg>
     </div>
     <div class="p-bottom">
       <div class="p-meta-row">

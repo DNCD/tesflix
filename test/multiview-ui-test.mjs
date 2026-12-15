@@ -109,15 +109,18 @@ const of = (rects, slot) => rects.find(r => r.slot === slot);
 
 // ---- Small tiles keep clear of the player's own buttons (full screen layout) ---------------------------------------------
 {
-  const [close, spk, pill, corner] = KEEP, free = (r, keep = KEEP) => !keep.some(k => overlaps(r, k));
+  const [close, spk, pill, corner, vol] = KEEP, free = (r, keep = KEEP) => !keep.some(k => overlaps(r, k));
   const inSheet = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H;
   check(close.x < 100 && close.y < 100 && spk.x > W - 100 && spk.y < 100 && pill.x > W - 120 && pill.y < H / 2 && pill.y + pill.h > H / 2 && corner.x === 0 && corner.y + corner.h === H && corner.w === CORNER.w,
     'KEEP: the close button at the top left, the large tile’s speaker at the top right, the layout pill at the right edge’s middle, the controls’ corner at the bottom left');
+  // (style.css .vbright: 36 px in, 84 wide, 300 high, centred above the 150 px foot; 8 px of air round it)
+  check(KEEP.length === 5 && vol.x === 28 && vol.w === 100 && vol.y === 307 && vol.y + vol.h === 623 && !overlaps(vol, close) && !overlaps(vol, corner),
+    'KEEP: the volume slider at the left edge, above the middle (clear of the close button and the controls’ corner)');
   check(overlaps({ x: 0, y: 0, w: 10, h: 10 }, { x: 5, y: 5, w: 10, h: 10 }) && !overlaps({ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }), 'overlaps: sharing an edge isn’t overlapping');
   const at = { x: 700, y: 300, w: 480, h: 270 };
   check(rect(keepClear(at, KEEP)) === rect(at), 'keepClear: a tile clear of every button stays where it is');
-  // Let go on each of the four buttons: it moves the least it can to be clear of all of them, and stays on the sheet.
-  const drops = { 'the close button': { x: 10, y: 10 }, 'the large tile’s speaker': { x: 1500, y: 0 }, 'the layout pill': { x: 1500, y: 400 }, 'the controls’ corner': { x: 100, y: 800 } };
+  // Let go on each of the five buttons: it moves the least it can to be clear of all of them, and stays on the sheet.
+  const drops = { 'the close button': { x: 10, y: 10 }, 'the large tile’s speaker': { x: 1500, y: 0 }, 'the layout pill': { x: 1500, y: 400 }, 'the controls’ corner': { x: 100, y: 800 }, 'the volume slider': { x: 60, y: 380 } };
   for (const [what, p] of Object.entries(drops)) {
     const r = { ...p, w: 480, h: 270 }, k = keepClear(r, KEEP), d = Math.hypot(k.x - r.x, k.y - r.y);
     // (No clear place nearer: every place within that distance, on a 4 px grid, touches a button or leaves the sheet.)
