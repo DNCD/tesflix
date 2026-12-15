@@ -33,10 +33,10 @@ const SELECT = page('Who\'s Watching?', `<header><a href="/home" aria-label="Dis
 const PIN = page('Who\'s Watching?', `<img src="/avatar/1.svg" alt="" width="80"><h2>Locked user</h2>${LOCK}<p>Enter your Profile PIN</p>
   <div class="boxes">${'<input type="password" maxlength="1" inputmode="numeric" autocomplete="off">'.repeat(4)}</div><p id="say"></p>
   <a href="/forgot">Forgot your PIN?</a> <button type="button" id="cancel">Cancel</button>`,
-`const boxes = [...document.querySelectorAll('.boxes input')];
+`const boxes = [...document.querySelectorAll('.boxes input')], slow = /\\/9$/.test(location.pathname); // (/9: a page slow to go on, that never says a PIN is wrong)
   boxes.forEach((b, i) => {
     b.addEventListener('input', () => { if (b.value && boxes[i + 1]) boxes[i + 1].focus(); const pin = boxes.map(x => x.value).join('');
-      if (pin.length === 4) setTimeout(() => { if (pin === ${JSON.stringify(RIGHT)}) location.href = '/home'; else { const s = document.getElementById('say'); s.setAttribute('role', 'alert'); s.textContent = 'Incorrect PIN. Please try again.'; } }, 300); });
+      if (pin.length === 4) setTimeout(() => { if (pin === ${JSON.stringify(RIGHT)}) location.href = '/home'; else if (!slow) { const s = document.getElementById('say'); s.setAttribute('role', 'alert'); s.textContent = 'Incorrect PIN. Please try again.'; } }, slow ? 5000 : 300); });
     b.addEventListener('keydown', (e) => { if (e.key === 'Backspace' && !b.value && boxes[i - 1]) { boxes[i - 1].focus(); boxes[i - 1].value = ''; e.preventDefault(); } });
   });
   document.getElementById('cancel').onclick = () => { location.href = '/profiles/select'; };`);
@@ -88,6 +88,13 @@ try {
   const t2 = Date.now(), yes = await pinOn(steps, gate, sel, RIGHT, 2500);
   ok(yes.ok === true && /\/home$/.test(await steps.at()) && typed.slice(0, 5).join('') === '⌫⌫⌫⌫⌫' && typed.slice(5).join('') === '••••',
     `the right PIN, after the wrong one's digits are taken out, goes on to Home (${JSON.stringify(yes)} in ${Date.now() - t2} ms; keys ${typed.join('')})`);
+
+  // A page slow to go on (5 s) that never says a PIN is wrong: nothing said is no refusal. Still asking, it is said to be
+  // stuck, not wrong; the right PIN is waited for past the old 4.5 s (2026-12-15 review: a slow first try was reported wrong).
+  await tab.go('profiles/select/enter-pin/9');
+  const t3 = Date.now(), quiet = await pinOn(steps, gate, sel, '1111', 1500), t4 = Date.now(), slowRight = await pinOn(steps, gate, sel, RIGHT);
+  ok(quiet.stuck === true && !('wrong' in quiet) && slowRight.ok === true && /\/home$/.test(await steps.at()) && Date.now() - t4 > 4500,
+    `a page that says nothing is never taken for a wrong PIN (${JSON.stringify(quiet)} in ${t4 - t3} ms); a right PIN slow to go on is waited for (${JSON.stringify(slowRight)} in ${Date.now() - t4} ms)`);
 
   await tab.go('profiles/select');
   const plainPick = await pickOn(steps, gate, sel, 'User 2', 5000), wentHome = /\/home$/.test(await steps.at());

@@ -17,6 +17,7 @@ import { ICONS } from './icons.js';
 import { markOf } from './mark.js';
 import { carId, publishState } from './phones.js';
 import { closePlayer, current, hideControls, openPlayer, player, showControls } from './playback.js';
+import { unlockAudio } from './player.js';
 import { leavePlayer } from './app.js';
 import { AIR, CORNER, EASE_MS, KEEP, W, H, arrange, clockOf, contain, dropOf, fracAt, hitTile, isTap, keepAnchor, largeOf, mergeEpochs, normState, overBin, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from './mvview.js';
 import { addingSaw, startAdding } from './mvadd.js';
@@ -32,7 +33,7 @@ const GONE_MS = 220;     // a tile let go over the Remove target falling away
 const ARM_PX = 60;       // CSS px a drag that begins over the Remove target goes before that target counts
 const TIME_MS = 250;     // a time bar's place and time are brought up to date this often
 let V = null, wired = false;
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motion = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => motion.matches; // (one query, asked on every move of a drag)
 const carQ = () => `car=${enc(carId)}`;
 
 /** `#/multi/<id>`: open view `id` (this screen's own). `#/multi/new?tiles=sk:id,sk:id[&shape=side]`: start one first.
@@ -49,8 +50,11 @@ export async function showMulti(id) {
 }
 
 // ---- The server -----------------------------------------------------------------------------------------------------
+// (Nothing waits forever, as core.js api: a shape that hangs would hold the layout as this screen drew it for good.)
 async function call(path, method = 'POST', body = {}) {
-  const r = await fetch(`/api/multi/${path}${path.includes('?') ? '&' : '?'}${carQ()}`, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-TC-Car': carId }, body: JSON.stringify({ car: carId, ...body }) });
+  let r;
+  try { r = await fetch(`/api/multi/${path}${path.includes('?') ? '&' : '?'}${carQ()}`, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-TC-Car': carId }, body: JSON.stringify({ car: carId, ...body }), signal: AbortSignal.timeout(20000) }); }
+  catch (err) { throw err && err.name === 'TimeoutError' ? new Error('TesFlix took too long to answer. Try again.') : err; }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `Request failed (${r.status})`), { status: r.status, code: j.code });
   return j;
@@ -65,10 +69,11 @@ export const mvServer = {
 /** openPlayer's part for a view: its state for `p` (a MultiPlayer), and where its stream starts. {error} when it is gone. */
 export async function startMulti(p, id) {
   wire();
-  stopFeed();
   let st;
   try { st = normState(await api(`/api/multi/${enc(id)}?${carQ()}`)); } catch (err) { return { error: err.message }; }
+  if (player !== p) return { error: 'That multi-view was closed.' }; // (another opened meanwhile: that one has the view's place, its feed and its look)
   if (!st) return { error: 'That multi-view has ended.' };
+  stopFeed();
   const kept = pref.get('mvOwn', null), mine = !!kept && kept.id === id;
   V = { id, p, st: null, shape: st.shape, large: st.large, arr: ownOrder(mine ? kept.arr : null), floats: (mine && kept.floats) || {},
     sel: null, anchors: new Map(), who: new Map(), gone: new Set(), hold: 0, frozen: new Map(), es: null, poll: null, heardAt: 0, oneLeft: false,
@@ -110,9 +115,11 @@ export function endMulti(id) {
 export function leftMulti() {
   stopFeed();
   if (V) for (const s of [...V.frozen.keys()]) V.frozen.delete(s);
+  if (V && G && G.on) V.p.setShade(false, 0);
   V = null; G = null;
   hideUndo();
-  const l = $('mv-layer'); if (l) l.innerHTML = '';
+  const l = $('mv-layer'); if (l) { l.innerHTML = ''; l.classList.remove('dragging'); } // (left mid-drag: nothing of it stays)
+  if ($('mv-bin')) $('mv-bin').classList.remove('hot');
 }
 
 // ---- The state ------------------------------------------------------------------------------------------------------
@@ -169,6 +176,7 @@ function saveOwn() { pref.set('mvOwn', { id: V.id, arr: V.arr, floats: V.floats 
 
 // Where each tile is drawn (eased from where it is now), and the controls over it.
 function layout(ms = EASE_MS, force = false) {
+  if (G && G.on) { renderLayer(); return; } // (a tile under the finger stays there: the layout is drawn as the drag ends)
   const rects = arrange(V.shape, V.large, slotsNow(), V.arr, V.floats, V.shape === 'over' ? keepNow() : []);
   const p = V.p;
   if (force || p.drag || JSON.stringify(rects) !== JSON.stringify(p.shown)) p.setShown(rects, reduced() ? 0 : ms);
@@ -354,12 +362,13 @@ function ensureDom() {
     const slot = Number(bar.closest('[data-slot]').dataset.slot), t = tileOf(slot);
     if (!t || !seekable(t)) return;
     try { bar.setPointerCapture(e.pointerId); } catch {}
-    V.scrub = { id: e.pointerId, slot, bar, f: barAt(bar, e) };
+    const r = bar.getBoundingClientRect(); // (measured once, at the press)
+    V.scrub = { id: e.pointerId, slot, bar, r, f: barAt(r, e) };
     bar.classList.add('held');
     showControls(true); // (they stay while it is held)
     renderTime();
   });
-  layer.addEventListener('pointermove', (e) => { const s = V && V.scrub; if (s && e.pointerId === s.id) { s.f = barAt(s.bar, e); renderTime(); } });
+  layer.addEventListener('pointermove', (e) => { const s = V && V.scrub; if (s && e.pointerId === s.id) { s.f = barAt(s.r, e); renderTime(); } });
   layer.addEventListener('pointerup', (e) => scrubEnd(e, true));
   layer.addEventListener('pointercancel', (e) => scrubEnd(e, false));
   layer.addEventListener('keydown', (e) => {
@@ -398,7 +407,7 @@ function ensureDom() {
   $('mv-undo-b').addEventListener('click', (e) => { e.stopPropagation(); undo(); });
   addEventListener('resize', () => renderLayer());
 }
-const barAt = (bar, e) => { const r = bar.getBoundingClientRect(); return fracAt(e.clientX, r.left, r.width); };
+const barAt = (r, e) => fracAt(e.clientX, r.left, r.width);
 function scrubEnd(e, go) {
   const s = V && V.scrub;
   if (!s || e.pointerId !== s.id) return;
@@ -524,8 +533,10 @@ function wire() {
   wired = true;
   const pl = $('player');
   pl.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary) return; // (a second finger: the press under way goes on, and ends as it ends)
+    if (G && G.on) dragOff(); // (a new press while a drag was on, its end never heard: the drag is let go)
     G = null;
-    if (!inView() || !e.isPrimary || e.target.closest(OWN)) return;
+    if (!inView() || e.target.closest(OWN)) return;
     e.stopPropagation(); // (not the player's swipe down into the small player: a drag here moves a tile)
     const fit = fitNow(), pt = sheetAt(e, fit), slot = hitTile(V.p.shown, pt.x, pt.y);
     G = { id: e.pointerId, x0: e.clientX, y0: e.clientY, slot, from: slot == null ? null : V.p.shown.find(r => r.slot === slot), on: false, fit };
@@ -568,7 +579,17 @@ function wire() {
   // The click after a press on the picture was handled above: it doesn't go on to show or hide the player's controls.
   pl.addEventListener('click', (e) => { if (inView() && !e.target.closest(OWN)) e.stopPropagation(); }, true);
 }
+// A drag let go of with no end of its own: the tile back where it was, the Remove target and the dark gone.
+function dragOff() {
+  G = null;
+  if (!V) return;
+  $('mv-layer').classList.remove('dragging');
+  $('mv-bin').classList.remove('hot');
+  V.p.setShade(false, reduced() ? 0 : LOOK_MS);
+  layout(EASE_MS, true);
+}
 function tap(slot) {
+  unlockAudio(); // (a tap is the gesture a browser starts sound on: a multi-view opened from a link has had none)
   const shown = !$('controls').classList.contains('hide');
   if (slot == null) { if (shown) hideControls(); else showControls(); return; }
   if (slot === V.sel && slot === V.p.heard && shown) { hideControls(); return; }

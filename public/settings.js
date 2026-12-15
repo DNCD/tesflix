@@ -356,7 +356,7 @@ async function renderScores() {
   if (!box.isConnected) return;
   const s = scSet;
   box.innerHTML = `<div class="group">${scRow('on', s.on, 'Scores in the player', 'Adds a scoreboard button to the player; it shows a strip under the picture.')}</div>
-    <div class="sc-needs${s.on ? '' : ' off'}" id="sc-needs">
+    <div class="sc-needs${s.on ? '' : ' off'}" id="sc-needs"${s.on ? '' : ' inert'}>
     <p class="group-h">Leagues</p>
     <div class="group"><div class="set-row"><div class="chips sc-chips" role="group" aria-label="Leagues">${scLeagues.map(l => `<button type="button" class="chip${s.leagues.includes(l.id) ? ' on' : ''}" data-lg="${esc(l.id)}" aria-pressed="${s.leagues.includes(l.id)}">${scLogo(l.logo)}${esc(l.name)}</button>`).join('')}</div></div></div>
     <p class="group-h">Favourite teams</p>
@@ -370,9 +370,25 @@ async function renderScores() {
     </div>`;
   drawFavs();
   for (const id of new Set(s.teams.map(t => t.league))) teamsOf(id).then(() => drawFavs()); // (their logos)
-  const save = async (patch) => {
-    try { scSet = (await api('/api/scores/settings', { body: patch })).settings; scoresChanged(scSet); } catch (err) { toast(err.message); }
-    if ($('sc-needs')) $('sc-needs').classList.toggle('off', !scSet.on);
+  // Each change is made here first (so a second made quickly builds on it: two teams added at once are both kept) and
+  // saved one after another. One not saved: the controls are drawn again as last saved.
+  let saved = { ...scSet }, line = Promise.resolve(), queued = 0;
+  const needs = () => { const n = $('sc-needs'); if (n) { n.classList.toggle('off', !scSet.on); n.inert = !scSet.on; } }; // (greyed out, and out of reach of keys too)
+  const redraw = () => {
+    box.querySelectorAll('input.switch[data-sc]').forEach(i => { i.checked = !!scSet[i.dataset.sc]; });
+    box.querySelectorAll('[data-lg]').forEach(b => { const on = scSet.leagues.includes(b.dataset.lg); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    box.querySelectorAll('.seg[data-sc="move"] button').forEach(x => { const on = x.dataset.v === scSet.move; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    needs(); drawFavs();
+  };
+  const save = (patch) => {
+    scSet = { ...scSet, ...patch }; queued++;
+    needs();
+    line = line.then(async () => {
+      try { saved = (await api('/api/scores/settings', { body: patch })).settings; scoresChanged(saved); if (queued === 1) { scSet = saved; drawFavs(); } }
+      catch (err) { toast(err.message); scSet = { ...saved }; if (box.isConnected) redraw(); }
+      finally { queued--; }
+    });
+    return line;
   };
   box.querySelectorAll('input.switch[data-sc]').forEach(i => { i.onchange = () => save({ [i.dataset.sc]: i.checked }); });
   box.querySelector('.seg[data-sc="move"]').addEventListener('click', (e) => {
@@ -405,12 +421,12 @@ async function renderScores() {
     const b = e.target.closest('[data-add]'); if (!b) return;
     const t = found[Number(b.dataset.add)]; if (!t) return;
     find.value = ''; list.hidden = true; list.innerHTML = '';
-    await save({ teams: [...scSet.teams, { league: t.league, id: t.id, abbr: t.abbr, name: t.name }] });
+    save({ teams: [...scSet.teams, { league: t.league, id: t.id, abbr: t.abbr, name: t.name }] });
     drawFavs();
   });
-  $('sc-favs').addEventListener('click', async (e) => {
+  $('sc-favs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm]'); if (!b) return;
-    await save({ teams: scSet.teams.filter(t => `${t.league}|${t.id}` !== b.dataset.rm) });
+    save({ teams: scSet.teams.filter(t => `${t.league}|${t.id}` !== b.dataset.rm) });
     drawFavs();
   });
 }

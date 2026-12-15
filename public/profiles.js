@@ -149,19 +149,23 @@ function pinPad(id) {
   const dots = sheet.querySelectorAll('.pin-dots span');
   const draw = () => dots.forEach((d, i) => d.classList.toggle('on', i < pin.length));
   const close = () => { sheet.remove(); document.removeEventListener('keydown', onKey); };
+  let checking = false;
   const press = async (k) => {
+    if (checking) return; // (the four sent are being checked)
     if (k === 'del') { pin = pin.slice(0, -1); draw(); return; }
     if (pin.length >= 4) return;
     if (!pin) sheet.querySelector('.pin-msg').textContent = '';
     pin += k; draw();
     if (pin.length < 4) return;
+    checking = true;
     try { await pickProfile(id, pin); close(); }
     catch (err) {
+      pin = ''; draw(); // (emptied at once: a key pressed during the shake starts a new PIN, never one mixed with the wrong one)
       sheet.querySelector('.pin-dots').classList.add('shake', 'wrong');
       sheet.querySelector('.pin-msg').textContent = err.code === 'PIN' ? 'Wrong PIN' : '';
-      setTimeout(() => { pin = ''; draw(); sheet.querySelector('.pin-dots').classList.remove('shake', 'wrong'); }, 600);
+      setTimeout(() => sheet.querySelector('.pin-dots').classList.remove('shake', 'wrong'), 600);
       if (err.code !== 'PIN') toast(err.message);
-    }
+    } finally { checking = false; }
   };
   const onKey = (e) => { if (e.key === 'Escape') close(); else if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); };
   document.addEventListener('keydown', onKey);

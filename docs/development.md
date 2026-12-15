@@ -19,6 +19,7 @@ The owners' guide is [`docs/settings.md`](settings.md). Keep it in step with thi
 | `MAX_HEIGHT` | `1080` | cap for converted video |
 | `MAX_VIDEO_KBPS` | `6000` | keep under your home upload (each vehicle uses 2–6 Mb/s) |
 | `MAX_STREAMS` | no limit | streams at once (`FRIEND_STREAMS`, default 2, for one friend) |
+| `MAX_MULTIVIEWS` | `4` | multi-views at once, across everyone (each also counts as one stream); `0` turns multi-view off |
 | `PLEX_URL` | auto | Plex's LAN address, if discovery fails |
 | `PLEX_TRANSCODE` | `1` | `0`: convert with TesFlix's ffmpeg instead of Plex's transcoder |
 | `YTDLP_AUTOUPDATE` | `1` | `0` stops the daily yt-dlp update |

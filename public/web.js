@@ -323,17 +323,20 @@ const leaveOnClose = (id) => watchClose(id, {
 const dropKept = (id) => { for (const k of [...keptPages.keys()]) if (k.startsWith(`${id}|`)) keptPages.delete(k); };
 function openWho(gate = false) {
   const id = svc, name = nameOf(id), mine = () => here() && svc === id;
+  // (Asked by itself while another sheet is up: that sheet is left as it is, and its own page shown, as before the sheet.)
+  if (gate && !$('sheet').hidden) { if (mine()) live(false, true); return; }
   let onGate = gate; // (its page shows "who is watching": its own page then says to choose there, and comes back by itself)
   const told = (err) => { if (err && err.code === 'WEB_PLAYING') err.refused = true; if (err && err.code === 'WEB_PIN') err.wrong = true; return err; };
   const own = (r) => { onGate = !!r.gate; return null; };
   const ask = async (path, body) => { try { return await api(`${base(id)}/${path}`, { ...(body ? { body } : {}), timeout: 60000 }); } catch (err) { throw told(err); } };
   whoSheet({ name,
-    list: async () => { const r = await ask('profiles'); return r.own ? own(r) : r.list; },
-    pick: async (p) => { const r = await ask('profiles/pick', { name: p.name }); return r.own ? own(r) : r.pin ? { pin: r.pin } : 'ok'; },
-    pin: async (p, digits) => { const r = await ask('profiles/pin', { pin: digits }); return r.own ? own(r) : 'ok'; }, // (the digits in the body alone)
+    list: async () => { const r = await ask('profiles', {}); return r.own ? own(r) : r.list; }, // (a POST: its tab goes to that page)
+    pick: async (p) => { const r = await ask('profiles/pick', { name: p.name }); return r.own ? own(r) : r.pin ? { pin: r.pin } : r.ok === true ? 'ok' : null; },
+    pin: async (p, digits) => { const r = await ask('profiles/pin', { pin: digits }); return r.own ? own(r) : r.ok === true ? 'ok' : null; }, // (the digits in the body alone)
     own: () => { dropKept(id); if (mine()) live(false, onGate); },
     done: (p) => { me = { name: p.name, pic: p.pic }; dropKept(id); dropHome(); toast(`Watching as ${p.name}`); if (mine()) ours('home', true); },
-    dismissed: gate ? () => { if (mine()) live(false, true); } : null,
+    // (Put away with none: its own page when it asked by itself; else its tab is put to rest and a PIN asked for forgotten.)
+    dismissed: gate ? () => { if (mine()) live(false, true); } : () => { api(`${base(id)}/profiles/cancel`, { body: {} }).catch(() => {}); },
   });
 }
 

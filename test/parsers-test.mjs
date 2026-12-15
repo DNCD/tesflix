@@ -1487,6 +1487,28 @@ lines
     check(pinSayOf(['Enter your Profile PIN', 'Forgot your PIN?', 'Incorrect PIN. Please try again.']) === 'Incorrect PIN. Please try again.' && pinSayOf(['Enter your Profile PIN', 'Cancel']) === '' && pinSayOf('not json') === ''
       && pinSayOf([`That PIN is wrong ${'x'.repeat(150)}`]).length === 80,
       'who is watching: a wrong PIN is said in the page’s own words of refusal, clipped; its other words (its heading, “Forgot your PIN?”) are not');
+    // Real names that start like a button's (2026-12-15 review): only whole entries that plainly aren't profiles are left out.
+    const named = profilesOf(['New York', 'Link', 'Newton', 'Adder', 'Switch Profiles', 'Add', 'Edit', 'Add a profile', 'Create Profile', 'New Profile', 'Manage Profiles', 'Editor'].map(n => tileOf(n)));
+    check(named.map(p => p.name).join('|') === 'New York|Link|Newton|Adder|Editor',
+      `who is watching: “New York”, “Link”, “Newton”, “Adder” and “Editor” are profiles; “Add”, “Edit”, “Switch Profiles”, “Add a profile”, “Create Profile”, “New Profile” and “Manage Profiles” aren’t (${named.map(p => p.name).join(', ')})`);
+    // Wrong PINs are counted for each person, service and profile: five, then none for five minutes; a right one or the wait starts again.
+    const { pinTries, PIN_TRIES, PIN_WAIT } = await import('../lib/netflix.js');
+    let clockNow = 1e6;
+    const tries = pinTries(() => clockNow), fourWrong = [1, 2, 3, 4].map(() => tries.wrong('a|kid'));
+    const fifth = tries.wrong('a|kid'), shutNow = tries.shut('a|kid'), otherOpen = !tries.shut('a|mum') && !tries.shut('b|kid');
+    clockNow += PIN_WAIT - 1; const stillShut = tries.shut('a|kid');
+    clockNow += 2; const openAgain = !tries.shut('a|kid'), firstAgain = tries.wrong('a|kid');
+    [1, 2, 3].forEach(() => tries.wrong('a|mum')); tries.right('a|mum');
+    const rightResets = [1, 2, 3, 4].every(() => !tries.wrong('a|mum')) && !tries.shut('a|mum');
+    const pinSrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), counted = pinSrc.split('\n').filter(l => l.includes('pinCount.wrong('));
+    check(counted.length === 1 && /^\s*if \(r\.wrong\) \{ if \(pinCount\.wrong\(key\)\)/.test(counted[0]) && /\{ stuck: true \}/.test(pinSrc),
+      'who is watching: a PIN counts as wrong only where the page said so in its own words (pinOn’s `wrong`); one it says nothing of is stuck, not counted');
+    check(PIN_TRIES === 5 && fourWrong.every(x => x === false) && fifth === true && shutNow && otherOpen && stillShut && openAgain && firstAgain === false && rightResets,
+      'who is watching: four wrong PINs are said wrong; the fifth shuts that person’s profile (no other’s) for five minutes; the wait, or a right PIN, starts the count again');
+    const { pinTook, PROFILE_PAGES: PP, PIN_PAGES: PN } = await import('../lib/webvideo.js'), dg = { profiles: PP, pin: PN }, dHosts = WEB.get('disney').spec.hosts, dOut = WEB.get('disney').spec.signedOut;
+    check(pinTook('www.disneyplus.com/home', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/profiles/select', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/profiles/select/enter-pin/2', dg, dHosts, dOut)
+      && !pinTook('', dg, dHosts, dOut) && !pinTook('www.example.com/home', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/identity/login', dg, dHosts, dOut) && !pinTook('www.disneyplus.com/', dg, dHosts, dOut),
+      'who is watching: a PIN that finds the PIN step gone counts as taken only on a page of the service’s own past “who is watching”, its PIN step and its sign-in (a slow first try that took)');
     const wsrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), fnOf = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
     const pinPath = [fnOf(wsrc, 'export async function pinOn(', '/** The server is stopping'), fnOf(wsrc, '  async function profilePin(', '  const profilePic ='), fnOf(wsrc, '  const keyIn =', '  const tabOf =')].join('\n');
     const srvSrc = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8'), pinRoute = srvSrc.split('\n').find(l => l.startsWith("app.post('/api/web/:svc/profiles/pin',")) || '';
@@ -2165,7 +2187,7 @@ lines
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=', 'base64');
   const srv = http.createServer((req, res) => {
     asked.push({ url: req.url, ua: req.headers['user-agent'], cookie: req.headers.cookie, referer: req.headers.referer });
-    if (req.url.startsWith('/pic/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
+    if (req.url.startsWith('/pic/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(req.url === '/pic/NE.png' ? Buffer.alloc(300 * 1024, 1) : PNG); } // (NE's: too big to be a logo)
     if (failing) { res.writeHead(500); return res.end(); }
     const j = req.url === '/football/nfl/scoreboard' ? { ...board, events: board.events.slice(0, 3).map(e => ({ ...e, competitions: [{ ...e.competitions[0], competitors: e.competitions[0].competitors.map(x => ({ ...x, team: { ...x.team, logo: `http://127.0.0.1:${srv.address().port}/pic/${x.team.abbreviation}.png` } })) }] })) }
       : req.url === '/football/nfl/teams?limit=1000' ? { sports: [{ leagues: [{ teams: [{ team: { id: '16', abbreviation: 'MIN', displayName: 'Minnesota Vikings' } }] }] }] }
@@ -2199,12 +2221,22 @@ lines
     const picsAsked = asked.filter(a => a.url.startsWith('/pic/')).length;
     await sc.image({ u, w: '80', h: '80' });
     check(asked.filter(a => a.url.startsWith('/pic/')).length === picsAsked, 'scores server: a logo is kept, not asked for again at the same size');
+    const both = await Promise.all([sc.image({ u, w: '160' }), sc.image({ u, w: '150' }), sc.image({ u, w: '140' })]);
+    check(asked.filter(a => a.url.startsWith('/pic/')).length === picsAsked + 1 && both.every(x => x && x.body.equals(PNG)), 'scores server: strips asking for the same logo at once share one fetch of it');
+    check(await sc.image({ u: u.replace('/MIN.png', '/NE.png') }) === null, 'scores server: a logo over 200 kB isn’t kept or served');
     ahead = 25e3;
     await whoM.run(owner, () => sc.now());
     check(boards().length === 4, `scores server: asked again once 20 s old and someone asks (${boards().length})`);
     failing = true; ahead = 50e3;
     const stale = await whoM.run(owner, () => sc.now());
     check(stale.leagues.map(l => l.id).join() === 'nfl' && stale.leagues[0].games.length === 3, 'scores server: a failed read answers with the last copy');
+    const askedFailing = boards().length;
+    ahead = 75e3; // (25 s after the failed read: past the 20 s a copy is kept, within the 30 s a refusal is let be)
+    const backedOff = await whoM.run(owner, () => sc.now());
+    check(boards().length === askedFailing && backedOff.leagues.map(l => l.id).join() === 'nfl', `scores server: a source that refused isn't asked again for 30 s; the last copy answers meanwhile (${boards().length - askedFailing} asked)`);
+    ahead = 81e3;
+    await whoM.run(owner, () => sc.now());
+    check(boards().length > askedFailing, 'scores server: …and is asked again after that');
     ahead = 7 * 60e3;
     const gone = await whoM.run(owner, () => sc.now());
     check(gone.on && gone.leagues.length === 0, 'scores server: after five minutes of failures, nothing (never an error)');

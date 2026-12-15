@@ -19,3 +19,7 @@ export const liftHeard = (pct, phone) => phone ? { vol: 1, boost: 1 } : { vol: M
 /** Whether the boost is in the sound's path, with `boost` set and player `p` the one being heard (null when none is): it is for
  *  what is watched (a film, a channel, a service's own page, a multi-view); music, mixed loud already, is heard as sent. */
 export const boostIn = (boost, p) => boost > 1 && !(p && p.audioOnly);
+/** The page's volume (0 to 1) with player `p` heard: `vol`, this screen's own (a following screen's slider: for everything
+ *  it plays, music too), times `cut`, the main screen's slider under 100 % (muted at 0), which is for what is watched as the
+ *  boost is: music is heard as sent, and a video heard again has the slider's level again. */
+export const gainOf = (vol, cut, p) => Math.max(0, Math.min(1, vol)) * (p && p.audioOnly ? 1 : Math.max(0, Math.min(1, cut)));

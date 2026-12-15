@@ -12,7 +12,7 @@
 
 import { Fmp4Demuxer } from './fmp4.js';
 import { keepAwake } from './awake.js';
-import { BOOST_MAX, boostIn } from './lift.js';
+import { BOOST_MAX, boostIn, gainOf } from './lift.js';
 
 const AHEAD_MAX = 60;      // stop reading the network this far ahead (s): a skip of 30 s lands inside what is held
 const BACK_KEEP = 25;      // …and this much of what has just played is kept, so a step back needs no reload (s)
@@ -37,9 +37,12 @@ const DRY_TRIES = 12;      // reconnects tried with nothing left to play, before
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-let sharedCtx = null, master = null, masterVol = 1, boost = 1, lift = null, routed = null;
-// This screen's own volume, under the vehicle's (the rear screen's volume buttons also change the front's).
-export function setMasterVolume(v) { masterVol = Math.max(0, Math.min(1, v)); if (master) master.gain.value = masterVol; }
+let sharedCtx = null, master = null, masterVol = 1, cut = 1, boost = 1, lift = null, routed = null;
+// This screen's own volume, under the vehicle's (the rear screen's volume buttons also change the front's): for everything it plays.
+export function setMasterVolume(v) { masterVol = Math.max(0, Math.min(1, v)); level(); }
+// The main screen's slider under 100 % (0 to 1): for what is watched only, as the boost is (lift.js gainOf).
+export function setCut(v) { cut = Math.max(0, Math.min(1, Number(v))); if (!Number.isFinite(cut)) cut = 1; level(); }
+const level = () => { if (master) master.gain.value = gainOf(masterVol, cut, activePlayer); };
 // Films are mixed far quieter than music: the boost lifts them (up to +12 dB), a limiter keeping loud moments clean.
 export { BOOST_MAX };
 export function setBoost(v) { boost = Math.max(1, Math.min(BOOST_MAX, Number(v) || 1)); if (master) route(); }
@@ -65,7 +68,7 @@ function route() {
 }
 let activePlayer = null;
 // The player being heard changes: music in place of a video takes the boost out of the path, and a video puts it back.
-function activate(p) { activePlayer = p; if (master) route(); }
+function activate(p) { activePlayer = p; level(); if (master) route(); }
 const playing = () => !!activePlayer && activePlayer.state === 'playing';
 export function audioContext() {
   if (!sharedCtx) {
@@ -73,7 +76,7 @@ export function audioContext() {
     try { sharedCtx = new C({ latencyHint: 'playback', sampleRate: 48000 }); }
     catch { sharedCtx = new C({ latencyHint: 'playback' }); }
     master = sharedCtx.createGain();
-    master.gain.value = masterVol;
+    master.gain.value = gainOf(masterVol, cut, activePlayer);
     route();
   }
   return sharedCtx;

@@ -3,7 +3,7 @@
 // boost: public/lift.js), and the audio clock's place staying whole through a new speed and a move.
 // Usage: node test/follow-sound-test.mjs   (part of npm test)
 import { followTrim, followHow, followVolume, followPlace, followSongKey, streamSecond, soundHeard, recordedFrom, filmShift, Player, TRIM_MAX, FOLLOW_VOL_MIN, _FollowClock, soundCapable, aacPlayable, copySound, BOOST_MAX as PLAYER_BOOST_MAX } from '../public/player.js';
-import { BOOST_MAX, LIFT_SNAP, LIFT_TOP, boostIn, liftAt, liftHeard, liftLevel, liftOf } from '../public/lift.js';
+import { BOOST_MAX, LIFT_SNAP, LIFT_TOP, boostIn, gainOf, liftAt, liftHeard, liftLevel, liftOf } from '../public/lift.js';
 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
@@ -57,6 +57,11 @@ ok(boostIn(2.5, video) && boostIn(2.5, null), 'the boost is in the path for a vi
 ok(!boostIn(2.5, song) && !boostIn(BOOST_MAX, song), 'never for music: a song is heard as sent, whatever the boost');
 ok(!boostIn(1, video) && !boostIn(1, null), 'at 100 % and under: no boost in the path (the sound goes straight out, as always)');
 ok([0, 60, 100, 250, 400].every(p => { const h = liftHeard(p, true); return h.vol === 1 && h.boost === 1 && !boostIn(h.boost, video); }), 'a phone: no boost and no slider level, whatever level was kept (the sound as sent; the phone’s own keys set how loud)');
+// The slider under 100 % is for what is watched only, in both directions (2026-12-15 review: muted, music was silent too).
+ok(gainOf(1, h0.vol, video) === 0 && gainOf(1, h60.vol, video) === 0.6 && gainOf(1, h0.vol, song) === 1 && gainOf(1, h60.vol, song) === 1 && gainOf(1, h60.vol, null) === 0.6,
+  'the main screen’s slider: a video (or a service’s own page, a multi-view) muted or at 60 %; music heard as sent at full, and the video’s level again once a video is heard');
+ok(gainOf(0.3, 1, song) === 0.3 && gainOf(0.3, 1, video) === 0.3 && gainOf(0.5, 0.5, video) === 0.25 && gainOf(2, -1, video) === 0 && gainOf(0.4, 0, song) === 0.4,
+  'a following screen’s own volume is for everything it plays, music too; out-of-range levels are kept to 0–1');
 
 // ---- The audio clock ----
 // A stand-in AudioContext: a clock that is moved by hand, gains and sources that record what they are told.

@@ -32,7 +32,7 @@ import { carId, closeSheet, connectCar, phoneTipAway, phoneTipVisit, publishStat
 import { stepAside as followStepAside } from './follow.js';
 import { gearSync, gearTipAway, gearTipVisit } from './signedout.js';
 import { closePlayer, current, minimizePlayer, openPlayer, player, report, wirePlayer } from './playback.js';
-import { showMulti } from './multiview.js';
+import { multiCommand, showMulti } from './multiview.js';
 import { closeGame, game, inPip, openGame, showGameLib, showGames, showPcAdd, showPsAdd, warmGameArt } from './games.js';
 // What the shared core asks of the other parts (it loads first, so it can't import them).
 Object.assign(hooks, { carId: () => carId, signedOut: showLogin, friendWaiting: showFriendWait, homeChanged: () => showHome(true) });
@@ -866,8 +866,9 @@ initNav({
   mode: () => (game && !inPip() ? 'off' : !$('player').hidden ? 'player' : 'page'),
   back: () => history.back(),
   player: {
-    toggle: () => $('p-play').click(),
-    skip: (d) => (d < 0 ? $('p-rew') : $('p-fwd')).click(),
+    // (A multi-view: the tile heard, as a phone's commands are; its ordinary transport is hidden and plays nothing.)
+    toggle: () => (current && current.sk === 'multi' ? multiCommand({ type: 'toggle' }) : $('p-play').click()),
+    skip: (d) => (current && current.sk === 'multi' ? multiCommand({ type: 'skip', d }) : (d < 0 ? $('p-rew') : $('p-fwd')).click()),
     close: () => leavePlayer(),
   },
 });

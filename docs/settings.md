@@ -52,6 +52,7 @@ Plex and TesFlix can share an integrated GPU.
 | `MAX_VIDEO_KBPS` | `6000` | The most one stream uses. Keep it × the number of vehicles under your home upload. |
 | `MAX_STREAMS` | no limit | Videos playing at once, across every vehicle and friend. Set a number on a small server: each video TesFlix converts itself uses the CPU or GPU. |
 | `FRIEND_STREAMS` | `2` | How many one friend may have at once: a main screen and a following one. `0` for no limit. |
+| `MAX_MULTIVIEWS` | `4` | Multi-views at once, across every vehicle and friend. Each is the work of several videos, and counts as one of `MAX_STREAMS`. Lower it on a small server; `0` turns multi-view off. |
 | `PLEX_TRANSCODE` | `1` | `0`: TesFlix converts Plex titles itself. For troubleshooting. Not for a server shared with you: its own Plex always converts what it won't let the vehicle play as it is. |
 
 `VIDEO_ENCODER` values:

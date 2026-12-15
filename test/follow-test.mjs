@@ -171,6 +171,20 @@ now += 2000; remote._relink('owner');
 remote.setState(TESLA, { view: 'player', sk: 'plex', id: '4', title: 'Next' });
 ok(remote.leadOf(REAR) === TESLA, '…and follows what it plays next');
 
+// A multi-view on the main screen is that screen's own (2026-12-15 review: its sheet, its clock and the tile heard are wrong
+// anywhere else): to a following screen and a watch-along device it plays nothing; its phones are told the tile heard.
+{
+  const leads = rear.saw('lead').length;
+  remote.setState(TESLA, { view: 'player', sk: 'multi', id: '0a1b2c3d4e5f', title: 'Test 1', time: 3, state: 'playing', live: false, duration: 120, hash: '#/multi/0a1b2c3d4e5f' });
+  now += 2000; remote._relink('owner');
+  const f = rear.saw('follow').pop(), w = remote.watchTarget(TESLA, 'owner'), m = remote.mainsFor(REAR).find(x => x.id === TESLA);
+  ok(!remote.leadOf(REAR) && f.lead === null && f.why === 'stopped' && f.item && f.item.id === '4' && rear.saw('lead').slice(leads).every(l => l.view === 'browse' && !l.sk)
+    && w.state.view === 'browse' && !w.state.sk && remote.stateOf(TESLA).sk === 'multi' && remote.stateOf(TESLA).title === 'Test 1' && m && !m.playing && !m.title,
+    'a multi-view on the main screen: its following screen stops as for a stop (offered the film before it), is never told the view, and its watch-along devices and picker see nothing playing; its phones are told the tile heard');
+  remote.setState(TESLA, { view: 'player', sk: 'plex', id: '4', title: 'Next' });
+  ok(remote.leadOf(REAR) === TESLA, '…and it follows what plays after the view');
+}
+
 // "Stop for everyone" names what the following screen shows, and only that is stopped (stopsWhatItShows, 2026-12-09).
 {
   remote.setFollowerLevel(TESLA, REAR, 'control');

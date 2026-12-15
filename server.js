@@ -1650,15 +1650,17 @@ app.post('/api/web/:svc/close', wrap(async (req, res) => { webOf(req).close(); r
 app.post('/api/web/:svc/signout', wrap(async (req, res) => { await webOf(req).signOut(); res.json({ ok: true }); }));
 // Who is watching (TesFlix's own sheet, public/svcwho.js): the service's profiles as its page draws them, one pressed there,
 // and a locked one's PIN typed into its page's boxes. The PIN comes in the body alone and is passed on, never kept or logged.
-app.get('/api/web/:svc/profiles', wrap(async (req, res) => res.json(await webOf(req).profiles())));
+// (A POST: reading them takes its tab to that page, closing a live picture of it. `cancel`: the sheet put away with no pick.)
+app.post('/api/web/:svc/profiles', wrap(async (req, res) => res.json(await webOf(req).profiles())));
 app.post('/api/web/:svc/profiles/pick', wrap(async (req, res) => res.json(await webOf(req).chooseProfile(str((req.body || {}).name, 40)))));
 app.post('/api/web/:svc/profiles/pin', wrap(async (req, res) => res.json(await webOf(req).profilePin(typeof (req.body || {}).pin === 'string' ? req.body.pin.slice(0, 8) : ''))));
-// A profile's picture, fetched only from an address the last read of its profiles named (never one sent by the page).
+app.post('/api/web/:svc/profiles/cancel', wrap(async (req, res) => { await webOf(req).profilesCancel(); res.json({ ok: true }); }));
+// A profile's picture, fetched only from an address the last read of its profiles named (never one sent by the page), by https.
 app.get('/api/web/:svc/profiles/pic/:n', wrap(async (req, res) => {
   const u = /^\d{1,2}$/.test(req.params.n) ? webOf(req).profilePic(Number(req.params.n), str(req.query.v, 16)) : '';
-  const r = u ? await guardedFetch(u, { signal: AbortSignal.timeout(10000) }).catch(() => ({ ok: false })) : { ok: false }; // (outside data: never a home-network address, on any hop)
-  const type = r.ok ? r.headers.get('content-type') || '' : '';
-  if (!/^image\/(jpeg|png|webp|gif|avif)/.test(type)) return res.status(404).end();
+  const r = /^https:\/\//.test(u) ? await guardedFetch(u, { signal: AbortSignal.timeout(10000) }).catch(() => ({ ok: false })) : { ok: false }; // (outside data: never a home-network address, on any hop)
+  const type = r.ok ? String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() : ''; // (the bare type, as lib/scores.js sends: never the header as it came)
+  if (!/^image\/(jpeg|png|webp|gif|avif)$/.test(type)) { if (r.body) r.body.cancel().catch(() => {}); return res.status(404).end(); }
   res.set('Content-Type', type).set('Cache-Control', 'private, max-age=86400').set('Content-Security-Policy', "default-src 'none'; sandbox");
   res.send(await readCapped(r, 2 * 1024 * 1024));
 }));
@@ -2364,9 +2366,12 @@ async function streamRoute(req, res) {
 // One to four tiles from any of the person's sources on one screen, as one stream. A view is the person's and the screen's
 // that started it (a screen of this sign-in's: playerScreen): nobody else reads, changes or ends it, another screen of
 // theirs neither. A screen has one: a new one takes the place of the one it had. It counts as one video playing
-// (takeRoom), and MAX_MULTIVIEWS of them run on the whole server (each is the work of several videos). Every change
-// answers with the view's state (multiview.stateOf), which its events route sends again on every change.
-let multiStarting = 0; // (views being set up: counted, so two asked for at once can't both pass the limit)
+// (takeRoom), and MAX_MULTIVIEWS of them run on the whole server, whoever's and whichever screen's (each is the work of
+// several videos). Every change answers with the view's state (multiview.stateOf), which its events route sends again on
+// every change.
+const multiStarting = new Map(); // screen -> views being set up for it (counted with those playing, so two asked for at once can't both pass the limit)
+const MULTI_START_MS = 40e3; // (set up in this long, or given up: a source that never answers holds no place)
+const multiBusy = (n) => (n === 1 ? 'This server plays one multi-view at a time, and one is playing. Close it and try again.' : `This server plays ${n} multi-views at a time, and ${n} are playing. Close one and try again.`);
 // A tile asked for: its source and title, and (a film) the second to start at.
 const tileSpec = (t) => ({ sk: str(t && t.sk, 40), id: str(t && t.id, 300), t: t && t.t !== undefined && t.t !== null && t.t !== '' && Number.isFinite(Number(t.t)) ? Number(t.t) : undefined });
 function viewOf(req) {
@@ -2381,17 +2386,23 @@ app.post('/api/multi', wrap(async (req, res) => {
   const tiles = Array.isArray(b.tiles) ? b.tiles.slice(0, 5).map(tileSpec) : [];
   if (tiles.length < 1 || tiles.length > 4 || tiles.some(t => !t.sk || !t.id)) throw Object.assign(new Error('A multi-view has one to four tiles.'), { status: 400, code: 'MULTI_TILES' });
   if (b.shape !== undefined && !multiview.SHAPES.includes(b.shape)) throw Object.assign(new Error('There is no such layout.'), { status: 400, code: 'MULTI_SHAPE' });
-  const was = multiview.forCar(car);
-  if (was) multiview.end(was); // (this screen's own: the new one takes its place)
+  for (const was of multiview.onScreen(car)) multiview.end(was); // (this screen's own: the new one takes its place)
   if (!settings.maxMultiviews) throw Object.assign(new Error('Multi-view is switched off on this server.'), { status: 403, code: 'MULTI_OFF' });
-  if (multiview.count() + multiStarting >= settings.maxMultiviews) return res.status(503).json({ error: 'A multi-view is already playing on this server. Close it and try again.', code: 'MULTI_BUSY' }); // (as a video with no room is told: takeRoom)
-  multiStarting++;
-  let entry = null, v;
+  // (Views being set up for this screen aren't counted: whichever is made last takes their place, below.)
+  const starting = [...multiStarting].reduce((n, [c, k]) => n + (c === car ? 0 : k), 0);
+  if (multiview.count() + starting >= settings.maxMultiviews) return res.status(503).json({ error: multiBusy(settings.maxMultiviews), code: 'MULTI_BUSY' }); // (as a video with no room is told: takeRoom)
+  multiStarting.set(car, (multiStarting.get(car) || 0) + 1);
+  let entry = null, v, timer = null, late = false;
   try {
     entry = await takeRoom(req, res, { car, mode: `multi:${settings.encoder}`, height: 1080, kbps: settings.maxKbps });
     if (!entry) return;
-    v = await multiview.create({ car, uid: req.who.uid, tiles, shape: b.shape === undefined ? 'grid' : b.shape });
-  } catch (err) { if (entry) entry.free(); throw err; } finally { multiStarting--; }
+    const made = multiview.create({ car, uid: req.who.uid, tiles, shape: b.shape === undefined ? 'grid' : b.shape });
+    const deadline = new Promise((_, no) => { timer = setTimeout(() => { late = true; no(Object.assign(new Error('The multi-view didn’t start. Try again.'), { status: 503, code: 'MULTI_SLOW' })); }, MULTI_START_MS); });
+    try { v = await Promise.race([made, deadline]); }
+    catch (err) { if (late) { console.warn('Multi-view: not set up in 40 s; given up'); made.then(o => multiview.end(o), () => {}); } throw err; } // (what was half made ends when it is made)
+  } catch (err) { if (entry) entry.free(); throw err; }
+  finally { clearTimeout(timer); const n = (multiStarting.get(car) || 1) - 1; if (n > 0) multiStarting.set(car, n); else multiStarting.delete(car); }
+  for (const o of multiview.onScreen(car)) if (o !== v) multiview.end(o); // (two asked for this screen at once: one view a screen, the last made)
   entry.stop = () => multiview.end(v);
   entry.pid = v.sheet.enc && v.sheet.enc.pid;
   v.onEnd.push(entry.free);

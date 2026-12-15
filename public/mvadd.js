@@ -57,6 +57,7 @@ export function startAdding() {
     A.start({ view: current.id, tiles: v ? v.tiles : [] });
   } else {
     const id = current.sk === 'test' ? '1' : current.id === 'film' ? openedAs.get(current.sk) : current.id;
+    if (!id && current.id === 'film') { toast('Add it from its card.'); return; } // (a film found on its service's own page: no title to make it a tile by)
     const p = player;
     A.start({ base: id ? { sk: current.sk, id: String(id), title: current.title || '', art: current.thumb || '', live: !!current.live, t: () => (player === p ? p.currentTime : 0) } : null });
   }

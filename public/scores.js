@@ -16,7 +16,7 @@ import { api, clock, pref, session, sized } from './core.js';
 import { blurred, isFav, leagueAt, loser, ordered, pageSteps, pagesOf, speedFor, stepOn } from './scoresview.js';
 
 const EVERY = 20e3, KEEP_FOR = 5 * 60e3, WAIT = 3000, PAGE_MS = 5000, SWIPE = 40;
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motion = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => motion.matches;
 const S = { data: null, at: 0, timer: 0, asking: false, sig: '', mode: '', raf: 0, page: null, held: null, x: 0, half: 0, marks: [], holdUntil: 0, last: 0, lg: '' };
 
 /** Offered on this server and turned on by this person: the button shows. */
@@ -27,10 +27,15 @@ const buttons = () => [$('p-sc'), $('mv-sc')].filter(Boolean);
 
 /** The scoreboard button pressed: the strip shows or goes, and this screen remembers which. */
 export function toggleScores() { pref.set('scoresShown', !pref.get('scoresShown', true)); sync(); }
-/** Settings → Playback → Scores changed this person's settings (or the session was taken again): drawn as they now are. */
+/** Settings → Playback → Scores changed this person's settings (or the session was taken again): drawn as they now are,
+ *  a league just unticked gone at once, and the server asked again now (not at the next 20 s). */
 export function scoresChanged(settings) {
-  if (settings) { session.scores = !!settings.on; if (S.data) S.data = { ...S.data, on: !!settings.on, settings }; S.sig = ''; }
+  if (settings) {
+    session.scores = !!settings.on; S.sig = '';
+    if (S.data) S.data = { ...S.data, on: !!settings.on, settings, leagues: S.data.leagues.filter(l => (settings.leagues || []).includes(l.id)) };
+  }
   sync();
+  if (settings && S.timer) ask();
 }
 
 /** The buttons drawn again (a multi-view's pill is made after the player opens: multiview.js). */
@@ -194,7 +199,8 @@ function wire() {
   if (!strip) return;
   // (Its own presses: the player doesn't show or hide its controls, a multi-view doesn't take them for a tile's drag
   //  (multiview.js OWN) and the player isn't swiped down into the small one (playback.js).)
-  for (const ev of ['click', 'pointermove', 'dblclick']) strip.addEventListener(ev, (e) => e.stopPropagation());
+  // (Not its pointer moves: a swipe of the player or a tile's drag passing over it with a mouse carries on.)
+  for (const ev of ['click', 'dblclick']) strip.addEventListener(ev, (e) => e.stopPropagation());
   win.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || e.button > 0) return;
     e.preventDefault();
@@ -225,6 +231,6 @@ function wire() {
   new MutationObserver(() => sync()).observe($('player'), { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('visibilitychange', sync);
   onPhoneChange(sync);
-  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', () => { S.sig = ''; draw(); });
+  motion.addEventListener('change', () => { S.sig = ''; if (!$('sc-strip').hidden) draw(); }); // (hidden: drawn as it shows, show)
 }
 wire();
