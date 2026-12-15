@@ -1,4 +1,4 @@
-// Scores in the player (lib/scores.js): a strip UNDER the picture, for a person who turned it on in Settings → Scores. The
+// Scores in the player (lib/scores.js): a strip UNDER the picture, for a person who turned it on in Settings → Playback → Scores. The
 // scoreboard button in the player's tools (and in a multi-view's layout pill: the tools aren't there) shows and hides it;
 // whether it shows is kept on this screen. With it showing, the picture and everything laid over it end above it
 // (style.css #player.sc-on): nothing is covered.
@@ -27,7 +27,7 @@ const buttons = () => [$('p-sc'), $('mv-sc')].filter(Boolean);
 
 /** The scoreboard button pressed: the strip shows or goes, and this screen remembers which. */
 export function toggleScores() { pref.set('scoresShown', !pref.get('scoresShown', true)); sync(); }
-/** Settings → Scores changed this person's settings (or the session was taken again): drawn as they now are. */
+/** Settings → Playback → Scores changed this person's settings (or the session was taken again): drawn as they now are. */
 export function scoresChanged(settings) {
   if (settings) { session.scores = !!settings.on; if (S.data) S.data = { ...S.data, on: !!settings.on, settings }; S.sig = ''; }
   sync();

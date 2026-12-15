@@ -66,7 +66,12 @@ const ART = {
     return `<div class="ta-mv"><div class="ta-mv-screen">${[0, 1, 2, 3].map(tile).join('')}</div><span class="ta-mv-pill"><i class="on">${ICONS.mvGrid}</i><i>${ICONS.mvSide}</i><i>${ICONS.mvOver}</i></span></div>`; },
   // Scores: the player with its strip under the picture (plain shapes for the logos), the scoreboard button pressed.
   scores: () => { const g = (a, b, x, y, st, k) => `<span class="ta-sc-g"><i class="c${k}"></i>${a}<b>${x}</b><i class="c${k + 1}"></i>${b}<b>${y}</b><small${st === 'Q3 4:12' ? ' class="live"' : ''}>${st}</small></span>`;
-    return `<div class="ta-sc"><div class="ta-sc-pic"><span class="ta-sc-btn">${ICONS.scores}</span></div><div class="ta-sc-strip"><span class="ta-sc-tab"><i class="c0"></i>NFL</span><span class="ta-sc-run">${g('MIN', 'NE', 10, 9, 'Final', 1)}${g('KC', 'CIN', 20, 24, 'Q3 4:12', 3)}${g('ATL', 'CLE', 13, 27, 'Final', 5)}</span></div></div>`; },
+    const frame = (tab, run) => `<div class="ta-sc"><div class="ta-sc-pic"><span class="ta-sc-btn">${ICONS.scores}</span></div><div class="ta-sc-strip"><span class="ta-sc-tab">${tab}</span><span class="ta-sc-run">${run}</span></div></div>`;
+    // (Real games and logos where the server has some to give, through its own picture route: the plain drawing until then, and where it has none.)
+    const logo = (u) => (u ? `<img src="${esc(sized(u, 48, 48))}" alt="">` : '');
+    const real = (r) => r && r.league && Array.isArray(r.games) && r.games.length ? frame(`${logo(r.league.logo)}${esc(r.league.name)}`, r.games.map(x => `<span class="ta-sc-g">${x.teams.map(t => `${logo(t.logo)}${esc(t.abbr)}${x.state === 'pre' ? '' : `<b>${esc(t.score)}</b>`}`).join('')}<small${x.state === 'in' ? ' class="live"' : ''}>${esc(x.detail)}</small></span>`).join('')) : null;
+    return { now: frame('<i class="c0"></i>NFL', `${g('MIN', 'NE', 10, 9, 'Final', 1)}${g('KC', 'CIN', 20, 24, 'Q3 4:12', 3)}${g('ATL', 'CLE', 13, 27, 'Final', 5)}`),
+      later: session.scoresOk ? api('/api/scores/sample').then(real, () => null) : Promise.resolve(null) }; },
   watched: () => { const it = realItems()[1] || realItems()[0]; return `<div class="ta-held">${it ? `<span class="ta-heldcard">${PIC(it.art || it.thumb, 400, 225, '')}<b>${esc(it.title)}</b></span>` : '<i></i>'}<div><span class="on">Mark as watched</span><span>Mark as unwatched</span></div></div>`; },
 };
 

@@ -1730,6 +1730,7 @@ app.post('/api/stremio/stream', stremioOn(async (req) => { const { id, key } = r
 // Scores (lib/scores.js): each person's own strip under the player's picture. SCORES=0: none of these answer.
 app.use('/api/scores', (req, res, next) => (scores.on() ? next() : res.status(404).json({ error: 'Scores are switched off on this server.' })));
 app.get('/api/scores', wrap(async (req, res) => { res.set('Cache-Control', 'no-store'); res.json(await scores.now()); }));
+app.get('/api/scores/sample', wrap(async (req, res) => res.json(await scores.sample()))); // (a few real games for the What's new picture)
 app.get('/api/scores/settings', (req, res) => res.json({ settings: scores.mine(), leagues: scores.catalogue() }));
 app.post('/api/scores/settings', (req, res) => res.json({ settings: scores.setMine(req.body || {}) }));
 app.get('/api/scores/teams', wrap(async (req, res) => res.json({ teams: await scores.teamsOf(str(req.query.league, 10)) })));

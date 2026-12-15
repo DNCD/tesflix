@@ -784,7 +784,7 @@ img.ta-cover { object-fit: cover; }
 .ta-sc-run { display: flex; align-items: center; }
 .ta-sc-g { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-right: 1px solid rgba(255,255,255,.1); }
 .ta-sc-g b { font-weight: 750; font-variant-numeric: tabular-nums; } .ta-sc-g small { color: var(--fg-2); font-size: 11px; } .ta-sc-g small.live { color: #FF6166; }
-.ta-sc i { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.ta-sc i { width: 14px; height: 14px; border-radius: 50%; flex: none; } .ta-sc img { width: 20px; height: 20px; object-fit: contain; flex: none; }
 .ta-sc .c0 { background: #D50A0A; } .ta-sc .c1 { background: #4F2683; } .ta-sc .c2 { background: #002244; box-shadow: inset 0 0 0 2px #C60C30; } .ta-sc .c3 { background: #E31837; } .ta-sc .c4 { background: #FB4F14; } .ta-sc .c5 { background: #A71930; } .ta-sc .c6 { background: #FF3C00; }
 .ta-held { width: 100%; display: flex; gap: 16px; align-items: flex-start; }
 .ta-held > i { flex: 1 1 0; height: 150px; border-radius: 18px; background: #3A2A23; border: 3px solid var(--fg); box-sizing: border-box; }
@@ -806,6 +806,7 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
    screen's volume). The layout pill takes the brightness strip's place at the right edge. */
 #player.multi :is(.p-tools, .p-bottom, .transport, #p-bright, #p-skip, #p-upnext, .p-eps, #captions, .p-watch) { display: none !important; }
 #player:not(.multi) :is(.mv-pill, .mv-layer, .mv-bin, .mv-undo) { display: none; }
+#player.multi .shade { display: none; } /* (the dark wash behind the ordinary player's words: here it dimmed the top and foot of every tile each time the controls came and went, a flicker; a tile's own buttons are on glass) */
 #player.multi { user-select: none; -webkit-user-select: none; } /* (a mouse drag of a tile selects no text: a later press inside a selection would drag that text, not the tile) */
 .follow #p-mv { display: none; }
 .mv-pill { position: absolute; right: 36px; top: 50%; transform: translateY(-50%); z-index: 6; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 30px; }
