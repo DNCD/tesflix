@@ -36,9 +36,26 @@ const DRY_TRIES = 12;      // reconnects tried with nothing left to play, before
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-let sharedCtx = null, master = null, masterVol = 1;
+let sharedCtx = null, master = null, masterVol = 1, boost = 1, lift = null;
 // This screen's own volume, under the vehicle's (the rear screen's volume buttons also change the front's).
 export function setMasterVolume(v) { masterVol = Math.max(0, Math.min(1, v)); if (master) master.gain.value = masterVol; }
+// Films are mixed far quieter than music: the boost lifts them (up to +12 dB), a limiter keeping loud moments clean.
+export const BOOST_MAX = 4;
+export function setBoost(v) { boost = Math.max(1, Math.min(BOOST_MAX, Number(v) || 1)); if (master) route(); }
+// At 1 the sound goes straight out, as it always has.
+function route(first) {
+  const on = boost > 1 && typeof sharedCtx.createDynamicsCompressor === 'function';
+  if (on && !lift) {
+    lift = sharedCtx.createGain();
+    const limit = sharedCtx.createDynamicsCompressor();
+    // (Close under full scale: the compressor's own make-up gain stays about 1 dB.)
+    limit.threshold.value = -2; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.003; limit.release.value = 0.3;
+    lift.connect(limit); limit.connect(sharedCtx.destination);
+  }
+  if (on) lift.gain.value = boost;
+  if (!first) master.disconnect();
+  master.connect(on ? lift : sharedCtx.destination);
+}
 let activePlayer = null;
 const playing = () => !!activePlayer && activePlayer.state === 'playing';
 export function audioContext() {
@@ -48,7 +65,7 @@ export function audioContext() {
     catch { sharedCtx = new C({ latencyHint: 'playback' }); }
     master = sharedCtx.createGain();
     master.gain.value = masterVol;
-    master.connect(sharedCtx.destination);
+    route(true);
   }
   return sharedCtx;
 }

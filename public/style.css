@@ -2034,6 +2034,10 @@ body.following .toast { z-index: 61; } /* (its messages over it: level with it, 
 .vvol .s-on, .vvol.off .s-off { display: block; }
 .vvol .s-off, .vvol.off .s-on { display: none; }
 .vvol.off .sun { color: var(--fg); }
+/* The main screen's: muted at the bottom, the sound as sent at the middle mark, boosted (blue) above it. */
+.vvol.boost::after { content: ''; position: absolute; left: 22%; right: 22%; bottom: calc(50% - 1px); height: 2px; border-radius: 1px; background: #fff; mix-blend-mode: difference; pointer-events: none; }
+.vvol.boosted .vfill { background: linear-gradient(to top, var(--fg) var(--mark), var(--blue) var(--mark)); }
+.vvol.boost.drag::before { content: attr(data-pct); position: absolute; z-index: 1; top: 12px; left: 0; right: 0; text-align: center; font-size: 15px; font-weight: 600; color: var(--fg); pointer-events: none; }
 /* The first time the sound is turned on: one line beside the slider, for a few seconds. */
 .f-hint { position: absolute; left: 136px; top: calc((100% - 150px) / 2); transform: translateY(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 22px 0 18px; border-radius: 27px; font: 600 17px var(--font); white-space: nowrap; pointer-events: none; }
 .f-hint[hidden] { display: none; }

@@ -3,7 +3,7 @@
 import { $, esc, enc, onPhone, onPhoneChange } from './util.js';
 import { cardMeta, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
 import { LEVEL_SAY, followerRows, goTo, levelSaid, levelSeg, ringedInitial, routeNow, rowLevel, rowSay } from './util.js';
-import { Player, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
+import { Player, BOOST_MAX, setBoost, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
 import { MultiPlayer } from './multiplayer.js';
 import { endMulti, leftMulti, multiCommand, multiMedia, multiShown, startMulti } from './multiview.js';
 import { addingDone, adding, playerClosed, startAdding, takeTile } from './mvadd.js';
@@ -780,6 +780,26 @@ function setVol(pct, save) {
   setMasterVolume(pct / 100);
   if (save) pref.set('rearVolume', pct);
 }
+// The main screen's slider: muted at the bottom, the sound as sent (100 %) at the middle mark, boosted above it up to
+// BOOST_MAX times. Remembered on this car.
+const LIFT_TOP = BOOST_MAX * 100;
+const liftAt = (pct) => pct <= 100 ? pct / 200 : 0.5 + (pct - 100) / (LIFT_TOP - 100) / 2;
+// (Near the mark counts as on it, so normal is easy to find again.)
+const liftOf = (at) => Math.abs(at - 0.5) < 0.03 ? 100 : at < 0.5 ? at * 200 : 100 + (at - 0.5) * 2 * (LIFT_TOP - 100);
+function setLift(pct, save) {
+  pct = Math.max(0, Math.min(LIFT_TOP, Math.round(Number(pct) || 0)));
+  const at = liftAt(pct), vv = $('p-vol'), fill = $('p-vol-fill');
+  fill.style.height = `${at * 100}%`;
+  if (pct > 100) fill.style.setProperty('--mark', `${50 / at}%`);
+  vv.classList.toggle('low', at < 0.14);
+  vv.classList.toggle('boosted', pct > 100);
+  vv.dataset.pct = pct ? `${pct}%` : 'Muted';
+  vv.setAttribute('aria-valuenow', String(pct));
+  vv.setAttribute('aria-valuetext', pct === 100 ? '100%, as sent' : vv.dataset.pct);
+  setMasterVolume(Math.min(1, pct / 100));
+  setBoost(Math.max(1, pct / 100));
+  if (save && pct) pref.set('boost', pct); // (muted isn't kept: the next visit isn't silent)
+}
 
 // Brightness: 15–100 %, remembered on this car. Only the car's screen sets it.
 function setBright(pct, save) {
@@ -1281,21 +1301,27 @@ export function wirePlayer() {
   pm.addEventListener('pointerup', mEnd); pm.addEventListener('pointercancel', mEnd);
 
   // A following screen's own volume (a Tesla rear screen's volume buttons also change the main screen's): the same kind of slider, on the left.
+  // On the main screen the same slider boosts the sound above the vehicle's volume.
   const vv = $('p-vol');
-  vv.hidden = !isRear;
-  if (isRear) {
-    setVol(pref.get('rearVolume', 100), false);
-    const volY = (e) => { const r = vv.getBoundingClientRect(); return (1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))) * 100; };
+  vv.hidden = false;
+  {
+    const [hi, set, step] = isRear ? [100, setVol, 5] : [LIFT_TOP, setLift, 10];
+    const toVal = isRear ? (at) => at * 100 : liftOf;
+    vv.classList.toggle('boost', !isRear);
+    vv.setAttribute('aria-valuemax', String(hi));
+    if (!isRear) vv.setAttribute('aria-label', 'Volume, with a boost above normal');
+    set(isRear ? pref.get('rearVolume', 100) : pref.get('boost', 100), false);
+    const volY = (e) => { const r = vv.getBoundingClientRect(); return toVal(1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
     let vdrag = false;
-    vv.addEventListener('pointerdown', (e) => { e.stopPropagation(); vdrag = true; try { vv.setPointerCapture(e.pointerId); } catch {} setVol(volY(e), true); showControls(true); });
-    vv.addEventListener('pointermove', (e) => { if (vdrag) setVol(volY(e), true); });
-    const vend = () => { if (vdrag) { vdrag = false; showControls(); } };
+    vv.addEventListener('pointerdown', (e) => { e.stopPropagation(); vdrag = true; vv.classList.add('drag'); try { vv.setPointerCapture(e.pointerId); } catch {} set(volY(e), true); showControls(true); });
+    vv.addEventListener('pointermove', (e) => { if (vdrag) set(volY(e), true); });
+    const vend = () => { if (vdrag) { vdrag = false; vv.classList.remove('drag'); showControls(); } };
     vv.addEventListener('pointerup', vend); vv.addEventListener('pointercancel', vend);
     vv.addEventListener('click', (e) => e.stopPropagation());
     vv.addEventListener('keydown', (e) => {
       const cur = Number(vv.getAttribute('aria-valuenow')) || 0;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { setVol(cur + 5, true); e.preventDefault(); }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { setVol(cur - 5, true); e.preventDefault(); }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { set(cur + step, true); e.preventDefault(); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { set(cur - step, true); e.preventDefault(); }
     });
   }
 
