@@ -170,8 +170,7 @@ function renderTime() {
     else if (nowMs - fpsFrom.at >= 2000) { fpsNow = (fs.drawn - fpsFrom.n) / (nowMs - fpsFrom.at) * 1000; fpsFrom = { p: player, n: fs.drawn, at: nowMs }; }
     const text = statsText(s, fs, ahead), wide = Math.max(...text.split('\n').map(l => l.length));
     if (wide > statsWide) { statsWide = wide; $('p-stats').style.setProperty('--wide', `${wide}ch`); } // (the box grows to its longest line and stays: it never shrinks back while this plays)
-    $('p-stats-t').textContent = text; // (mix-down A/B: a test aid, to come out before a release; the details go straight into #p-stats again)
-    drawMix(); // (mix-down A/B: a test aid, to come out before a release)
+    $('p-stats').textContent = text;
   }
   if (player.state === 'playing' && Date.now() - lastReport > 10000) report('playing');
   if (Date.now() - lastPublish > 1000) publishState();
@@ -281,8 +280,7 @@ export function setSpeed(v) {
 }
 function streamUrl(t, behind = 0) {
   // (The browser's own player changes speed by itself; ours asks the server to stretch the sound.)
-  const sp = (ofSpotify() ? `&v=1${music.speed !== 1 ? `&speed=${music.speed}` : ''}${current.audioOnly ? '&dark=1' : ''}` : speedNow !== 1 ? `&speed=${speedNow}` : '')
-    + (mixHere() ? `&mix=${mixNow()}` : ''); // (mix-down A/B: a test aid, to come out before a release)
+  const sp = ofSpotify() ? `&v=1${music.speed !== 1 ? `&speed=${music.speed}` : ''}${current.audioOnly ? '&dark=1' : ''}` : speedNow !== 1 ? `&speed=${speedNow}` : '';
   if (current.sk === 'test') return `/api/stream/test?t=${t.toFixed(2)}&q=${current.level}${sp}&car=${enc(carId)}`;
   if (current.sk === 'multi') return `/api/multi/${enc(current.id)}/stream?t=${t.toFixed(2)}&car=${enc(carId)}`; // (a multi-view: public/multiview.js)
   const a = current.audio != null ? `&a=${current.audio}` : '';
@@ -854,24 +852,6 @@ function setBright(pct, save) {
   if (save) pref.set('brightness', pct);
 }
 
-// (mix-down A/B: a test aid, to come out before a release) The details' "mix-down" line, kept on this screen: New is lib/ffmpeg-args.js MIX_DOWN, Old the bare -ac 2 of before.
-// (mix-down A/B: a test aid, to come out before a release) A change asks for the stream again from where it is, as a quality does. Not where the server doesn't mix the sound
-// (mix-down A/B: a test aid, to come out before a release) (a service's own player, Spotify's), nor in a multi-view (its tiles take this screen's choice as the view starts), nor on a following screen (it hears the main screen's).
-const mixNow = () => (pref.get('mixdown', 'new') === 'old' ? 'old' : 'new'); // (mix-down A/B: a test aid, to come out before a release)
-const mixHere = () => !isRear && !!current && current.sk !== 'multi' && current.sk !== 'spotify' && !inBrowser(current.sk); // (mix-down A/B: a test aid, to come out before a release)
-function drawMix() { // (mix-down A/B: a test aid, to come out before a release)
-  const el = $('p-mix'), on = mixHere(), sig = on ? mixNow() : ''; // (mix-down A/B: a test aid, to come out before a release)
-  if (el.dataset.sig === sig) return; // (mix-down A/B: a test aid, to come out before a release)
-  el.dataset.sig = sig; el.hidden = !on; // (mix-down A/B: a test aid, to come out before a release)
-  el.innerHTML = on ? `mix-down ${['new', 'old'].map(v => `<button type="button" data-mix="${v}" aria-pressed="${v === sig}">${v === 'new' ? 'New' : 'Old'}</button>`).join('')}` : ''; // (mix-down A/B: a test aid, to come out before a release)
-} // (mix-down A/B: a test aid, to come out before a release)
-function setMix(v) { // (mix-down A/B: a test aid, to come out before a release)
-  v = v === 'old' ? 'old' : 'new'; // (mix-down A/B: a test aid, to come out before a release)
-  if (v === mixNow()) return; // (mix-down A/B: a test aid, to come out before a release)
-  pref.set('mixdown', v); // (mix-down A/B: a test aid, to come out before a release)
-  if (player && mixHere()) player.reload(); // (mix-down A/B: a test aid, to come out before a release)
-  drawMix(); // (mix-down A/B: a test aid, to come out before a release)
-} // (mix-down A/B: a test aid, to come out before a release)
 export function setQuality(q) {
   if (!current || !player || current.sk === 'multi') return; // (its sheet has one quality: asked again, the view would only start over)
   current.quality = String(q);
@@ -1350,8 +1330,7 @@ export function wirePlayer() {
   // Music starting takes the mini bar over.
   music.beforePlay = () => { if (current && current.mini) closePlayer(); };
   $('p-stats-btn').onclick = (e) => { e.stopPropagation(); $('p-stats').hidden = !$('p-stats').hidden; renderTime(); };
-  $('p-stats').innerHTML = '<span id="p-stats-t"></span><span class="p-mix" id="p-mix" hidden></span>'; // (mix-down A/B: a test aid, to come out before a release)
-  $('p-mix').onclick = (e) => { e.stopPropagation(); const b = e.target.closest('[data-mix]'); if (b) setMix(b.dataset.mix); }; // (mix-down A/B: a test aid, to come out before a release)
+  try { localStorage.removeItem('tesflix.mixdown'); } catch {} // (a choice kept on this screen on 2026-12-15 only, read no longer)
   const toggleMenu = (kind) => (e) => {
     e.stopPropagation();
     if (!current) return;

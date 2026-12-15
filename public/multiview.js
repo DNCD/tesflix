@@ -42,7 +42,7 @@ export async function showMulti(id) {
   if (id && id.startsWith('new')) {
     const q = new URLSearchParams(routeNow().split('?')[1] || '');
     const tiles = String(q.get('tiles') || '').split(',').filter(Boolean).map(x => { const i = x.indexOf(':'); return { sk: x.slice(0, i), id: x.slice(i + 1) }; });
-    try { const v = await api('/api/multi', { body: { car: carId, ...(q.get('shape') ? { shape: q.get('shape') } : {}), tiles, mix: pref.get('mixdown', 'new') } }); goTo(`#/multi/${v.id}`, true); } // (mix-down A/B: a test aid, to come out before a release)
+    try { const v = await api('/api/multi', { body: { car: carId, ...(q.get('shape') ? { shape: q.get('shape') } : {}), tiles } }); goTo(`#/multi/${v.id}`, true); }
     catch (err) { toast(err.message); goTo('#/', true); }
     return;
   }
@@ -61,7 +61,7 @@ async function call(path, method = 'POST', body = {}) {
 }
 /** The view's own calls, for adding tiles from the app's pages too (public/mvadd.js). */
 export const mvServer = {
-  create: (tiles) => api('/api/multi', { body: { car: carId, tiles, mix: pref.get('mixdown', 'new') } }), // (mix-down A/B: a test aid, to come out before a release)
+  create: (tiles) => api('/api/multi', { body: { car: carId, tiles } }),
   add: (id, tile) => call(`${enc(id)}/tiles`, 'POST', tile),
   remove: (id, slot) => call(`${enc(id)}/tiles/${slot}`, 'DELETE').catch((err) => { if (err.status === 404) return null; throw err; }),
 };

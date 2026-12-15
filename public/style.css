@@ -1007,11 +1007,6 @@ button.live-badge { border: 0; font-family: inherit; }
 .perror .btn { min-height: 56px; min-width: 150px; }
 .stats { position: absolute; left: 36px; top: 110px; margin: 0; padding: 14px 16px; background: rgba(0,0,0,.7); border-radius: 16px; font: 13px/1.5 ui-monospace, Menlo, monospace; pointer-events: none; z-index: 7; box-sizing: content-box; --wide: 78ch; width: min(var(--wide), calc(100vw - 104px)); overflow: hidden; white-space: pre; font-variant-numeric: tabular-nums; }
 /* (One width while a video plays: its lines change length every second, and a box that followed them shook. It only ever grows: playback.js.) */
-/* (mix-down A/B: a test aid, to come out before a release) The details' mix-down line: two choices, the box otherwise untouchable. */
-.stats .p-mix { display: block; pointer-events: auto; }
-.stats .p-mix[hidden] { display: none; }
-.stats .p-mix button { font: inherit; color: inherit; background: rgba(255,255,255,.14); border: 0; border-radius: 7px; padding: 2px 10px; margin-left: 8px; cursor: pointer; }
-.stats .p-mix button[aria-pressed="true"] { background: #fff; color: #000; }
 
 /* ---- Phone pages (connect, remote) ------------------------------------------------------------------------------ */
 .phone .btn, .rm .btn { display: flex; width: 100%; margin-top: 14px; min-height: 56px; font-size: 18px; }
