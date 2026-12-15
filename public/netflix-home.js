@@ -6,6 +6,7 @@ import { esc } from './util.js';
 import { fmt, left, view } from './core.js';
 import { fitMeta, swipeable, tickAt, turns } from './billboard.js';
 import { skeletonWideCards } from './cards.js';
+import { whoButton } from './svcwho.js';
 
 export const TABS = [['home', 'Home'], ['shows', 'Shows'], ['movies', 'Movies'], ['new', 'New & Popular'], ['mine', 'My Netflix']];
 const play = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2c0-.8.9-1.3 1.6-.9l10 6.4c.6.4.6 1.3 0 1.7l-10 6.4c-.7.4-1.6-.1-1.6-.9z" fill="currentColor"></path></svg>';
@@ -14,13 +15,16 @@ const meta = (t) => `<span class="g bb-kind">${t.kind === 'movie' ? 'Movie' : 'S
 const glass = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>';
 // The page's top: Netflix's own pages as tabs, a search of Netflix, who is watching (when the account has more than one profile), and the way to Netflix's own page.
 let who = []; // the account's profiles, as last read with the front page
+// (Netflix's pictures through our own address, lib/relayed.js: only from its own picture servers.)
+const picOf = (u) => (u ? `/api/src/netflix/img?u=${encodeURIComponent(u)}` : '');
+/** The account's profiles, as last read with its front page, for the sheet (svcwho.js): [{id, name, pic, locked, on}]. */
+export const profilesNow = () => who.map(p => ({ id: p.id, name: p.name, pic: picOf(p.icon), locked: !!p.locked, on: !!p.current }));
 function head(tab, q = '') {
   const me = who.find(p => p.current);
   return `<div class="lib-head nfh-head"><h1>Netflix</h1>
   <nav class="chips lib-tabs" aria-label="Netflix">${TABS.map(([k, l]) => `<button class="chip${k === tab ? ' on' : ''}" type="button" data-nf-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
   <span class="grow"></span>
-  ${who.length > 1 && me ? `<button class="chip nfh-me" type="button" data-nf-who aria-label="Profile: ${esc(me.name)}">${me.icon ? `<img src="${esc(me.icon)}" alt="">` : ''}${esc(me.name)}</button>` : ''}
-  <button class="chip" type="button" data-nf-own>Netflix.com</button></div>`;
+  <button class="chip" type="button" data-nf-own>Netflix.com</button>${who.length > 1 && me ? whoButton({ name: me.name, pic: picOf(me.icon) }, 'data-nf-who') : ''}</div>`;
 }
 
 function slide(h, i) {
@@ -51,22 +55,21 @@ function tile(t, cw) {
     <div class="art">${t.art ? `<img loading="lazy" src="${esc(t.art)}" alt="">` : `<span class="noart">${esc(t.title)}</span>`}${going ? `<div class="prog"><i data-w="${Math.min(100, t.at / t.len * 100)}"></i></div>` : ''}</div>
     ${going ? `<div class="s">${esc(left(t.len - t.at))}</div>` : ''}</a>`;
 }
-// What the page's buttons do: `on.play(id, title)`, `on.title(id)`, `on.tab(k)`, `on.own()` (Netflix's own page), `on.back()`.
+// What the page's buttons do: `on.play(id, title)`, `on.title(id)`, `on.tab(k)`, `on.own()` (Netflix's own page), `on.back()`, `on.who()` (who is watching).
 // (A Play's title: its card's name, else the hero slide's it is on. Up Next, from a following screen, keeps it.)
 const named = (el) => { const c = el.closest('.card[aria-label]'), s = el.closest('.nfh-slide'), n = s && s.querySelector('.nfh-logo, .nfh-name'); return c ? c.getAttribute('aria-label') : n ? (n.getAttribute('alt') || n.textContent) : ''; };
 function wire(root, on) {
   root.addEventListener('click', (e) => {
     const pick = (a) => e.target.closest(`[data-nf-${a}]`);
-    const p = pick('play'), t = pick('title'), o = pick('own'), tb = pick('tab'), b = pick('back'), w = pick('who'), pr = pick('profile');
-    if (!p && !t && !o && !tb && !b && !w && !pr) return;
+    const p = pick('play'), t = pick('title'), o = pick('own'), tb = pick('tab'), b = pick('back'), w = pick('who');
+    if (!p && !t && !o && !tb && !b && !w) return;
     e.preventDefault();
     if (p && on.play) on.play(p.dataset.nfPlay, named(p));
     else if (t && on.title) on.title(t.dataset.nfTitle);
     else if (tb && on.tab) on.tab(tb.dataset.nfTab);
     else if (o && on.own) on.own();
     else if (b && on.back) on.back();
-    else if (w) renderProfiles(on);
-    else if (pr && on.profile) on.profile(who.find(x => x.id === pr.dataset.nfProfile));
+    else if (w && on.who) on.who();
   });
 
 }
@@ -176,38 +179,4 @@ export function renderSearch(q, items, on = {}) {
     <h2>${items.length ? `Results for “${esc(q)}”` : `Nothing on Netflix for “${esc(q)}”`}</h2>
     <div class="nfh-grid">${items.map(t => tile(t, false)).join('')}</div></div>`;
   wire(view.querySelector('.nfh'), on);
-}
-/** Who is watching: the account's profiles, to choose from. */
-export function renderProfiles(on = {}) {
-  stopHome();
-  view.innerHTML = `<div class="nfh nfh-who fade-in"><h1>Who’s watching?</h1>
-    <div class="nfh-people">${who.map(p => `<button class="nfh-person${p.current ? ' on' : ''}" type="button" data-nf-profile="${esc(p.id)}">${p.icon ? `<img src="${esc(p.icon)}" alt="">` : '<span class="nfh-noicon"></span>'}<b>${esc(p.name)}</b>${p.locked ? '<small>Locked</small>' : p.kids ? '<small>Kids</small>' : ''}</button>`).join('')}</div>
-    <button class="chip" type="button" data-nf-back>Cancel</button></div>`;
-  wire(view.querySelector('.nfh'), on);
-}
-
-/** A locked profile's PIN, asked for here and passed on. `on.pin(digits)` resolves to '' when Netflix took it, or to what to say; `on.back()`. */
-export function renderPin(p, on = {}) {
-  stopHome();
-  view.innerHTML = `<div class="nfh nfh-who fade-in">
-    ${p.icon ? `<img class="nfh-pin-face" src="${esc(p.icon)}" alt="">` : ''}
-    <h1>Enter ${esc(p.name)}’s PIN</h1>
-    <form class="nfh-pin" autocomplete="off"><input type="password" name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="PIN" enterkeyhint="done"></form>
-    <p class="nfh-pin-say" role="alert"></p>
-    <button class="chip" type="button" data-nf-back>Cancel</button></div>`;
-  const root = view.querySelector('.nfh'), box = root.querySelector('input'), say = root.querySelector('.nfh-pin-say');
-  wire(root, on);
-  let busy = false;
-  const go = async () => {
-    const pin = box.value.replace(/[^0-9]/g, '');
-    if (busy || pin.length !== 4 || !on.pin) return;
-    busy = true; box.disabled = true; say.textContent = 'Checking…';
-    const no = await on.pin(pin);
-    if (!root.isConnected) return;
-    busy = false; box.disabled = false; box.value = ''; say.textContent = no || '';
-    if (no) box.focus();
-  };
-  box.addEventListener('input', () => { box.value = box.value.replace(/[^0-9]/g, '').slice(0, 4); if (box.value.length === 4) go(); else say.textContent = ''; });
-  root.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); go(); });
-  box.focus();
 }

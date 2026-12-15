@@ -1471,6 +1471,29 @@ lines
       buttons: [{ i: 3, text: 'SHOW', main: false }, { i: 4, text: 'LOG IN', main: true }, { i: 5, text: 'Hide', main: false }, { i: 6, text: 'Show more options', main: false }] });
     check(crForm.fields.map(f => f.label).join('|') === 'Email Address|Password' && crForm.buttons.map(b => `${b.text}${b.main ? '*' : ''}`).join('|') === 'LOG IN*|Show more options',
       'web services: a password box’s own SHOW or HIDE is not offered to the phone, and its word is not in the box’s label');
+    // Who is watching, read off a service's page for TesFlix's sheet (2026-12-15): profiles alone, the lock rule, outside data checked.
+    const { profilesOf, lockedBy, pinSayOf, profilesJs, profileAtJs } = await import('../lib/webvideo.js');
+    const tileOf = (n, o = {}) => ({ n, h: '', p: `https://disney.images.edge.bamgrid.com/a/${encodeURIComponent(n)}.png`, i: 1, x: 100, y: 200, ...o });
+    const dp = profilesOf(JSON.stringify([tileOf('Profile'), tileOf('Locked user', { h: 'avatar-image lock-icon' }), tileOf('User 2'), tileOf('Link Profile'), tileOf('Add Profile', { p: '', i: 0 }), tileOf('Edit Profiles', { p: '', i: 0 })]));
+    check(dp.map(p => `${p.name}${p.locked ? '*' : ''}`).join('|') === 'Profile|Locked user*|User 2' && dp.every(p => p.pic.startsWith('https://disney.images.edge.bamgrid.com/') && p.x === 100 && p.y === 200),
+      'who is watching: Disney+’s tiles read as its three profiles, the locked one marked; “Link Profile”, “Add Profile” and “Edit Profiles” left out');
+    const odd = profilesOf([tileOf('Help', { p: '', i: 0 }), tileOf('Ann'), tileOf('Bo', { p: 'javascript:alert(1)' }), tileOf('Cy', { p: 'data:image/png;base64,AAAA', i: 1 }), tileOf('x'.repeat(41)), tileOf('Ann'), tileOf('Kids'), tileOf('Kids Mode'), tileOf('Manage profiles'), tileOf('Pin', { h: 'Pin avatar' }), tileOf('Dee​'), tileOf(''), null, 'x']);
+    const bare = profilesOf([tileOf('Al', { p: '', i: 0 }), tileOf('Bea', { p: '', i: 0, h: 'isLocked' })]), many = profilesOf(Array.from({ length: 20 }, (_, k) => tileOf(`P${k}`)));
+    check(odd.map(p => `${p.name}:${p.pic ? 'pic' : '-'}${p.locked ? '*' : ''}`).join('|') === 'Ann:pic|Bo:-|Cy:-|Kids:pic|Pin:pic|Dee:pic' && bare.map(p => `${p.name}${p.locked ? '*' : ''}`).join('|') === 'Al|Bea*' && many.length === 12
+      && profilesOf('not json').length === 0 && profilesOf({ n: 'a' }).length === 0,
+      'who is watching: names of 40 characters at most, each once; pictures by http(s) only; at most 12; a link with no picture among pictured tiles isn’t a profile, though tiles with none (initials) are; “Kids” is a profile, “Kids Mode” isn’t; a profile named “Pin” isn’t taken for locked');
+    check(['isLocked', 'lock-icon', 'profile_lock', 'Padlock', 'PIN protected', 'pin-required', 'Locked'].every(lockedBy) && !['clock', 'unlocked', 'isUnlocked', 'spinner', 'pinned', 'blocked', '', null].some(lockedBy),
+      'who is watching: a lock is told by a lock mark’s name or class, “Locked” or “PIN” beside it; not by words that only hold those letters (clock, unlocked, spinner, pinned)');
+    check(pinSayOf(['Enter your Profile PIN', 'Forgot your PIN?', 'Incorrect PIN. Please try again.']) === 'Incorrect PIN. Please try again.' && pinSayOf(['Enter your Profile PIN', 'Cancel']) === '' && pinSayOf('not json') === ''
+      && pinSayOf([`That PIN is wrong ${'x'.repeat(150)}`]).length === 80,
+      'who is watching: a wrong PIN is said in the page’s own words of refusal, clipped; its other words (its heading, “Forgot your PIN?”) are not');
+    const wsrc = fs.readFileSync(new URL('../lib/webvideo.js', import.meta.url), 'utf8'), fnOf = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
+    const pinPath = [fnOf(wsrc, 'export async function pinOn(', '/** The server is stopping'), fnOf(wsrc, '  async function profilePin(', '  const profilePic ='), fnOf(wsrc, '  const keyIn =', '  const tabOf =')].join('\n');
+    const srvSrc = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8'), pinRoute = srvSrc.split('\n').find(l => l.startsWith("app.post('/api/web/:svc/profiles/pin',")) || '';
+    const wbad = [['profilesJs', profilesJs()], ['profilesJs(sel)', profilesJs('.a[b="c"]')], ['profileAtJs', profileAtJs('', 'A "b" \\ `c` ${d}')]].filter(([, s]) => { try { new Function('return ' + s); return false; } catch { return true; } }).map(([n]) => n);
+    check(!wbad.length && pinPath.length > 600 && !/console\.|log\.|writeFile|\.pinFor = pin|it\.pin\b/.test(pinPath) && /req\.body\.pin/.test(pinRoute) && !/query/.test(pinRoute) && WEB.get('disney').spec.profilePage === '/profiles/select'
+      && ['hbomax', 'paramount', 'hulu', 'crunchyroll'].every(k => !WEB.get(k).spec.profilePage) && ['profiles', 'chooseProfile', 'profilePin', 'profilePic'].every(k => typeof WEB.get('hulu')[k] === 'function'),
+      `who is watching: what it runs in a service’s page is sound JavaScript; a PIN comes in a request’s body alone and is typed into the page, never logged, written or kept; Disney+’s page is known, the others’ looked for${wbad.length ? ' (not: ' + wbad.join(', ') + ')' : ''}`);
     check(crs.spec.seekByPlayer === true && WEB.get('hulu').spec.seekByPlayer === true && !['disney', 'hbomax', 'paramount'].some(k => WEB.get(k).spec.seekByPlayer),
       'crunchyroll: its film is moved with its own player’s bar, never by its video’s time (set back past what it had fetched, it stalled for good)');
     // Browsing while a film plays: only a reader that reads any page from any other (readAt) is read beside the film.

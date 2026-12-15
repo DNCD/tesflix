@@ -81,7 +81,8 @@ const currentProfile = () => {
   const id = session.profile && session.profile.id;
   return profiles.find(p => id ? p.uuid === id : p.admin) || null;
 };
-const whoPic = (p, cls) => p && p.thumb ? `<img class="${cls}" src="${esc(p.thumb)}" alt="" data-name="${esc(p.title || '?')}">`
+/** A profile's round picture ({thumb, title}), or its initial on its colour. (A service's own profiles too: svcwho.js.) */
+export const whoPic = (p, cls) => p && p.thumb ? `<img class="${cls}" src="${esc(p.thumb)}" alt="" data-name="${esc(p.title || '?')}">`
   : `<span class="${cls}" data-bg="${avColor((p && p.title) || '?')}">${esc(((p && p.title) || '?').trim()[0].toUpperCase())}</span>`;
 export function renderWhoBtn() {
   const b = $('who-btn');
@@ -96,7 +97,7 @@ export const whoRow = () => {
   const p = currentProfile();
   return profiles.length < 2 ? '' : `<a href="#/who" class="set-who"><span class="set-ico set-who-av">${whoPic(p, 'who-btn-av')}</span><span class="set-who-t"><b>${esc(p ? p.title : 'Who’s watching')}</b><small>Switch profile</small></span></a>`;
 };
-const LOCK_SVG = '<span class="who-lock" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9.5" rx="2"></rect><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"></path></svg></span>';
+export const LOCK_SVG = '<span class="who-lock" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9.5" rx="2"></rect><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"></path></svg></span>';
 
 export async function showWho(first = false) {
   closePlayer();
@@ -128,6 +129,10 @@ async function pickProfile(id, pin) {
   if (first) watchRequests();
 }
 
+/** The keypad's keys (a service's PIN uses it too: svcwho.js). */
+export const PIN_KEYS = `<div class="pin-keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map(k => k === '' ? '<span></span>'
+  : `<button type="button" class="pin-key${k === 'del' ? ' del' : ''}" data-k="${k}" aria-label="${k === 'del' ? 'Delete' : k}">${k === 'del' ? '⌫' : k}</button>`).join('')}</div>`;
+
 // A profile's Plex PIN: four digits on a keypad (Plex checks it).
 function pinPad(id) {
   const p = profiles.find(x => x.uuid === id);
@@ -139,8 +144,7 @@ function pinPad(id) {
     ${whoPic(p, 'pin-av')}<h2 id="pin-t">${esc(p.title)}’s PIN</h2>
     <div class="pin-dots">${'<span></span>'.repeat(4)}</div>
     <p class="pin-msg" id="pin-msg" role="alert"></p>
-    <div class="pin-keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map(k => k === '' ? '<span></span>'
-      : `<button type="button" class="pin-key${k === 'del' ? ' del' : ''}" data-k="${k}" aria-label="${k === 'del' ? 'Delete' : k}">${k === 'del' ? '⌫' : k}</button>`).join('')}</div></div>`;
+    ${PIN_KEYS}</div>`;
   document.body.appendChild(sheet);
   const dots = sheet.querySelectorAll('.pin-dots span');
   const draw = () => dots.forEach((d, i) => d.classList.toggle('on', i < pin.length));

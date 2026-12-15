@@ -110,7 +110,11 @@ export function connectCar() {
   };
 }
 
+let countWas = 0;
 export function renderRemoteCount() {
+  // (a phone joined while the sheet is open: its mark nods once and a ring leaves the tile)
+  if (remoteCount > countWas) for (const t of document.querySelectorAll('.sc-dev:not(.watch)')) { t.classList.remove('joined'); void t.offsetWidth; t.classList.add('joined'); }
+  countWas = remoteCount;
   if (remoteCount) $('remote-count').textContent = String(remoteCount);
   comeGo($('remote-count'), !!remoteCount, 260); // (scale and fade, as the (i))
   const text = remoteCount ? `${remoteCount} phone${remoteCount > 1 ? 's' : ''} connected` : 'No phones connected';
@@ -360,6 +364,9 @@ function upNextSheet(q) {
 
 // The pairing sheet. With watch along on (lib/watch.js), a two-way switch at its top: Phone remote | Watch along, each
 // side with its own code. The Phone remote side is as it always was.
+// The pairing sheet's own mark: the phone button's drawing (style.css, "bt- morph cue"), larger, turning from a phone into a
+// tablet and back for as long as the sheet is open. The Watch along side begins on the tablet (.watch).
+const DEVICE = '<span class="bt-ico" aria-hidden="true"><span class="bt-o"><i class="bt-cam"></i><i class="bt-home"></i></span></span>';
 const WATCH_SVG = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="2.5" width="17" height="19" rx="2.5"></rect><path d="M10.2 9v6l5-3z" fill="currentColor"></path></svg>';
 let pairShown = 0, watchCodeTimer = null; // (which showing of the sheet this is: an answer for an earlier one is dropped)
 const pairTabs = (side) => !session.watchAlong ? '' : `<div class="seg pair-tabs" role="radiogroup" aria-label="Join as">${[['remote', 'Phone remote'], ['watch', 'Watch along']].map(([v, l]) => `<button type="button" role="radio" aria-checked="${v === side}" class="${v === side ? 'on' : ''}" data-pair="${v}">${l}</button>`).join('')}</div>`;
@@ -389,7 +396,7 @@ export async function showRemotePair(side = 'remote') {
   card.innerHTML = `${pairTabs(side)}<div class="pair-sheet fade-in">
       <div class="sc-qr"><div class="qr">${r.qr}</div></div>
       <div class="sc-body">
-        <span class="sc-tile orange">${PHONE_SVG}</span>
+        <span class="sc-tile sc-dev orange">${DEVICE}</span>
         <h1>Phone remote</h1>
         <p class="sc-lede">Scan on a phone in the vehicle.</p>
         ${allowRow(PHONE_LEVELS, phoneJoin, 'pjoins', PHONE_SAY)}
@@ -481,7 +488,7 @@ async function showWatchCode(me) {
   card.innerHTML = `${pairTabs('watch')}<div class="pair-sheet fade-in">
       <div class="sc-qr"><div class="qr">${r.qr}</div></div>
       <div class="sc-body">
-        <span class="sc-tile blue">${WATCH_SVG}</span>
+        <span class="sc-tile sc-dev watch blue">${DEVICE}</span>
         <h1>Watch along</h1>
         <p class="sc-lede">Scan on a tablet or phone in the vehicle.</p>
         ${allowRow(['watch', 'control', 'choose'], joinLevel, 'joins', LEVEL_SAY)}

@@ -841,7 +841,11 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
 .mv-seek:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 8px; }
 .mv-tile:not(.sel) :is(.mv-ctl, .mv-time) { display: none; }
 .mv-spk, .mv-ctl, .mv-time { transition: opacity .2s cubic-bezier(.2,.8,.2,1); }
-.controls.hide ~ .mv-layer :is(.mv-spk, .mv-ctl, .mv-time), .mv-layer.dragging :is(.mv-spk, .mv-ctl, .mv-time) { opacity: 0; pointer-events: none; }
+.controls.hide ~ .mv-layer :is(.mv-spk, .mv-ctl, .mv-time, .mv-mark), .mv-layer.dragging :is(.mv-spk, .mv-ctl, .mv-time, .mv-mark) { opacity: 0; pointer-events: none; }
+/* Each tile's service, small beside its speaker button (public/mark.js): there with the tile's other controls. (Not a bottom corner: the layout pill and a channel's own mark are there.) */
+.mv-mark { position: absolute; right: 68px; top: 17px; transition: opacity .2s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+.mv-mark .kind { width: 34px; height: 34px; border-radius: 9px; font-size: 11px; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+.mv-mark:empty { display: none; }
 /* While a tile is dragged: the Remove target at the foot, red with the tile over it (multiview.js; the dark toward it is
    drawn on the picture, multiplayer.js). After a removal, a moment to undo it, in the same place. */
 .mv-bin, .mv-undo { position: absolute; left: 50%; bottom: 54px; z-index: 7; height: 72px; box-sizing: border-box; display: flex; align-items: center; border-radius: 36px; }
@@ -905,6 +909,7 @@ body.flat .mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger) !im
 .controls.hide { opacity: 0; pointer-events: none; }
 .controls.hide * { pointer-events: none; } /* (a hidden button takes no tap, even one that asks for taps itself) */
 .shade { position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,0) 20%, rgba(0,0,0,0) 62%, rgba(0,0,0,.72)); pointer-events: none; }
+#player:not(.follow) .shade { background: linear-gradient(rgba(0,0,0,0) 62%, rgba(0,0,0,.72)); } /* (this screen's own player: only the foot is darkened, behind the title, the times and the bar; its top buttons are on glass, and the wash there only dimmed the picture as the controls came and went) */
 .round-60 { width: 60px; height: 60px; flex-basis: 60px; background: var(--glass); border-color: var(--glass-line); }
 .p-close { position: absolute; left: 36px; top: 30px; }
 .p-tools { position: absolute; right: 36px; top: 30px; height: 60px; padding: 4px; border-radius: 30px; display: flex; gap: 2px; z-index: 6; }
@@ -947,6 +952,10 @@ body.flat .mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger) !im
 .un-btns { display: flex; gap: 10px; margin-top: 6px; }
 .un-btns .btn { min-height: 52px; padding: 0 22px; font-size: 18px; }
 .p-sub { font-size: 16px; font-weight: 600; color: rgba(245,245,247,.75); min-height: 1.2em; }
+/* The mark of the service that plays (public/mark.js), leading the line over the title. */
+.p-meta { position: relative; } .p-mark { position: absolute; left: 0; top: 0; } /* (not floated: the block is as wide as its words, and a float took its width from them) */
+.p-mark .kind { width: 26px; height: 26px; border-radius: 7px; font-size: 10px; }
+.p-mark:not([hidden]) ~ .p-sub { line-height: 26px; min-height: 26px; padding-left: 34px; }
 .p-title { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
 .p-times { display: flex; justify-content: space-between; font-size: 17px; font-weight: 600; color: rgba(245,245,247,.75); font-variant-numeric: tabular-nums; }
 /* A 64 px touch area around an 8 px line (the negative margin keeps the layout as it was). */
@@ -1220,6 +1229,19 @@ button.live-badge { border: 0; font-family: inherit; }
 .big-tiles span { width: 92px; height: 108px; border-radius: 20px; background: rgba(255,255,255,.10); display: grid; place-items: center; font-size: 60px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sc-tile { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; }
 .sc-tile.orange { background: #FF9F0A; }
+/* The pairing sheet's mark (public/phones.js DEVICE): the phone button's own drawing (below, "bt- morph cue"), larger, turning
+   from a phone into a tablet and back for as long as the sheet is open. No growing first: it is the size it stays. The
+   Watch along side begins on the tablet. A phone joining: the mark nods once and a ring leaves the tile (.joined). */
+.sc-dev { position: relative; color: #0C0C0E; }
+.sc-dev.blue { color: #fff; }
+.sc-dev .bt-ico { --bt-rw: 18; --bt-rh: 30; --bt-pw: 18; --bt-ph: 30; --bt-tw: 36; --bt-th: 26; --bt-line: 2px; --bt-radius: 5px; --bt-mw: 6px; --bt-mh: 2px; --bt-gap: 2px; --bt-delay: 0s; --bt-grow: 0s; --bt-start: .9s; width: 40px; height: 40px; }
+.sc-dev.watch .bt-ico { --bt-start: -.7s; } /* (the loop taken up .7 s in: at the tablet) */
+.sc-dev::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: 0; pointer-events: none; }
+.sc-dev.joined::after { animation: sc-ring .9s cubic-bezier(.2,.8,.2,1); }
+.sc-dev.joined .bt-ico { animation: sc-nod .5s cubic-bezier(.3,0,.2,1); }
+@keyframes sc-ring { 0% { opacity: 1; box-shadow: 0 0 0 0 rgba(255,159,10,.55); } 100% { opacity: 0; box-shadow: 0 0 0 22px rgba(255,159,10,0); } }
+@keyframes sc-nod { 40% { transform: scale(1.14); } }
+@media (prefers-reduced-motion: reduce) { .sc-dev.joined::after, .sc-dev.joined .bt-ico { animation: none; } .sc-dev.watch .bt-o { width: 72px; height: 52px; } .sc-dev.watch .bt-cam { transform: scaleX(.5); } .sc-dev.watch .bt-home { transform: scaleX(2); } }
 .sc-count { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 18px; color: #D1D1D6; }
 .sc-count .dot.ok { box-shadow: 0 0 8px rgba(48,209,88,.7); }
 .setup-foot { font-size: 16px; color: var(--fg-2); text-align: center; overflow-wrap: anywhere; }
@@ -1737,6 +1759,28 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 .pin-key.del { background: transparent; }
 @media (prefers-reduced-motion: reduce) { .who-p, .pin-key, .pin-dots span { transition: none; } .pin-dots.shake { animation: none; } }
 
+/* A service’s own profiles (public/svcwho.js): the round button at the top right of its page of ours, and the sheet, in Plex’s look. */
+.svc-who { flex: none; width: 48px; height: 48px; flex-basis: 48px; border: 0; background: var(--glass); color: var(--fg); cursor: pointer; }
+.svc-who-mark { color: var(--fg-2); }
+.sheet-card.compact:has(> .ws) { width: min(760px, 100%); padding: 32px; }
+.ws { display: flex; flex-direction: column; align-items: center; gap: 26px; text-align: center; }
+.ws-h { margin: 0; font-size: 30px; letter-spacing: -.02em; }
+.ws.ws-pad .ws-h { display: none; }
+.ws-body { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 20px; }
+.ws-list { gap: 28px 32px; }
+.ws-list .who-av { width: 112px; height: 112px; font-size: 46px; box-shadow: 0 14px 34px rgba(0,0,0,.4); }
+.ws-list .who-p.on .who-av { box-shadow: 0 0 0 4px var(--fg), 0 14px 34px rgba(0,0,0,.4); }
+.ws-list .who-lock { width: 38px; height: 38px; right: 0; bottom: 0; }
+.ws-list .who-name { max-width: 150px; font-size: 19px; overflow-wrap: anywhere; }
+.ws-sk { display: block; box-shadow: none; }
+.ws-list .who-p:disabled { cursor: default; opacity: .4; }
+.ws-list .who-p.ws-going:disabled { opacity: 1; }
+.ws-say { margin: 0; max-width: 28em; font-size: 19px; color: var(--fg-2); }
+.ws-pin { width: min(380px, 100%); }
+.ws-pin .btn.ghost { margin-top: 4px; }
+.pin-dots.ws-checking span.on { opacity: .55; }
+@media (max-width: 640px) { .ws-h { font-size: 24px; } .ws-list { gap: 20px; } .ws-list .who-av { width: 84px; height: 84px; font-size: 34px; } .ws-list .who-lock { width: 32px; height: 32px; } .ws-list .who-name { font-size: 16px; } }
+
 /* The focus ring: where you are when moving with arrow keys or a controller (public/nav.js).
    White, 3 px, like the current episode's frame. Never shown for touch. */
 :is(a, button, [tabindex], input, summary):focus-visible, body.nav-on :is(a, button, [tabindex], input, summary):focus { outline: 3px solid #fff; outline-offset: 3px; }
@@ -1974,24 +2018,9 @@ html.nft-open { overflow: hidden; }
 .nfh-search:focus-within { border-color: rgba(255,255,255,.45); color: var(--fg); }
 .nfh-search input { flex: 1 1 auto; min-width: 0; height: 44px; border: 0; outline: 0; background: none; color: var(--fg); font: 500 16px/1 var(--font); }
 .nfh-search input::-webkit-search-cancel-button { display: none; }
-.nfh-me { gap: 10px; padding-left: 6px; }
-.nfh-me img { width: 34px; height: 34px; border-radius: 8px; display: block; }
 .nfh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px 20px; }
 .nfh-grid .card { flex: none; }
-.nfh-who { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 34px; text-align: center; }
-.nfh-who h1 { margin: 0; font-size: 44px; letter-spacing: -.03em; }
-.nfh-people { display: flex; gap: 28px; flex-wrap: wrap; justify-content: center; }
-.nfh-person { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px; border: 2px solid transparent; border-radius: 26px; background: none; color: var(--fg-2); font-size: 19px; }
-.nfh-person img, .nfh-noicon { width: 150px; height: 150px; border-radius: 22px; display: block; background: var(--panel-2); }
-.nfh-person.on { border-color: var(--fg); color: var(--fg); }
-.nfh-person small { color: var(--fg-2); font-size: 14px; }
 /* The browser's own player shows nothing of the last video while the next one starts. */
-/* A locked Netflix profile's PIN, asked for on a page of ours. */
-.nfh-pin-face { width: 120px; height: 120px; border-radius: 20px; }
-.nfh-pin input { width: 300px; max-width: 80vw; height: 86px; border-radius: 22px; border: 2px solid var(--line); background: rgba(255,255,255,.06); color: var(--fg); font: 700 44px/1 var(--font); letter-spacing: .5em; text-align: center; padding: 0 0 0 .5em; outline: 0; }
-.nfh-pin input:focus { border-color: var(--fg); }
-.nfh-pin input:disabled { opacity: .5; }
-.nfh-pin-say { min-height: 1.4em; margin: -14px 0 0; color: var(--fg-2); font-size: 17px; }
 
 /* A following screen following its main screen (public/follow.js): the player's own controls, over the main screen's picture. */
 .follow { z-index: 60; }
