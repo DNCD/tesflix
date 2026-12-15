@@ -16,7 +16,7 @@ import { api, pref, toast } from './core.js';
 import { ICONS } from './icons.js';
 import { markOf } from './mark.js';
 import { carId, publishState } from './phones.js';
-import { closePlayer, current, hideControls, openPlayer, player, showControls } from './playback.js';
+import { closePlayer, current, hideControls, liftFollow, openPlayer, player, showControls } from './playback.js';
 import { unlockAudio } from './player.js';
 import { leavePlayer } from './app.js';
 import { AIR, CORNER, EASE_MS, KEEP, W, H, applyTiles, arrange, clockOf, contain, dropOf, fracAt, hitTile, isTap, largeOf, mergeEpochs, normState, overBin, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from './mvview.js';
@@ -42,7 +42,7 @@ export async function showMulti(id) {
   if (id && id.startsWith('new')) {
     const q = new URLSearchParams(routeNow().split('?')[1] || '');
     const tiles = String(q.get('tiles') || '').split(',').filter(Boolean).map(x => { const i = x.indexOf(':'); return { sk: x.slice(0, i), id: x.slice(i + 1) }; });
-    try { const v = await api('/api/multi', { body: { car: carId, ...(q.get('shape') ? { shape: q.get('shape') } : {}), tiles } }); goTo(`#/multi/${v.id}`, true); }
+    try { const v = await api('/api/multi', { body: { car: carId, ...(q.get('shape') ? { shape: q.get('shape') } : {}), tiles, mix: pref.get('mixdown', 'new') } }); goTo(`#/multi/${v.id}`, true); } // (mix-down A/B: a test aid, to come out before a release)
     catch (err) { toast(err.message); goTo('#/', true); }
     return;
   }
@@ -61,7 +61,7 @@ async function call(path, method = 'POST', body = {}) {
 }
 /** The view's own calls, for adding tiles from the app's pages too (public/mvadd.js). */
 export const mvServer = {
-  create: (tiles) => api('/api/multi', { body: { car: carId, tiles } }),
+  create: (tiles) => api('/api/multi', { body: { car: carId, tiles, mix: pref.get('mixdown', 'new') } }), // (mix-down A/B: a test aid, to come out before a release)
   add: (id, tile) => call(`${enc(id)}/tiles`, 'POST', tile),
   remove: (id, slot) => call(`${enc(id)}/tiles/${slot}`, 'DELETE').catch((err) => { if (err.status === 404) return null; throw err; }),
 };
@@ -147,6 +147,7 @@ function apply(st, first = false) {
   if (V.sel != null && !slots.includes(V.sel)) V.sel = null;
   layout(first ? 0 : EASE_MS);
   titles();
+  liftFollow(); // (the volume slider: the level of the heard tile's source, once its state says what that is)
 }
 // The view ended on the server (its last tile removed, or ended elsewhere): its player closes.
 function gone() {
@@ -187,6 +188,7 @@ function hearSlot(slot, show = true) {
   if (V.st && V.st.heard !== slot) { V.st.heard = slot; call(`${enc(V.id)}/heard`, 'POST', { slot }).catch(() => {}); }
   titles();
   renderLayer();
+  liftFollow(); // (the volume slider takes the level of this tile's source)
   if (show) showControls();
   publishState();
 }
@@ -215,6 +217,8 @@ function playingOf(t) {
 }
 function anchorNow(slot) { const l = V.anchors.get(slot); return l && l.length ? l[l.length - 1] : null; }
 const heardTile = () => (V ? tileOf(V.p.heard) : null);
+/** The source of the tile heard (the volume slider keeps a level for each: public/playback.js liftFollow), or null. */
+export const heardSk = () => { const t = heardTile(); return t ? t.sk : null; };
 
 // ---- What a tile's controls do ----------------------------------------------------------------------------------------
 async function tileCall(slot, body) {

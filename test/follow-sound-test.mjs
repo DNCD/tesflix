@@ -3,7 +3,7 @@
 // boost: public/lift.js), and the audio clock's place staying whole through a new speed and a move.
 // Usage: node test/follow-sound-test.mjs   (part of npm test)
 import { followTrim, followHow, followVolume, followPlace, followSongKey, streamSecond, soundHeard, recordedFrom, filmShift, Player, TRIM_MAX, FOLLOW_VOL_MIN, _FollowClock, soundCapable, aacPlayable, copySound, BOOST_MAX as PLAYER_BOOST_MAX } from '../public/player.js';
-import { BOOST_MAX, LIFT_SNAP, LIFT_TOP, boostIn, gainOf, liftAt, liftHeard, liftLevel, liftOf } from '../public/lift.js';
+import { BOOST_MAX, LIFT_SNAP, LIFT_TOP, LIFTS_KEPT, boostIn, gainOf, keepLift, liftAt, liftFor, liftHeard, liftLevel, liftOf, liftSource } from '../public/lift.js';
 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
@@ -62,6 +62,27 @@ ok(gainOf(1, h0.vol, video) === 0 && gainOf(1, h60.vol, video) === 0.6 && gainOf
   'the main screen’s slider: a video (or a service’s own page, a multi-view) muted or at 60 %; music heard as sent at full, and the video’s level again once a video is heard');
 ok(gainOf(0.3, 1, song) === 0.3 && gainOf(0.3, 1, video) === 0.3 && gainOf(0.5, 0.5, video) === 0.25 && gainOf(2, -1, video) === 0 && gainOf(0.4, 0, song) === 0.4,
   'a following screen’s own volume is for everything it plays, music too; out-of-range levels are kept to 0–1');
+
+// ---- A level for each source (public/lift.js; public/playback.js liftFollow) ----
+{
+  let l = [];
+  ok(liftFor(l, 'plex-1') === 100 && liftFor(null, 'youtube') === 100 && liftFor('junk', 'x') === 100 && liftFor([['x', 250]], '') === 100, 'each source starts at 100 %, a list never kept (or spoilt) too');
+  l = keepLift(l, 'plex-1', 250); l = keepLift(l, 'youtube', 60);
+  ok(liftFor(l, 'plex-1') === 250 && liftFor(l, 'youtube') === 60 && liftFor(l, 'netflix') === 100 && l[0][0] === 'youtube', 'a level set is kept for its source alone, the latest first; another source is still at 100 %');
+  l = keepLift(l, 'plex-1', 180);
+  ok(l.length === 2 && l[0][0] === 'plex-1' && liftFor(l, 'plex-1') === 180, 'set again: one entry for the source, moved first, with the new level');
+  ok(keepLift(l, 'plex-1', 0) === l || JSON.stringify(keepLift(l, 'plex-1', 0)) === JSON.stringify(l), 'muted is never kept: the source keeps the level it had');
+  ok(keepLift(l, 'netflix', 999)[0][1] === 400 && keepLift(l, 'netflix', 33.4)[0][1] === 33 && JSON.stringify(keepLift(l, '', 150)) === JSON.stringify(l) && JSON.stringify(keepLift(l, null, 150)) === JSON.stringify(l), 'a level kept to 0–400 and whole; no source, nothing kept');
+  let many = [];
+  for (let i = 0; i < LIFTS_KEPT + 15; i++) many = keepLift(many, `src-${i}`, 110 + i);
+  ok(LIFTS_KEPT === 40 && many.length === LIFTS_KEPT && many[0][0] === `src-${LIFTS_KEPT + 14}` && liftFor(many, 'src-14') === 100 && liftFor(many, 'src-15') === 125, `at most ${LIFTS_KEPT} kept: the ones longest unheard go first (and are back at 100 %)`);
+  many = keepLift(many, 'src-15', 300);
+  const after = keepLift(many, 'new-one', 120);
+  ok(many.length === LIFTS_KEPT && many[0][0] === 'src-15' && liftFor(after, 'src-15') === 300 && liftFor(after, 'src-16') === 100 && liftFor(after, 'new-one') === 120, '…one heard again moves first, so it is not the next to go (the next oldest is)');
+  ok(liftSource('plex-1', 'youtube') === 'plex-1' && liftSource('multi', 'youtube') === 'youtube' && liftSource('multi', null) === null && liftSource(null, 'x') === null && liftSource('', '') === null,
+    'the source whose level is heard: what plays; in a multi-view the heard tile’s source (none yet: none, the slider stays as it is)');
+  ok(JSON.parse(JSON.stringify(keepLift([], '12345', 150)))[0][0] === '12345' && liftFor(JSON.parse(JSON.stringify([['9', 70], ['10', 80]])), '10') === 80, 'kept as a list, so a source named by a number keeps its place in it (an object’s number keys would be moved first)');
+}
 
 // ---- The audio clock ----
 // A stand-in AudioContext: a clock that is moved by hand, gains and sources that record what they are told.

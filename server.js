@@ -56,7 +56,7 @@ import * as who from './lib/who.js';
 import * as friends from './lib/friends.js';
 import { WebSocketServer } from 'ws';
 import { ffmpegVersion } from './lib/probe.js';
-import { buildArgs, canCopyVideo, limitsFor, speedOf, ENCODERS, setHlsPickyOption, upstreamOf } from './lib/ffmpeg-args.js';
+import { buildArgs, canCopyVideo, limitsFor, speedOf, ENCODERS, setHlsPickyOption, upstreamOf, mixOf } from './lib/ffmpeg-args.js'; // (mix-down A/B: a test aid, to come out before a release)
 import QRCode from 'qrcode';
 import { trustProxy, ipOf, networkOf } from './lib/clientip.js';
 import * as update from './lib/update.js';
@@ -2322,6 +2322,7 @@ app.get('/api/stream/test', (req, res) => {
     input: 'testsrc2=size=1280x720:rate=30', inputFormat: 'lavfi',
     extraInputs: [{ input: 'sine=frequency=330:sample_rate=48000:beep_factor=4', inputFormat: 'lavfi' }],
     start, duration: Math.max(1, 600 - start), speed: speedOf(req.query.speed), ...lim,
+    mix: mixOf(req.query.mix), // (mix-down A/B: a test aid, to come out before a release)
   });
   sendStream(req, res, args, { duration: 600, start, speed: speedOf(req.query.speed), mode: `transcode:${settings.encoder}`, height: Math.min(720, lim.maxHeight) });
 });
@@ -2352,7 +2353,8 @@ async function streamRoute(req, res) {
   // it is looked up again and this same request runs once more, from the same place, before anyone is told (sendStream).
   // A second refusal drops it again and is said: Try again then looks it up afresh too.
   const stale = p.stale ? () => { p.stale(); if (req.retried) return null; req.retried = true; return streamRoute(req, res); } : null;
-  if (p.audioOnly) return sendStream(req, res, buildArgs({ input: p.url, inputHls: !!p.inputHls, headers: p.headers, start, audioOnly: true }), { duration: p.duration, start, height: 0, mode: 'audio', stale });
+  const mix = mixOf(req.query.mix); // (mix-down A/B: a test aid, to come out before a release)
+  if (p.audioOnly) return sendStream(req, res, buildArgs({ input: p.url, inputHls: !!p.inputHls, headers: p.headers, start, audioOnly: true, mix }), { duration: p.duration, start, height: 0, mode: 'audio', stale }); // (mix-down A/B: a test aid, to come out before a release)
   const copyVideo = canCopyVideo(p, lim);
   const height = copyVideo ? p.height : Math.min(p.height || lim.maxHeight, lim.maxHeight);
   const speed = p.live ? 1 : speedOf(req.query.speed);
@@ -2360,7 +2362,7 @@ async function streamRoute(req, res) {
   const dvr = p.live && p.dvr ? p.dvr : null;
   const liveBack = dvr ? Math.round(Math.max(0, Math.min(Number(req.query.behind) || 0, dvr.window - 30)) / dvr.seg) : 0;
   const ours = () => {
-    const args = buildArgs({ input: p.url, inputHls: !!p.inputHls, headers: p.headers, extraInputs: p.extraInputs || [], start, restamp, copyVideo, audioStream: p.audioStream, live: !!p.live, deinterlace: !!p.interlaced, speed, liveBack, ...lim });
+    const args = buildArgs({ input: p.url, inputHls: !!p.inputHls, headers: p.headers, extraInputs: p.extraInputs || [], start, restamp, copyVideo, audioStream: p.audioStream, live: !!p.live, deinterlace: !!p.interlaced, speed, liveBack, ...lim, mix }); // (mix-down A/B: a test aid, to come out before a release)
     sendStream(req, res, args, { duration: p.duration, start, live: p.live, height, speed, dvr: dvr ? dvr.window : 0, behind: dvr ? Math.round(liveBack * dvr.seg) : 0, mode: copyVideo ? 'copy' : `transcode:${settings.encoder}`, stale, ask: p.ask });
   };
   // Plex converts what the car can't take as it is, like a Plex app; we only repackage it. A friend's shared server is
@@ -2372,7 +2374,7 @@ async function streamRoute(req, res) {
   if ((!copyVideo || p.plexOnly) && p.transcode && (plex.transcodeEnabled() || p.plexOnly)) { // (PLEX_TRANSCODE=0 is for the owner's own server: a shared one's file is never converted here)
     const t = await p.transcode({ start, maxHeight: lim.maxHeight, maxKbps: lim.maxKbps, subtitle: sub });
     start = Math.floor(start); // (Plex starts on a whole second: its times are counted from there)
-    const args = buildArgs({ input: t.url, inputHls: true, headers: t.headers, start, restamp: true, copyVideo: true, speed, ...lim });
+    const args = buildArgs({ input: t.url, inputHls: true, headers: t.headers, start, restamp: true, copyVideo: true, speed, ...lim, mix }); // (mix-down A/B: a test aid, to come out before a release)
     // If Plex refuses, convert here, and ask Plex why so Diagnostics can say.
     // (What Plex said is kept with the request: if converting here fails too, the problem's record says both. Problem #1016.)
     const fallback = () => { req.plexSaid = t.why().catch(() => ''); req.plexSaid.then(w => console.error(`Plex wouldn’t convert “${String(p.title || req.params.id).slice(0, 60)}”. Plex says ${w}`)); ours(); };
@@ -2416,7 +2418,7 @@ app.post('/api/multi', wrap(async (req, res) => {
   try {
     entry = await takeRoom(req, res, { car, mode: `multi:${settings.encoder}`, height: 1080, kbps: settings.maxKbps });
     if (!entry) return;
-    const made = multiview.create({ car, uid: req.who.uid, tiles, shape: b.shape === undefined ? 'grid' : b.shape });
+    const made = multiview.create({ car, uid: req.who.uid, tiles, shape: b.shape === undefined ? 'grid' : b.shape, mix: mixOf(b.mix) }); // (mix-down A/B: a test aid, to come out before a release)
     const deadline = new Promise((_, no) => { timer = setTimeout(() => { late = true; no(Object.assign(new Error('The multi-view didn’t start. Try again.'), { status: 503, code: 'MULTI_SLOW' })); }, MULTI_START_MS); });
     try { v = await Promise.race([made, deadline]); }
     catch (err) { if (late) { console.warn('Multi-view: not set up in 40 s; given up'); made.then(o => multiview.end(o), () => {}); } throw err; } // (what was half made ends when it is made)

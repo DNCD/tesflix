@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { parseM3u, xmltvParser, setResume, isStreamList, linkKind, streamName } from '../lib/iptv.js';
 import { parseVtt } from '../public/captions.js';
-import { buildArgs, limitsFor } from '../lib/ffmpeg-args.js';
+import { buildArgs, feedArgs, limitsFor, MIX_DOWN } from '../lib/ffmpeg-args.js';
 import * as pairing from '../lib/pairing.js';
 import * as remote from '../lib/remote.js';
 import { friendAllowed } from '../lib/friends.js';
@@ -151,7 +151,23 @@ lines
   check(s.includes('-reconnect_streamed 1') && s.includes('yadif'), 'live: reconnects and deinterlaces');
   // Speed: the sound is stretched and re-timed; never for a live channel, and only the speeds on offer.
   const af = (o) => { const x = buildArgs({ input: 'http://p.test/a.mp4', copyVideo: true, ...o }); const i = x.indexOf('-af'); return i < 0 ? '' : x[i + 1]; };
-  check(af({ speed: 1.5 }) === 'atempo=1.5,asetpts=STARTPTS+(PTS-STARTPTS)*1.5' && af({}) === '' && af({ speed: 1 }) === '' && af({ speed: 7 }) === '' && af({ speed: '1.5;x' }) === '' && af({ speed: 1.5, live: true }) === '', 'a speed stretches the sound (never live, never a speed not on offer)');
+  const st = 'atempo=1.5,asetpts=STARTPTS+(PTS-STARTPTS)*1.5';
+  check(af({ speed: 1.5 }) === `${MIX_DOWN},${st}` && af({}) === MIX_DOWN && af({ speed: 1 }) === MIX_DOWN && af({ speed: 7 }) === MIX_DOWN && af({ speed: '1.5;x' }) === MIX_DOWN && af({ speed: 1.5, live: true }) === MIX_DOWN, 'a speed stretches the sound after its mix-down (never live, never a speed not on offer)');
+  // Surround mixed down to stereo at its own level (lib/ffmpeg-args.js MIX_DOWN): in place of the bare -ac 2 that scaled it down,
+  // for a film, a channel, music and a multi-view tile's feed; -ar 48000 kept.
+  const mixed = (x) => { const i = x.indexOf('-af'); return i >= 0 && x[i + 1].includes(MIX_DOWN.replace(/^aresample=/, '')) && !x.includes('-ac') && x[x.indexOf('-ar') + 1] === '48000' && i < x.indexOf('-ar'); };
+  const film = buildArgs({ input: 'http://p.test/a.mkv', start: 30 }), chan = buildArgs({ input: 'http://p.test/live.ts', live: true, deinterlace: true }), song = buildArgs({ input: 'http://p.test/song.flac', audioOnly: true });
+  const feed = feedArgs({ input: 'http://p.test/a.mkv', w: 960, h: 540 }), faf = feed[feed.indexOf('-af') + 1];
+  check(/^aresample=rematrix_maxval=10,aformat=channel_layouts=stereo,alimiter=limit=0\.9:.*latency=1/.test(MIX_DOWN) && mixed(film) && mixed(chan) && mixed(song) && mixed(feed),
+    'mix-down: a film, a live channel, music and a tile’s feed each mix down unscaled, with the limiter, and no bare -ac 2');
+  check(faf === `aresample=async=1000:first_pts=0:${MIX_DOWN.replace(/^aresample=/, '')}` && feed.indexOf('-af') > feed.indexOf('pipe:1') && !feedArgs({ input: 'http://p.test/a.mkv', w: 960, h: 540, sound: false }).includes('-af'),
+    `mix-down: a tile's sound keeps its resampler's job (gaps filled by their times, from 0) in the same one (${faf.slice(0, 60)}…)`);
+  // (mix-down A/B: a test aid, to come out before a release) "Old": exactly the arguments before the mix-down (as built on 2026-12-15).
+  const Q = '-protocol_whitelist http,https,tcp,tls,crypto,data,httpproxy -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 4 -i', T = '-sn -dn -map_metadata -1 -map_chapters -1 -f mp4 -movflags'; // (mix-down A/B: a test aid, to come out before a release)
+  check(buildArgs({ input: 'http://p.test/a.mkv', start: 30, copyVideo: true, speed: 1.5, mix: 'old' }).join(' ') === `-hide_banner -loglevel error -nostdin -ss 30.000 ${Q} http://p.test/a.mkv -copyts -avoid_negative_ts disabled -map 0:V:0 -map 0:a:0? -c:v copy -af ${st} -c:a aac -b:a 192k -ac 2 -ar 48000 ${T} +frag_keyframe+empty_moov+default_base_moof+frag_discont -frag_duration 1000000 pipe:1` // (mix-down A/B: a test aid, to come out before a release)
+    && buildArgs({ input: 'http://p.test/song.flac', audioOnly: true, mix: 'old' }).join(' ') === `-hide_banner -loglevel error -nostdin ${Q} http://p.test/song.flac -copyts -avoid_negative_ts disabled -map 0:a:0 -vn -c:a aac -b:a 256k -ac 2 -ar 48000 ${T} +empty_moov+default_base_moof+frag_discont -frag_duration 1000000 pipe:1` // (mix-down A/B: a test aid, to come out before a release)
+    && feedArgs({ input: 'http://p.test/a.mkv', w: 960, h: 540, mix: 'old' }).join(' ') === `-hide_banner -loglevel error -nostdin ${Q} http://p.test/a.mkv -map 0:V:0 -vf scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30:start_time=0,format=yuv420p -an -sn -dn -f rawvideo pipe:1 -map 0:a:0 -af aresample=async=1000:first_pts=0 -ac 2 -ar 48000 -vn -sn -dn -f s16le pipe:3` // (mix-down A/B: a test aid, to come out before a release)
+    && af({ mix: 'loud' }) === MIX_DOWN && af({ mix: 'old' }) === '', 'mix-down A/B: “Old” gives exactly the arguments of before; anything but “old” is the new mix-down'); // (mix-down A/B: a test aid, to come out before a release)
   // A live stream from further back: so many of its pieces before ffmpeg's own start (three from the end).
   const lb = (o) => { const x = buildArgs({ input: 'http://p.test/live.m3u8', inputHls: true, live: true, ...o }); const i = x.indexOf('-live_start_index'); return i < 0 ? '' : x[i + 1]; };
   check(lb({ liveBack: 120 }) === '-123' && lb({}) === '' && lb({ liveBack: 120, live: false }) === '', 'live: a stream can be started so many pieces behind live');
@@ -188,6 +204,48 @@ lines
   check(!('vod.7' in src.resume) && !('vod.7' in src.lengths), 'iptv: finished, both are let go');
   setResume(src, 'vod.8', 900, 0);
   check(src.resume['vod.8'] === 900 && !('vod.8' in src.lengths), 'iptv: no length known, only the place');
+}
+
+// Finished (public/finished.js): under a tenth of a video left, but never under 30 s nor over 5 minutes; the length not known,
+// never. The same rule for YouTube's and a Live TV provider's kept places, and for the player's own "go back to where it was?".
+{
+  const { finishedLeft, isFinished } = await import('../public/finished.js');
+  check(finishedLeft(240) === 30 && finishedLeft(1200) === 120 && finishedLeft(2700) === 270 && finishedLeft(10800) === 300 && finishedLeft(300) === 30 && finishedLeft(3000) === 300,
+    'finished: what may be left of 4 minutes is 30 s, of 20 minutes 2, of 45 minutes 4½, of 3 hours 5 (a tenth, within 30 s and 5 minutes)');
+  check(isFinished(211, 240) && !isFinished(210, 240) && isFinished(1081, 1200) && !isFinished(1079, 1200) && isFinished(2431, 2700) && !isFinished(2429, 2700) && isFinished(10501, 10800) && !isFinished(10499, 10800),
+    'finished: just inside what may be left is finished, just outside it is not (4 min, 20 min, 45 min, 3 h)');
+  check(!isFinished(5000, 0) && !isFinished(5000, undefined) && !isFinished(5000, NaN) && isFinished(20, 20) && isFinished(0, 20) && isFinished(9999, 600),
+    'finished: a length not known never is (as before); a video shorter than 30 s always is (nothing of it is gone back to); past the end is');
+  const src = {}, { resumeOf } = await import('../lib/iptv.js');
+  setResume(src, 'vod.1', 2400, 2700);
+  setResume(src, 'vod.2', 2500, 2700);
+  setResume(src, 'vod.3', 10200, 10800);
+  check(src.resume['vod.1'] === 2400 && !('vod.2' in src.resume) && src.resume['vod.3'] === 10200, 'iptv: 5 minutes left of 45 is kept, 3⅓ is finished and let go; 10 minutes left of 3 hours is kept');
+  src.resume['vod.4'] = 2500; src.lengths['vod.4'] = 2700; // (kept before the rule: 200 s from the end of 45 minutes)
+  check(resumeOf(src, 'vod.4') === 0 && resumeOf(src, 'vod.1') === 2400 && resumeOf(src, 'vod.4', 6000) === 2500 && resumeOf(src, 'nope') === 0, 'iptv: a place kept before the rule that is inside it now counts as finished (by the kept length, or the one given)');
+}
+// YouTube's own history (lib/youtube.js): finished by the same rule, it leaves Continue watching and plays from the start.
+{
+  const os = await import('node:os'), path = await import('node:path'), { settings } = await import('../lib/config.js'), config = await import('../lib/config.js');
+  const yt = await import('../lib/youtube.js'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-ytfin-'));
+  // (Settings read from a folder made for this, which stays the settings folder: what is saved later in this file goes there
+  // too, and it goes when the checks end.)
+  settings.configDir = dir; config.load();
+  process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} });
+  {
+    config.get().youtube = { history: [] };
+    const v = (id, duration) => ({ id, title: id, channel: 'c', duration });
+    yt.recordProgress(v('a', 2700), 'stopped', 2400);  // 5 minutes left of 45: kept
+    yt.recordProgress(v('b', 2700), 'stopped', 2500);  // 200 s left: finished
+    yt.recordProgress(v('c', 240), 'stopped', 200);    // 40 s left of 4 minutes: kept
+    yt.recordProgress(v('d', 240), 'stopped', 215);    // 25 s left: finished
+    yt.recordProgress(v('e', 0), 'stopped', 5000);     // length not known: kept
+    const ids = yt.continueList().map(x => x.id);
+    check(ids.join() === 'e,c,a' && yt.resumeOf('a') === 2400 && yt.resumeOf('b') === 0 && yt.resumeOf('d') === 0 && yt.resumeOf('e') === 5000,
+      `youtube: finished videos leave Continue watching and play from the start (${ids.join(',')})`);
+    config.get().youtube.history.push({ id: 'old', title: 'old', channel: 'c', duration: 10800, t: 10600, at: 1 }); // (kept before the rule: 200 s from the end of 3 hours)
+    check(!yt.continueList().some(x => x.id === 'old') && yt.resumeOf('old') === 0, 'youtube: a place kept before the rule that is inside it now is finished too');
+  }
 }
 
 // Remote permissions and commands

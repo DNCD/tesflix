@@ -60,9 +60,9 @@ const subsets = [...Array(15).keys()].map(m => [0, 1, 2, 3].filter(i => (m + 1) 
   const ia = inputArgs(src), ba = buildArgs(src);
   ok(ia.at(-2) === '-i' && ia.at(-1) === src.input && has(ia, ['-reconnect_streamed', '1']) && has(ia, ['-headers', 'A: b\r\n']) && has(ba, ia), 'inputArgs: the input part of buildArgs, its reconnects and headers with it');
   const fa = feedArgs({ ...src, w: 960, h: 540 }), vf = fa[fa.indexOf('-vf') + 1];
-  ok(has(fa, ia) && has(fa, ['-map', '0:V:0']) && has(fa, ['-f', 'rawvideo', 'pipe:1']) && has(fa, ['-f', 's16le', 'pipe:3']) && has(fa, ['-ac', '2', '-ar', '48000']) && !fa.includes('-re'),
+  ok(has(fa, ia) && has(fa, ['-map', '0:V:0']) && has(fa, ['-f', 'rawvideo', 'pipe:1']) && has(fa, ['-f', 's16le', 'pipe:3']) && has(fa, ['-ar', '48000']) && !fa.includes('-re'),
     'feedArgs: the source, its picture raw on stdout and its sound as 48 kHz stereo on fd 3, unpaced (no -re)');
-  ok(/scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:/.test(vf) && /fps=30:start_time=0,format=yuv420p$/.test(vf) && fa.includes('aresample=async=1000:first_pts=0'), `…fitted to its cell, 30 a second from 0, sound from 0 too (${vf})`);
+  ok(/scale=960:540:force_original_aspect_ratio=decrease,pad=960:540:/.test(vf) && /fps=30:start_time=0,format=yuv420p$/.test(vf) && fa.some(x => x.startsWith('aresample=async=1000:first_pts=0:')), `…fitted to its cell, 30 a second from 0, sound from 0 too (${vf})`);
   const quiet = feedArgs({ ...src, w: 640, h: 360, sound: false, deinterlace: true });
   ok(!quiet.includes('pipe:3') && /^yadif=deint=interlaced,/.test(quiet[quiet.indexOf('-vf') + 1]), 'a source with no sound: no second output; interlaced: a deinterlacer first');
   const lav = feedArgs({ input: 'testsrc2', inputFormat: 'lavfi', extraInputs: [{ input: 'sine', inputFormat: 'lavfi' }], w: 960, h: 540 });
@@ -697,6 +697,36 @@ async function screenTile() {
   R.start({ w: 320, h: 180 }); await wait(300);
   ok(R.status === 'error' && rs.at(-1) && rs.at(-1).say === 'Stand-in can be in one tile at a time.' && !calls.includes('open ep9') && !R.holds(), `played again while another tile of its view has its service: refused, never opened (“${rs.at(-1) && rs.at(-1).say}”)`);
   await R.stop();
+}
+
+// ---- An encoder that waits for sound (lib/multiview/compose.js NUDGE_MS) ----
+// ffmpeg 7.1 stopped a sheet for good under load on Windows: it took no picture while it waited for sound, and the sound came
+// only with the pictures it wasn't taking. A stand-in encoder (node, no ffmpeg) behaves so: after its 15th picture it takes
+// none for 600 ms (the sheet's pictures pile up past its backlog and the clock waits), then none until it has two more
+// pictures' worth of sound than it had. The sheet gives it those as ticks of their own, and it goes on.
+{
+  const W = 320, H = 180, stand = path.join(tmp, 'wants-sound.cjs');
+  fs.writeFileSync(stand, `const fs = require('fs'), FRAME = ${W * H * 1.5}, SND = 1600 * 16;
+let sound = 0, got = 0, until = 0, need = 0;
+const v = process.stdin, check = () => { const go = Date.now() >= until && sound >= need; if (go) v.resume(); else v.pause(); };
+fs.createReadStream(null, { fd: 3 }).on('data', (c) => { sound += c.length; check(); }).on('error', () => {});
+v.on('data', (c) => { const was = Math.floor(got / FRAME); got += c.length; const pics = Math.floor(got / FRAME);
+  for (let i = was; i < pics; i++) process.stdout.write('x');
+  if (was < 15 && pics >= 15) { until = Date.now() + 600; need = Infinity; v.pause(); setTimeout(() => { need = sound + 2 * SND; check(); }, 600); } else check(); });
+setInterval(check, 20);`);
+  const sheet = new Sheet({ w: W, h: H, cells: [{ slot: 0, x: 0, y: 0, w: W, h: H }], ffmpeg: process.execPath, args: [stand] });
+  let taken = 0;
+  sheet.on('data', (c) => { taken += c.length; });
+  sheet.start();
+  const until = async (fn, ms) => { for (const t = Date.now() + ms; Date.now() < t && !fn(); await wait(50)); return fn(); };
+  await until(() => taken >= 16, 15000); // (its own start, then its 15th picture and its wait)
+  await until(() => sheet.stats.nudged > 0 && !sheet.heldAt, 5000);
+  const mid = sheet.now;
+  await wait(1500);
+  const end = sheet.now, st = { ...sheet.stats };
+  sheet.stop();
+  ok(st.nudged >= 1 && st.nudged <= 6 && end - mid > 1 && taken >= sheet.tick - 8,
+    `an encoder waiting for sound it hasn't been given: ${st.nudged} tick(s) made for it while held, then the sheet went on (${mid.toFixed(2)} s → ${end.toFixed(2)} s in 1.5 s; ${taken} of ${sheet.tick} pictures taken; held ${Math.round(st.held)} ms in all)`);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
