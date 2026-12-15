@@ -663,7 +663,8 @@ app.post('/api/watch/join/:code', wrap(async (req, res) => {
 // The front's picture of what plays (its artwork, as its own screen shows it), for a device: never another picture.
 async function watchArt(d, req, res) {
   const t = watch.targetOf(d), s = (t && t.state) || {};
-  const m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(String((s.view === 'player' ? s.thumb : s.view === 'music' ? s.cover : '') || ''));
+  // (Never a multi-view's: its tile heard's picture would say which service that is. lib/watch.js viewOf says it has none.)
+  const m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(String((s.view === 'player' && s.sk !== 'multi' ? s.thumb : s.view === 'music' ? s.cover : '') || ''));
   if (!m) return res.status(404).end();
   const q = Object.fromEntries(new URLSearchParams(m[2]));
   const w = Math.min(1280, Math.max(40, Number(req.query.w) || 480)), h = Math.min(1280, Math.max(40, Number(req.query.h) || 270));
@@ -1028,14 +1029,24 @@ app.get('/api/car/mirror', wrap(async (req, res) => {
   // seconds at most, while this screen still follows that one and is still asking. lib/mirror.js soon.)
   let gone = false;
   res.once('close', () => { gone = true; });
+  // (A multi-view: its own stream, never the title's before it, from where it holds that second: viewRead.)
+  const hold = () => { const let_go = remote.holdStream(fid, () => { if (!res.writableEnded) res.end(); try { res.socket && res.socket.destroy(); } catch {} }); res.once('close', let_go); }; // (cut at once when it stops following, or is removed)
+  if (!audio && remote.stateOf(lead).sk === 'multi') return viewRead(lead, req, res, () => gone || !still(), hold);
   const at = audio ? await mirror.soon(lead, Number(req.query.t) || 0, { audio: true, item: str(req.query.item, 260) }, 6000, () => gone || !still())
     : mirror.find(lead, Number(req.query.t) || 0);
   if (gone) return;
   if (audio && !still()) return res.status(409).json({ error: 'Not following another screen', code: 'NOT_FOLLOWING' });
   if (!at) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
-  const let_go = remote.holdStream(fid, () => { if (!res.writableEnded) res.end(); try { res.socket && res.socket.destroy(); } catch {} }); // (cut at once when it stops following, or is removed)
-  res.once('close', let_go);
+  hold();
   mirror.serve(at, req, res);
+}));
+// A following screen's view of the multi-view its main screen plays (lib/multiview.js stateOf, as that screen has it): as
+// it changes (server-sent events), or once (?once=1, while those can't be had). Only while it follows that screen, is
+// allowed to, and the view is the same person's; cut the moment it stops following, or is removed (holdStream).
+app.get('/api/car/mirror/view', wrap(async (req, res) => {
+  const fid = myScreen(req), lead = remote.leadOf(fid), v = lead && remote.mayFollow(lead, fid) ? viewPlayed(lead) : null;
+  if (!v || v.uid !== String(req.who.uid)) return res.status(409).json({ error: 'Not following a multi-view', code: 'NOT_FOLLOWING' });
+  viewEvents(v, req, res, multiview.stateOf, (r) => { const let_go = remote.holdStream(fid, () => { if (!r.writableEnded) r.end(); }); r.once('close', let_go); });
 }));
 app.post('/api/car/follow', (req, res) => { const b = req.body || {}; remote.setOnItsOwn(myScreen(req), !b.on, b.on ? str(b.lead, 64) : ''); res.status(204).end(); });
 // The main screens this following screen may choose from (the picker: public/follow.js), and a recent still of what one
@@ -1123,6 +1134,7 @@ app.post('/api/car/front', express.json({ limit: '256kb' }), (req, res) => {
 });
 app.post('/api/car/followers/stop', (req, res) => { remote.stopFollowers(myScreen(req, { main: true }), str((req.body || {}).id, 64) || ''); res.status(204).end(); });
 remote.setSubsHooks({ inPicture: (sk) => sources.subsInPicture(sk) }); // (a report's title from a server a Plex friend shares: its subtitles are in the picture)
+remote.setMultiHooks({ hasTile: (car, slot) => { const v = viewPlayed(car); return !!v && !!v.tiles[slot]; } }); // (a command to hear a tile: one the view on that screen has)
 // (Its own limit: music reports its queue, up to 250 songs (public/phones.js carState), which passed 16 kB and was refused,
 // so nobody else heard the music was playing: a following screen, watch along and the phones saw nothing. 2026-12-09.)
 app.post('/api/car/state', express.json({ limit: '256kb' }), wrap(async (req, res) => {
@@ -1208,12 +1220,20 @@ app.get('/api/watch/mirror', wrap(async (req, res) => {
   }
   const t = watch.targetOf(d);
   if (!t || t.state.view !== 'player') return res.status(409).json({ error: 'Nothing is playing', code: 'NOT_PLAYING' });
+  if (t.state.sk === 'multi') { let gone = false; res.once('close', () => { gone = true; }); return viewRead(t.lead, req, res, () => gone, () => watch.track(d, res)); } // (a multi-view: viewRead)
   const at = mirror.find(t.lead, Number(req.query.t) || 0);
   if (!at) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
   watch.track(d, res);
   mirror.serve(at, req, res);
 }));
 app.get('/api/watch/art', wrap(async (req, res) => watchArt(req.watcher, req, res)));
+// A multi-view the main screen plays: its state as a device has it (lib/multiview.js guestStateOf: titles and times, no ids,
+// sources or pictures), as it changes or once (?once=1), as a following screen's (/api/car/mirror/view). Cut when it is removed.
+app.get('/api/watch/view', wrap(async (req, res) => {
+  const d = req.watcher, t = watch.targetOf(d), v = t && viewPlayed(t.lead);
+  if (!v || v.uid !== d.who.uid) return res.status(409).json({ error: 'Nothing is playing', code: 'NOT_PLAYING' });
+  viewEvents(v, req, res, multiview.guestStateOf, (r) => watch.track(d, r));
+}));
 // The subtitles of what the front plays, one of its own tracks; ?from=: the stretch the main screen asks for (watch.subsAsk).
 app.get('/api/watch/subs/:sub', wrap(async (req, res) => {
   const a = watch.subsAsk(req.watcher, req.params.sub, req.query.from, SUB_WINDOW);
@@ -2440,6 +2460,38 @@ app.post('/api/multi/:id/shape', wrap(async (req, res) => {
   multiview.setShape(v, { shape: b.shape === undefined ? undefined : str(b.shape, 10), large: b.large === undefined || b.large === null ? undefined : Number(b.large) });
   res.json(multiview.stateOf(v));
 }));
+// The tile heard, as the screen chose it (which has switched already: public/multiview.js hearSlot). Its following screens
+// and watch-along devices hear it from the view's state.
+app.post('/api/multi/:id/heard', wrap(async (req, res) => { const v = viewOf(req); multiview.setHeard(v, (req.body || {}).slot); res.json(multiview.stateOf(v)); }));
+// The view main screen `lead` plays now (what it reports names it): null when it plays none.
+function viewPlayed(lead) {
+  const v = multiview.forCar(lead), s = remote.stateOf(lead) || {};
+  return v && !v.ended && s.view === 'player' && s.sk === 'multi' && String(s.id) === v.id ? v : null;
+}
+// A follower's read of the view `lead` plays (a following screen's, a watch-along device's): from the splitter's copy of
+// the view's own stream, where it holds second ?t= (multiview.place), X-Start saying where, as its own screen reads it. It
+// never counts as reading the view (multiview.reading): the view ends with its screen, whoever follows it. `keep()`
+// registers the response to be cut when the follower goes (remote.holdStream, watch.track).
+async function viewRead(lead, req, res, gone, keep) {
+  const v = viewPlayed(lead);
+  if (!v) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
+  const where = await multiview.place(v, req.query.t === undefined || req.query.t === '' ? NaN : Number(req.query.t), gone);
+  if (gone()) { if (!res.headersSent) res.status(409).end(); return; }
+  if (!where) return res.status(409).json({ error: 'The main screen’s stream doesn’t hold that moment', code: 'NOT_HELD' });
+  res.set('X-Start', String(where.start));
+  keep();
+  mirror.serve(where.at, req, res);
+}
+// A follower's events of view `v`'s state (`view`: what it is told), or the state once (?once=1). `keep(res)`: as viewRead's.
+function viewEvents(v, req, res, view, keep) {
+  if (req.query.once === '1') return res.set('Cache-Control', 'no-store').json(view(v));
+  res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
+  res.flushHeaders();
+  res.write('retry: 3000\n\n');
+  keep(res);
+  const stop = multiview.watch(v, (st) => res.write(`event: state\ndata: ${JSON.stringify(st)}\n\n`), () => res.end(), view);
+  req.on('close', stop);
+}
 // The sheet's stream from second ?t= of it (lib/multiview.js place): the splitter's copy, which every reader of the view
 // shares (a reconnect reads on from where it was, the view carrying on meanwhile). Its X-Start is where it starts.
 app.get('/api/multi/:id/stream', wrap(async (req, res) => {

@@ -213,8 +213,8 @@ function lostPlayer(d) {
 const songOf = (list, i) => { const t = curTrack(); return t && (list || []).some(x => x && x.sk === t.sk && String(x.id) === String(t.id)) ? t.title : ((list || [])[i || 0] || {}).title || ''; };
 function handleCmd(c) {
   const p = player;
-  // A multi-view: play, pause and skips are the tile heard's (public/multiview.js).
-  if (current && current.sk === 'multi' && ['toggle', 'pause', 'resume', 'skip', 'seek'].includes(c.type) && multiCommand(c)) { showControls(); return; }
+  // A multi-view: play, pause and skips are the tile heard's; `hear` another tile (public/multiview.js).
+  if (current && current.sk === 'multi' && ['toggle', 'pause', 'resume', 'skip', 'seek', 'hear'].includes(c.type) && multiCommand(c)) { if (c.type !== 'hear') showControls(); return; }
   switch (c.type) {
     case 'play': {
       const hash = `#/play/${c.sk}/${enc(c.id)}`;

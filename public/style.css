@@ -2035,6 +2035,10 @@ body.following .toast { z-index: 61; } /* (its messages over it: level with it, 
 .follow.f-game .transport, .follow.f-game .f-seek-wrap, .follow.f-game .f-times, .follow.f-game [data-f="cc"] { display: none; }
 .follow.f-game.locked .f-lock { display: flex; }
 .follow.f-live .f-seek-wrap, .follow.f-live .f-dur { display: none; }
+/* A multi-view followed (public/mvmirror.js): its tiles' lines under the controls and the brightness, no subtitles. */
+.follow > .mv-layer { z-index: 2; }
+.follow.f-multi [data-f="cc"], .follow.f-multi .captions { display: none; }
+.follow.f-multi { user-select: none; -webkit-user-select: none; } /* (a mouse drag of a tile selects no text, as on the main screen) */
 .follow .f-menu { right: 36px; }
 .follow .f-menu.f-left { right: auto; left: 36px; }
 .follow-stats { position: absolute; left: 50%; transform: translateX(-50%); top: 16px; z-index: 7; padding: 6px 12px; border-radius: 10px; background: rgba(0,0,0,.6); font: 600 14px var(--font); font-variant-numeric: tabular-nums; white-space: pre-line; text-align: center; width: max-content; max-width: calc(100vw - 32px); }

@@ -171,16 +171,20 @@ now += 2000; remote._relink('owner');
 remote.setState(TESLA, { view: 'player', sk: 'plex', id: '4', title: 'Next' });
 ok(remote.leadOf(REAR) === TESLA, '…and follows what it plays next');
 
-// A multi-view on the main screen is that screen's own (2026-12-15 review: its sheet, its clock and the tile heard are wrong
-// anywhere else): to a following screen and a watch-along device it plays nothing; its phones are told the tile heard.
+// A multi-view on the main screen is followed as any video (2026-12-15): its following screens and watch-along devices are
+// told it (they show its tiles: public/mvmirror.js) and the picker sees it playing; its report is the tile heard's, as its
+// phones are told. Stopped, nothing of it is offered to keep watching on another screen (a view is its own screen's).
 {
-  const leads = rear.saw('lead').length;
   remote.setState(TESLA, { view: 'player', sk: 'multi', id: '0a1b2c3d4e5f', title: 'Test 1', time: 3, state: 'playing', live: false, duration: 120, hash: '#/multi/0a1b2c3d4e5f' });
   now += 2000; remote._relink('owner');
-  const f = rear.saw('follow').pop(), w = remote.watchTarget(TESLA, 'owner'), m = remote.mainsFor(REAR).find(x => x.id === TESLA);
-  ok(!remote.leadOf(REAR) && f.lead === null && f.why === 'stopped' && f.item && f.item.id === '4' && rear.saw('lead').slice(leads).every(l => l.view === 'browse' && !l.sk)
-    && w.state.view === 'browse' && !w.state.sk && remote.stateOf(TESLA).sk === 'multi' && remote.stateOf(TESLA).title === 'Test 1' && m && !m.playing && !m.title,
-    'a multi-view on the main screen: its following screen stops as for a stop (offered the film before it), is never told the view, and its watch-along devices and picker see nothing playing; its phones are told the tile heard');
+  const l = rear.saw('lead').pop(), w = remote.watchTarget(TESLA, 'owner'), m = remote.mainsFor(REAR).find(x => x.id === TESLA);
+  ok(remote.leadOf(REAR) === TESLA && l.sk === 'multi' && l.id === '0a1b2c3d4e5f' && l.title === 'Test 1' && w.state.sk === 'multi' && m && m.playing && m.title === 'Test 1',
+    'a multi-view on the main screen: its following screen follows it, told the view and the tile heard; its watch-along devices and the picker see it playing');
+  now += 10e3;
+  remote.setState(TESLA, { view: 'browse' });
+  now += 2000; remote._relink('owner');
+  const f = rear.saw('follow').pop();
+  ok(f.lead === null && f.why === 'stopped' && !f.item, '…its stop stops the following screen, with nothing offered to keep watching there');
   remote.setState(TESLA, { view: 'player', sk: 'plex', id: '4', title: 'Next' });
   ok(remote.leadOf(REAR) === TESLA, '…and it follows what plays after the view');
 }
@@ -246,7 +250,7 @@ ok(remote.leadOf(REAR) === TESLA, '…and follows what it plays next');
   const ch = remote.chooserScreen(REAR);
   ok(ch.lead === TESLA && ch.name === remote.nameOf(REAR) && ch.key === `s:${REAR}` && ch.kind === 'screen', `…at Choose: it picks for the main screen it follows, named as it is there (“${ch.name}”)`);
   ok(err(() => remote.chooserScreen(THEIRS)) === 'NO_FRONT', '…another person’s screen has no main screen of this one’s to pick for');
-  const yes = ['toggle', 'pause', 'resume', 'seek', 'skip', 'stop', 'mtoggle', 'mnext', 'mprev', 'mseek', 'mstop', 'play', 'music', 'next', 'chan', 'mjump', 'mshuffle', 'mrepeat'];
+  const yes = ['toggle', 'pause', 'resume', 'seek', 'skip', 'stop', 'hear', 'mtoggle', 'mnext', 'mprev', 'mseek', 'mstop', 'play', 'music', 'next', 'chan', 'mjump', 'mshuffle', 'mrepeat'];
   const no = ['sub', 'audio', 'quality', 'fav', 'kbtext', 'kbkey', 'nav', 'game', 'mlist', 'mqueue', 'queue', 'nonsense'];
   const named = (t) => (t === 'stop' ? { type: t, view: 'player', sk: 'plex', id: '6' } : { type: t }); // (Stop names what it stops: below)
   ok(yes.filter(t => t !== 'mstop').every(t => !err(() => remote.chooserMay(ch, named(t)))) && no.every(t => err(() => remote.chooserMay(ch, { type: t })) === 'REAR_LOCKED') && remote.CHOOSER_CMDS.slice().sort().join() === yes.slice().sort().join(),

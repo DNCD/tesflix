@@ -8,6 +8,8 @@
 // the controls); at Control play or pause, skip, seek and stop, for a film or music (a game stays the vehicle's); at
 // Choose also Browse: the phone remote's pages over the picture, to pick what plays for everyone (public/choose.js).
 // Its sound, for headphones: one button, off on every fresh page until the person taps it (stage 3).
+// A multi-view on the vehicle (`multi`): its tiles, as the vehicle has them, the tile heard heard (public/mvmirror.js), from
+// its state as a device is told it (tiles' titles and times only); at Control a tap on another tile hears it for everyone.
 // (follow.js itself is part of the vehicle's whole app, which this page doesn't load: its view is drawn here with the
 // same markup and classes.)
 import { FrameMeter, Player, aacPlayable, audioContext, filmShift, followPlace, movedOnFrom, setMasterVolume, soundCapable, soundLines, unlockAudio } from './player.js';
@@ -15,6 +17,7 @@ import { CaptionLayer, SubLoader } from './captions.js';
 import { $, esc, enc, clean, pretty, drawFsBtn, fsCan, fsToggle, onFsChange, queueRows, queueTo, LEVEL_NAME, closeLockCard, levelChip, lockCard, pulseChip, ringedInitial, skipTally } from './util.js';
 import { PAUSE_SVG, PLAY_SVG, fmt, pref, prefs, toast } from './core.js';
 import { closeBrowse, openBrowse } from './choose.js';
+import { openMirror } from './mvmirror.js';
 
 const get = (path) => fetch(path, { credentials: 'same-origin', cache: 'no-store' });
 const post = (path, body) => fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -158,6 +161,14 @@ async function cmd(body) {
   return false;
 }
 const skip = skipTally((d) => cmd({ type: 'skip', d: Math.max(-600, Math.min(600, d)) }));
+// A multi-view: a tap on a tile not heard, at Control, hears it for everyone (the vehicle does, and this device follows).
+function hearTap(e) {
+  const slot = mv.tileAt(e.clientX, e.clientY);
+  if (slot == null || slot === mv.p.heard || !may()) return false;
+  cmd({ type: 'hear', slot });
+  showControls();
+  return true;
+}
 
 let chosen = null;
 function setState(s) {
@@ -185,7 +196,7 @@ function setState(s) {
     backdrop('');
     render();
     if (!was || was.view !== 'player' || was.key !== st.key) { closePlayer(); blank(); subPick = undefined; subShown = null; subs.want(null); showControls(); }
-    if (!fp && (st.state === 'playing' || st.state === 'paused')) open(); else if (fp) loadSubs(); // (once its picture plays: the server has its stream then, as on a following screen)
+    if (!fp && (st.state === 'playing' || st.state === 'paused' || st.multi)) open(); else if (fp && !mv) loadSubs(); // (once its picture plays: the server has its stream then, as on a following screen)
     syncClock();
     return;
   }
@@ -227,15 +238,21 @@ function syncClock(force) {
 const frontAt = () => followPlace(st && st.sync, serverNow());
 
 // ---- The picture ---------------------------------------------------------------------------------
-let fp = null, retryTimer = null, hideTimer = null, subPick, subShown = null;
+let fp = null, mv = null, retryTimer = null, hideTimer = null, subPick, subShown = null; // (mv: a multi-view's mirror, whose player is fp)
 const captions = new CaptionLayer($('wv-captions')), subs = new SubLoader(captions);
-function closePlayer() { clearTimeout(retryTimer); if (fp) { fp.destroy(); fp = null; } meter.watch(null); }
+function closePlayer() { clearTimeout(retryTimer); if (mv) { mv.close(); mv = null; fp = null; } if (fp) { fp.destroy(); fp = null; } meter.watch(null); }
 function blank() { const c = $('wv-screen'); try { const x = c.getContext('2d', { alpha: false, desynchronized: true }); x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); } catch {} } // (the players' own settings: public/player.js)
 function open() {
   closePlayer();
   const at = frontAt();
   if (!at) return; // (once the vehicle says where it is)
-  const me = fp = new Player($('wv-screen'), (t) => `/api/watch/mirror?t=${Math.max(0, t).toFixed(3)}`, { silent: true, follow: frontAt, movedOn: movedOnFrom(st.key, () => (st && st.view === 'player' ? st.key : '')) });
+  const urlFor = (t) => `/api/watch/mirror?t=${Math.max(0, t).toFixed(3)}`, movedOn = movedOnFrom(st.key, () => (st && st.view === 'player' ? st.key : ''));
+  // A multi-view: its tiles from its sheet, laid out as the vehicle has them (its small ones clear of this page's buttons).
+  if (st.multi) {
+    mv = openMirror({ canvas: $('wv-screen'), box: $('wv'), urlFor, stateUrl: '/api/watch/view', follow: frontAt, movedOn, keepOf: () => [...$('wv').querySelectorAll('.p-close, .p-tools, .transport, .vbright, .wa-sound')] });
+    mv.onChange = () => { if (mv && st) render(); };
+  }
+  const me = fp = mv ? mv.p : new Player($('wv-screen'), urlFor, { silent: true, follow: frontAt, movedOn });
   // (Its sound is in this same stream, kept undecoded until the sound is on; on from an earlier title, this one starts with it.)
   if (soundOn) me.sound(true);
   me.addEventListener('info', () => { if (fp === me) drawSound(); });
@@ -246,7 +263,7 @@ function open() {
     if (e.detail.state === 'playing') showControls(); else if (e.detail.state === 'paused') showControls(true);
   });
   me.open(at.t);
-  loadSubs();
+  if (!mv) loadSubs();
 }
 
 // ---- Music on the vehicle --------------------------------------------------------------------------
@@ -291,9 +308,11 @@ const M_PLAY = '<svg width="34" height="34" viewBox="0 0 24 24" fill="currentCol
 const M_PAUSE = '<svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z"></path></svg>';
 
 function render() {
-  $('wv-title').textContent = st.title || '';
-  $('wv-sub').textContent = st.sub || '';
-  $('wv').classList.toggle('f-live', !!st.live);
+  const h = mv && mv.heardTile(); // (a multi-view: its tile heard, as this device has it already)
+  $('wv-title').textContent = (h ? h.title : st.title) || '';
+  $('wv-sub').textContent = h ? '' : st.sub || '';
+  $('wv').classList.toggle('f-multi', !!mv);
+  $('wv').classList.toggle('f-live', h ? !!h.live : !!st.live);
   const playing = st.state === 'playing';
   $('wv-play').innerHTML = playing ? PAUSE_SVG : PLAY_SVG;
   $('wv-play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
@@ -303,15 +322,17 @@ const SHOW_STATS = /[?&]stats=1(&|$)/.test(location.search) || !!prefs().details
 setInterval(() => {
   if ($('wv').hidden || !st) return;
   if (st.view === 'music') return tickMusic();
-  const t = fp ? fp.currentTime + filmShift(st) : 0, d = st.duration || 0; // (the film's time: the stream's, moved by the vehicle's seeks, player.js filmShift)
+  // (The film's time: the stream's, moved by the vehicle's seeks, player.js filmShift. A multi-view: the tile heard's own.)
+  const h = mv && mv.heardTile(), live = h ? !!h.live : !!st.live;
+  const t = h ? mv.heardTime() || 0 : fp && !mv ? fp.currentTime + filmShift(st) : 0, d = h ? h.duration || 0 : !mv && st.duration || 0;
   if (!seeking) {
-    $('wv-time').textContent = st.live ? 'Live' : fmt(t);
-    $('wv-dur').textContent = d && !st.live ? `−${fmt(Math.max(0, d - t))}` : '';
+    $('wv-time').textContent = live ? 'Live' : fmt(t);
+    $('wv-dur').textContent = d && !live ? `−${fmt(Math.max(0, d - t))}` : '';
     const pct = d ? Math.max(0, Math.min(100, t / d * 100)) : 0;
     $('wv-seek').value = String(Math.round(pct * 10)); $('wv-seek').style.setProperty('--pct', `${pct}%`);
   }
   $('wv-spinner').hidden = !(fp && fp.state === 'buffering');
-  subs.tick(fp ? t : -1);
+  subs.tick(fp && !mv ? t : -1);
   // Playback details: /watch?stats=1 (or this browser's own "details" setting). How far from the vehicle, how evenly the
   // pictures come (player.js FrameMeter): what to read off when the picture seems behind or uneven.
   const el = $('wv-stats'), on = SHOW_STATS && fp && fp.state === 'playing' && frontAt();
@@ -332,6 +353,7 @@ function hideControls() { $('wv-controls').classList.add('hide'); $('wv').classL
 { let mouseAt = 0; $('wv').addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || (!e.movementX && !e.movementY) || performance.now() - mouseAt < 250) return; mouseAt = performance.now(); showControls(); }); }
 $('wv').addEventListener('click', (e) => {
   const b = e.target.closest('[data-f]');
+  if (!b && mv && $('wv-menu').hidden && hearTap(e)) return;
   if (!b) { if (!$('wv-menu').hidden) return closeMenu(); return $('wv-controls').classList.contains('hide') ? showControls() : hideControls(); }
   e.stopPropagation();
   const f = b.dataset.f;
@@ -526,7 +548,7 @@ function closeMusicSound(cut) {
 
 // What a test can see: this device's place and the vehicle's, now, and its sound (as a following screen's followStats).
 // (`slider`: the sound button shows. The name is a following screen's, kept.)
-window.watchStats = () => { const p = fp || mp; return p && { music: !fp && !!mp, t: p.currentTime, state: p.state, front: fp ? frontAt() : musicAt(), drawn: p.stats.drawn, dropped: p.stats.dropped, anchors: p.stats.anchors || 0, moves: p.stats.moves || 0, jumps: p.stats.jumps || 0, rtt, subs: subShown, cues: captions.cues.length,
+window.watchStats = () => { const p = fp || mp; return p && { music: !fp && !!mp, multi: mv ? { heard: p.heard, tile: mv.heardTime(), title: (mv.heardTile() || {}).title, shown: p.shown.map(r => ({ ...r })), frozen: [...p.frozen.keys()], track: p.sTrack, slots: p.soundSlots.slice() } : null, t: p.currentTime, state: p.state, front: fp ? frontAt() : musicAt(), drawn: p.stats.drawn, dropped: p.stats.dropped, stalls: p.stats.stalls, ahead: p._ahead(), anchors: p.stats.anchors || 0, moves: p.stats.moves || 0, jumps: p.stats.jumps || 0, rtt, subs: subShown, cues: captions.cues.length,
   sound: p.hasAudio ? (p.volume ? 'on' : 'muted') : p.soundIn ? 'starting' : 'off', soundable: p.soundable, slider: !$('wv-sound').hidden, ctx: p.clock && p.clock.ctx ? p.clock.ctx.state : null, latency: p.clock && p.clock.latency, gaps: p.stats.gaps || 0 }; };
 
 // ---- Start -------------------------------------------------------------------------------------------

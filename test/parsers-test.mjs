@@ -133,6 +133,9 @@ lines
   check(cues.length === 2 && cues[0].start === 1 && cues[0].end === 2.5, 'vtt: cue times and settings ignored');
   check(cues[0].text.includes('\u0001i\u0002Hello') && !cues[0].text.includes('<c'), 'vtt: keeps italics, drops class tags');
   check(cues[1].start === 65.25 && cues[1].text === 'Two\nlines', 'vtt: minutes and multi-line cues');
+  // (YouTube writes character references into its cues: "expectancy&nbsp;" was drawn as written, 2026-12-15)
+  const ent = parseVtt('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nlife expectancy&nbsp;crashes &amp; Tom&#39;s &quot;x&quot; &#x2014; &amp;lt; &bogus; AT&T &#0;\n')[0].text;
+  check(ent === 'life expectancy crashes & Tom\'s "x" — &lt; &bogus; AT&T', 'vtt: character references become their characters, once; an unknown one and a bare & stay; a void one goes');
 }
 
 // Quality and live ffmpeg options

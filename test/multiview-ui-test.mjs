@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pack } from '../public/mvlayout.js';
-import { W, H, CORNER, FULL_SAY, KEEP, TAP_SLOP, anchorAt, arrange, cellOf, clampRect, clockOf, contain, dropOf, ease, epochAt, fracAt, hitTile, isTap, keepAnchor, keepClear, largeOf, lerpRect, makeAdding, mergeEpochs, normState, overBin, overlaps, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from '../public/mvview.js';
+import { W, H, CORNER, FULL_SAY, KEEP, TAP_SLOP, anchorAt, applyTiles, arrange, cellOf, clampRect, clockOf, contain, dropOf, ease, epochAt, fracAt, heldUntil, hitTile, isTap, keepAnchor, keepClear, largeOf, lerpRect, makeAdding, mergeEpochs, normState, overBin, overlaps, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from '../public/mvview.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -288,6 +288,41 @@ const of = (rects, slot) => rects.find(r => r.slot === slot);
   // The 2D context of the player's canvas is asked for once, by the player (its settings stick for good).
   const mine = ['multiplayer.js', 'multiview.js', 'mvadd.js', 'mvview.js', 'playback.js'].flatMap(f => (src(f).match(/\w+\.getContext\(/g) || []).map(x => `${f} ${x}`));
   check(!files.some(f => /\$\('screen'\)\.getContext/.test(src(f))) && mine.join() === 'multiplayer.js m.getContext(,playback.js mirror.getContext(', `the screen’s canvas: its 2D context is the player’s own; the multi-view draws only through it (others: ${mine.join(', ')}, the small player's copy)`);
+}
+
+// ---- A screen's record of the view's state (applyTiles: the view's own screen and a screen following it) ----------------
+{
+  const m = { st: null, who: new Map(), anchors: new Map(), gone: new Set(), hold: 0, shape: 'grid', large: null };
+  const tile = (slot, id, a) => ({ slot, sk: 'test', id, anchor: a });
+  const st = (tiles, extra = {}) => normState({ id: 'v1', s: 30, shape: 'side', large: 1, heard: 1, epochs: [], tiles, ...extra });
+  let shown = applyTiles(m, st([tile(0, '1', { s: 1, t: 1, playing: true }), tile(1, 'film-120', { s: 2, t: 30, playing: true })]));
+  check(shown.length === 2 && m.st.heard === 1 && m.shape === 'side' && m.large === 1 && m.anchors.get(1).length === 1, 'applyTiles: the tiles, the tile heard (normState keeps it), the shape and large tile, each tile’s anchor');
+  check(normState({ tiles: [] }).heard === null && normState({ tiles: [], heard: 'x' }).heard === null, '…a state that names no tile heard: none (the screen hears its lowest)');
+  m.gone.add(0);
+  shown = applyTiles(m, st([tile(0, '1', { s: 1, t: 1, playing: true }), tile(1, 'film-120', { s: 9, t: 60, playing: false })]));
+  check(shown.map(t => t.slot).join() === '1' && m.gone.has(0) && m.anchors.get(1).length === 2, '…a tile taken away here isn’t shown while the server still has it; anchors kept, newest last');
+  applyTiles(m, st([tile(1, 'film-120', { s: 9, t: 60, playing: false })]));
+  check(!m.gone.size, '…and is forgotten once the server has it gone too');
+  m.hold = 1;
+  applyTiles(m, st([tile(1, 'film-120', { s: 9, t: 60, playing: false })], { shape: 'grid', large: null }));
+  check(m.shape === 'side' && m.large === 1, '…a shape asked for here and not yet answered is held: the server’s isn’t taken meanwhile');
+  m.hold = 0;
+  applyTiles(m, st([tile(1, 'film-60', { s: 12, t: 0, playing: false })]));
+  check(m.anchors.get(1).length === 1 && m.anchors.get(1)[0].s === 12 && m.shape === 'side', '…another title in a slot: its own anchors from then on');
+}
+// ---- A follower holds still a tile its main screen changed, until the picture reaches the change (heldUntil) ----------
+{
+  const l = [{ s: 10, t: 100, playing: true }], S = 15;
+  check(heldUntil(l, { s: 20, t: 110, playing: false }, 'playing', 'paused', S) === 20, 'heldUntil: paused there, heard before the picture shows it: held until its second');
+  check(heldUntil(l, { s: 20, t: 110, playing: false }, 'playing', 'paused', 21) === null, '…the picture already past it: nothing to hold');
+  check(heldUntil(l, { s: 20, t: 110, playing: false }, 'playing', 'playing', S) === null, '…held where it ran dry (no press): shown as the picture has it');
+  check(heldUntil(l, { s: 20, t: 110, playing: false }, 'paused', 'paused', S) === null, '…paused already: not again');
+  const held = [...l, { s: 20, t: 110, playing: false }];
+  check(heldUntil(held, { s: 21, t: 60, playing: true }, 'playing', 'playing', S) === 21, '…moved in its film (not where the one before would have it): held until there');
+  check(heldUntil(held, { s: 21, t: 110.03, playing: true }, 'playing', 'playing', S) === null, '…going on from where it ran dry: not held');
+  check(heldUntil(l, { s: 20, t: 109.7, playing: true }, 'playing', 'playing', S) === null, '…a little behind where it would be (it ran short and caught up): not held');
+  check(heldUntil([{ s: 10, t: 10, playing: true }, { s: 20, t: 20, playing: false }], { s: 40, t: 40, playing: true }, 'paused', 'playing', S) === 40, '…a live channel taken back to live: held until there');
+  check(heldUntil([], { s: 20, t: 0, playing: false }, 'starting', 'paused', S) === null && heldUntil(l, { s: 10, t: 100, playing: true }, 'playing', 'playing', 5) === null, '…the first heard of a tile, and an anchor already kept: nothing held');
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

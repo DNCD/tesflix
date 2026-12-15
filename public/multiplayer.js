@@ -9,11 +9,22 @@
 // other three are lanes of their own here, each decoded and lined up on that same clock (a piece of stream second `ts`
 // plays at the clock's when(ts)), into a gain of its own. All four always play; hear() turns one up and the rest down, in
 // 30 ms, so a switch needs nothing from the server and nothing decoded again.
+//
+// Following another screen's view (`follow`: a following screen, a watch-along device; public/mvmirror.js), it is that
+// screen's tile heard that is heard, on the follow clock (player.js: trimmed a little fast or slow, moved with a 15 ms
+// fade, to keep to the main screen's place). Four lanes lined up on a clock that trims and moves would each have to be
+// trimmed and moved with it, so here the tile heard's track is the player's one sound, as a film's is, and the clock's
+// trims and moves are the ordinary ones. Each of the four tracks is kept as it arrives, its last few seconds (`kept`), so
+// hearing another tile needs nothing from the server either: silent, what is kept of its track is what the sound starts
+// from when it is turned on; with sound, a decoder of its own is fed from what is kept until it has decoded past the place
+// heard, then takes over there, the clock moved to that place with its fade (a cut, never a gap).
 import { Player, audioContext, audioOut, copySound, soundLead } from './player.js';
 import { W, H, cellOf, ease, epochAt, lerpRect } from './mvview.js';
 
 const FADE = 0.03;   // a switch of sound (s)
 const TURN = 16;     // pieces of sound handed to a lane's decoder each turn (as the player's own, a few at a time)
+const KEPT_S = 4;    // following: each track's sound kept this far behind the place heard (s)
+const SWAP_MS = 2000; // …another tile heard, its decoder given this long to get past the place heard before it takes over all the same
 // How a dragged tile looks: its size (k, about its middle) and how solid (a). Over the Remove target it shrinks; removed, it
 // falls away to nothing where it was let go.
 const LOOKS = { '': { k: 1, a: 1 }, hot: { k: 0.55, a: 0.75 }, gone: { k: 0.05, a: 0 } };
@@ -43,15 +54,20 @@ export class MultiPlayer extends Player {
     this.last = null; this.lastTs = 0; // a copy of the last frame drawn, and its time: drawn again between frames
     this.scale = 1;       // CSS px a sheet pixel (the heard tile's line is 3 CSS px)
     this.onTick = null;
+    this.kept = new Map(); // following: track id -> {list, end}, each track's sound as it arrives
+    this.cfgs = new Map(); // …track id -> its decoder's settings
+    this.sTrack = null;    // …the track heard
+    this.next = null;      // …another tile's track on its way in: {id, cfg, dec, ready, last, at}
     if (canvas) { canvas.width = W; canvas.height = H; this.ctx2d.fillStyle = '#000'; this.ctx2d.fillRect(0, 0, W, H); }
   }
 
   setTiles(tiles) { this.tiles = Array.isArray(tiles) ? tiles : []; this.dirty = true; }
 
   /** Hear tile `slot` (and no other). */
-  hear(slot) { this.heard = slot; this.dirty = true; this._gains(); }
+  hear(slot) { this.heard = slot; this.dirty = true; if (this.followFn) this._hearTrack(); this._gains(); }
   _level(k) { return k === this.heard && !(this.muted && this.muted.has(k)) ? 1 : 0; }
   _gains() {
+    if (this.followFn) return this._vol();
     const ctx = audioContext(), now = ctx.currentTime;
     this.soundSlots.forEach((id, k) => {
       const g = k === 0 ? (this.clock && this.clock.gain) : (this.lanes.get(id) || {}).gain;
@@ -60,16 +76,22 @@ export class MultiPlayer extends Player {
     });
   }
   // The volume is the heard sound's: it is set after the four are mixed (the clock's own gain is the first tile's switch).
-  setVolume(v) { this.volume = v; if (this.mix) this.mix.gain.value = v; }
+  // (Following: the one sound's, silent while the tile heard is held still.)
+  setVolume(v) { this.volume = v; if (this.followFn) this._vol(); else if (this.mix) this.mix.gain.value = v; }
+  _vol() { if (this.clock) this.clock.setVolume(this.muted.has(this.heard) ? 0 : this.volume); }
 
   // ---- The sound tracks ----
   _pickAudio(list) {
     this.soundSlots = list.filter(t => t.kind === 'audio' && t.supported).sort((a, b) => a.id - b.id).map(t => t.id);
-    return list.find(t => t.id === this.soundSlots[0]);
+    if (!this.followFn) return list.find(t => t.id === this.soundSlots[0]);
+    for (const t of list) if (t.kind === 'audio' && t.supported) this.cfgs.set(t.id, { codec: t.codec, sampleRate: t.sampleRate, numberOfChannels: t.channels, description: t.description });
+    return list.find(t => t.id === (this.soundSlots[this.heard] ?? this.soundSlots[0])); // (following: the tile heard's)
   }
   _startOf(start, headers) { const s = Number(headers.get('X-Start')); return headers.get('X-Start') !== null && Number.isFinite(s) ? s : start; } // (a view opened again long after: from where the server has it)
   async _configure(tracks, epoch) {
     await super._configure(tracks, epoch);
+    // (Following: every track's sound comes to _otherSample, which keeps each and passes on the one heard.)
+    if (this.followFn) { if (epoch === this.epoch) { this.sTrack = this.aTrack; this.aTrack = -1; this._vol(); } return; }
     if (epoch !== this.epoch || !this.hasAudio || !this.clock || !this.clock.gain) return;
     const ctx = audioContext();
     if (!this.mix) { this.mix = ctx.createGain(); this.mix.connect(audioOut()); }
@@ -92,7 +114,101 @@ export class MultiPlayer extends Player {
       this.lanes.set(id, lane);
     }
   }
-  _otherSample(s) { const l = this.lanes.get(s.trackId); if (l && l.dec) l.q.push(s); }
+  _otherSample(s) {
+    if (this.followFn) return this._followSample(s);
+    const l = this.lanes.get(s.trackId); if (l && l.dec) l.q.push(s);
+  }
+
+  // ---- Following: the tile heard's track is the one sound ----
+  // A piece of any track: kept; the one heard's goes on as the player's own sound goes (player.js _load).
+  _followSample(s) {
+    if (s.kind !== 'audio') return;
+    let k = this.kept.get(s.trackId);
+    if (!k) this.kept.set(s.trackId, k = { list: [], end: -Infinity });
+    if (!(s.time > k.end)) return; // (a stream asked for again sends some twice)
+    k.end = s.time; k.list.push(s);
+    if (k.list.length % 64 === 0) { const from = this._place() - KEPT_S; let n = 0; while (n < k.list.length && k.list[n].time + k.list[n].duration < from) n++; if (n) k.list.splice(0, n); }
+    if (s.trackId !== this.sTrack) return;
+    if (this.akq) this._keepSound(s);
+    else if (this.adec) { this.lastA = Math.max(this.lastA, s.time + s.duration); this.aq.push(s); }
+  }
+  _place() { return this.clock && this.clock.started ? this.clock.now() : this.target || 0; }
+  // What is kept of track `id` from second `from` on.
+  _keptFrom(id, from) { const k = this.kept.get(id); return k ? k.list.filter(s => s.time + s.duration >= from) : []; }
+  _keptEnd(id) { const k = this.kept.get(id), l = k && k.list[k.list.length - 1]; return l ? l.time + l.duration : -Infinity; }
+  // A decoder of `cfg`, its pieces to `take` (null where this browser has none).
+  _decoder(cfg, take) {
+    const epoch = this.epoch;
+    let d = null;
+    try {
+      d = new AudioDecoder({ output: (x) => { if (epoch === this.epoch) take(x, d); else x.close(); },
+        error: () => { if (epoch !== this.epoch) return; if (d === this.adec) this._fail(Object.assign(new Error('The video stopped. Try again.'), { fatal: false })); else if (this.next && this.next.dec === d) this.next = null; } });
+      d.configure(cfg);
+    } catch { return null; }
+    return d;
+  }
+  // The tile heard changed: its track becomes the one heard.
+  _hearTrack() {
+    const id = this.soundSlots[this.heard] ?? this.soundSlots[0], cfg = this.cfgs.get(id);
+    if (this.sTrack == null || id == null || !cfg) return; // (not set up yet: _pickAudio takes the tile heard)
+    if (this.next) { const n = this.next; this.next = null; if (n.dec.state !== 'closed') { try { n.dec.close(); } catch {} } }
+    if (id === this.sTrack) return;
+    if (!this.adec) {
+      // Silent: what is kept of it is what the sound starts from when it is turned on (player.js sound).
+      this.sTrack = id;
+      if (this.aKeep) this.aKeep = { ...this.aKeep, cfg };
+      if (this.akq) { this.akq = this._keptFrom(id, this._place() - 2); this.akqi = 0; this.akqEnd = this.akq.length ? this.akq[this.akq.length - 1].time : -Infinity; }
+      return;
+    }
+    if (this.soundIn || !this.clock || !this.clock.reanchor || !this.clock.started) {
+      // Its sound on its way in, or nothing heard yet (nothing lined up): the new track's decoder in the old one's place.
+      if (this.adec.state !== 'closed') { try { this.adec.close(); } catch {} }
+      this.sTrack = id; this.acfg = cfg; this.pendingAudio = [];
+      if (this.akq) { this.akq = this._keptFrom(id, this._place() - 0.2); this.akqi = 0; this.aq = []; } else { this.aq = this._keptFrom(id, this._place() - 0.2); }
+      this.aqi = 0;
+      this.adec = this._decoder(cfg, (d) => this._takeAudio(d));
+      return;
+    }
+    // Heard, on the follow clock: its own decoder first, from just before the place heard.
+    const n = { id, cfg, ready: [], last: this.currentTime - 0.1, at: performance.now(), dec: null };
+    n.dec = this._decoder(cfg, (d, dec) => { if (this.next === n) this._nextTake(d); else if (this.adec === dec) this._takeAudio(d); else d.close(); });
+    if (n.dec) this.next = n;
+  }
+  _nextTake(d) {
+    try {
+      const ts = d.timestamp / 1e6, dur = d.numberOfFrames / d.sampleRate;
+      if (ts + dur < this.target + 0.001) return;
+      const buf = audioContext().createBuffer(d.numberOfChannels, d.numberOfFrames, d.sampleRate);
+      copySound(d, buf);
+      this.next.ready.push({ ts, buf });
+    } finally { d.close(); }
+  }
+  // Each turn: the new track decoded a little more; once past the place heard (or given long enough), it takes over there.
+  _nextTurn() {
+    const n = this.next, d = n.dec, c = this.clock;
+    if (d.state !== 'configured' || !c || !c.reanchor) { this.next = null; return; }
+    const list = (this.kept.get(n.id) || { list: [] }).list;
+    for (let i = 0, k = 0; i < list.length && k < TURN && d.decodeQueueSize < 2 * TURN; i++) {
+      const s = list[i];
+      if (s.time <= n.last) continue;
+      d.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(s.time * 1e6), duration: Math.round(s.duration * 1e6), data: s.data }));
+      n.last = s.time; k++;
+    }
+    const media = c.now(), r = n.ready, end = r.length ? r[r.length - 1].ts + r[r.length - 1].buf.duration : -Infinity;
+    if (!(end > media + 0.3 && r[0].ts <= media + 0.05) && performance.now() - n.at < SWAP_MS) return;
+    // It takes over: what it decoded from the place heard on, the rest of what is kept after it, the clock moved there.
+    this.next = null;
+    if (this.adec && this.adec.state !== 'closed') { try { this.adec.close(); } catch {} }
+    this.adec = d; this.acfg = n.cfg; this.sTrack = n.id;
+    this.pendingAudio = r.filter(x => x.ts + x.buf.duration > media);
+    this.aq = list.filter(s => s.time > n.last); this.aqi = 0;
+    this.aback = [];
+    this.lastA = this._keptEnd(n.id);
+    c.reanchor(media);
+    this._vol();
+    this.fd = null; this.fAnchor = performance.now();
+  }
+  _soundSwap() { const was = this.clock; super._soundSwap(); if (this.followFn && this.clock !== was) this._vol(); }
   _laneTake(lane, d, epoch) {
     try {
       if (epoch !== this.epoch) return;
@@ -131,9 +247,12 @@ export class MultiPlayer extends Player {
       }
     }
   }
-  // A new stream (a reconnect, a close): the lanes go with the player's own sound, and are made again with it.
+  // A new stream (a reconnect, a close): the lanes go with the player's own sound, and are made again with it. (Following:
+  // what was kept of each track, and a track on its way in.)
   _teardown() {
     super._teardown();
+    if (this.kept) this.kept.clear();
+    if (this.next) { const d = this.next.dec; this.next = null; if (d.state !== 'closed') { try { d.close(); } catch {} } }
     for (const l of (this.lanes || new Map()).values()) {
       for (const s of l.sources) { try { s.stop(); } catch {} }
       if (l.dec && l.dec.state !== 'closed') { try { l.dec.close(); } catch {} }
@@ -290,6 +409,7 @@ export class MultiPlayer extends Player {
   muteSlot(slot, on) { if (on) this.muted.add(slot); else this.muted.delete(slot); this._gains(); }
   _tick() {
     this.drew = false;
+    if (this.next && !this.destroyed) this._nextTurn();
     super._tick();
     if (this.destroyed) return;
     if (this.lanes.size) this._laneTurn();

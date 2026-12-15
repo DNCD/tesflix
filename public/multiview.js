@@ -19,7 +19,7 @@ import { carId, publishState } from './phones.js';
 import { closePlayer, current, hideControls, openPlayer, player, showControls } from './playback.js';
 import { unlockAudio } from './player.js';
 import { leavePlayer } from './app.js';
-import { AIR, CORNER, EASE_MS, KEEP, W, H, arrange, clockOf, contain, dropOf, fracAt, hitTile, isTap, keepAnchor, largeOf, mergeEpochs, normState, overBin, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from './mvview.js';
+import { AIR, CORNER, EASE_MS, KEEP, W, H, applyTiles, arrange, clockOf, contain, dropOf, fracAt, hitTile, isTap, largeOf, mergeEpochs, normState, overBin, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from './mvview.js';
 import { addingSaw, startAdding } from './mvadd.js';
 import { isOne } from './takeover.js';
 import { scoresSync, toggleScores } from './scores.js';
@@ -79,6 +79,7 @@ export async function startMulti(p, id) {
     sel: null, anchors: new Map(), who: new Map(), gone: new Set(), hold: 0, frozen: new Map(), es: null, poll: null, heardAt: 0, oneLeft: false,
     undo: null, scrub: null, aim: null, timeAt: 0 }; // (undo: the tile just removed, {tile, title, heard, removed}; scrub: a time bar held; aim: where a time bar sent a tile)
   p.onTick = tick;
+  if (st.tiles.some(t => t.slot === st.heard)) p.hear(st.heard); // (the tile heard before: a reload hears it still. Only now: after, this screen's choice is the view's)
   apply(st, true);
   feed(id);
   // (A view opened again a while after it began, a reload say: from a moment ago, not from its beginning.)
@@ -129,14 +130,7 @@ const slotsNow = () => tilesNow().map(t => t.slot);
 const largeNow = () => largeOf(V.shape, V.large, slotsNow());
 function apply(st, first = false) {
   if (!V || !st || (st.id && st.id !== V.id)) return;
-  V.st = st;
-  for (const t of st.tiles) {
-    const who = `${t.sk}/${t.id}`;
-    if (V.who.get(t.slot) !== who) { V.who.set(t.slot, who); V.anchors.delete(t.slot); } // (another title in that place now: its own anchors)
-    if (t.anchor) V.anchors.set(t.slot, keepAnchor(V.anchors.get(t.slot), t.anchor));
-  }
-  for (const s of [...V.gone]) if (!st.tiles.some(t => t.slot === s)) V.gone.delete(s);
-  if (!V.hold) { V.shape = st.shape; V.large = st.large; }
+  applyTiles(V, st); // (its anchors, the tiles taken away here, the shape: mvview.js)
   const p = V.p;
   p.setEpochs(mergeEpochs(p.epochs, st.epochs));
   p.setTiles(tilesNow());
@@ -184,10 +178,13 @@ function layout(ms = EASE_MS, force = false) {
 }
 
 // ---- Sound, and holding a tile still --------------------------------------------------------------------------------
+// The tile heard: at once here, and told to the server (not waited for: its following screens and watch-along devices hear
+// it from the view's state). The server's own choice (the one heard taken away: the lowest left) is this screen's already.
 function hearSlot(slot, show = true) {
   if (!V || slot == null) return;
   V.p.hear(slot);
   V.sel = slot;
+  if (V.st && V.st.heard !== slot) { V.st.heard = slot; call(`${enc(V.id)}/heard`, 'POST', { slot }).catch(() => {}); }
   titles();
   renderLayer();
   if (show) showControls();
@@ -612,10 +609,12 @@ export function multiNow() {
   return { title: t.title, live: !!t.live, state: t.status === 'error' ? 'error' : t.status === 'ended' ? 'ended' : t.status === 'starting' ? 'buffering' : playing ? 'playing' : 'paused',
     time: Math.round((timeOf(t.slot) || 0) * 10) / 10, duration: t.duration || 0, thumb: t.art || null };
 }
-/** A phone's or the steering wheel's command, while a view plays: true when it was one for the tile heard. */
+/** A phone's or the steering wheel's command, while a view plays: true when it was one for the tile heard. And `hear`: a
+ *  follower at Control (or a phone) hears another tile, for everyone, as a tap here would (its controls not shown). */
 export function multiCommand(c) {
   const t = heardTile();
   if (!t || !c) return false;
+  if (c.type === 'hear') { if (tileOf(c.slot) && c.slot !== t.slot) hearSlot(c.slot, false); return true; }
   const playing = playingOf(t);
   if (c.type === 'toggle') { playPause(t.slot); return true; }
   if (c.type === 'pause') { if (playing) playPause(t.slot); return true; }

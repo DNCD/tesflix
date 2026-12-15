@@ -140,6 +140,21 @@ export function tileTime(list, S) {
   return Math.max(0, a.playing ? a.t + Math.max(0, S - a.s) : a.t);
 }
 
+/** On a screen following the view (public/mvmirror.js): a new anchor `a` of a tile that says its own screen changed it
+ *  (paused it, moved it in its film, took it back to live), heard of at sheet second `S` before the picture shows it. Its
+ *  own screen held it still and silent from the press until its picture reached the change (public/multiview.js freeze);
+ *  the follower does the same from now: answers the sheet second to hold it until (a.s), else null. An anchor is given
+ *  where the sheet is being made (lib/multiview/feed.js: the tick a picture went into the sheet), which every screen shows
+ *  a little later, so one ahead of `S` is one not yet shown. Not every new anchor is a press: one that goes on from where
+ *  the last would have it (a tile that ran dry and came back, its first picture) is shown as the picture has it. `list`:
+ *  the anchors kept before it; `was`, `now`: its status before and now. */
+export function heldUntil(list, a, was, now, S) {
+  if (!a || !Number.isFinite(a.s) || !Number.isFinite(a.t) || !(a.s > S) || !Array.isArray(list) || !list.length || list.some(x => x.s === a.s)) return null;
+  if (!a.playing) return now === 'paused' && was !== 'paused' ? a.s : null; // (paused; not one held where it ran dry)
+  const b = anchorAt(list, a.s), at = b.playing ? b.t + (a.s - b.s) : b.t;
+  return Math.abs(a.t - at) > 1 ? a.s : null; // (moved: not where the one before would have it now)
+}
+
 /** The sheet's place on a box of `bw`×`bh` (the canvas is drawn object-fit: contain): its scale and offset. */
 export function contain(bw, bh, w = W, h = H) {
   const k = Math.min(bw / w, bh / h) || 1;
@@ -200,7 +215,26 @@ export function normState(st) {
   const epochs = Array.isArray(st.epochs) && st.epochs.length ? st.epochs.filter(e => e && Array.isArray(e.cells)).map(e => ({ s: Number(e.s) || 0, shape: e.shape || 'grid', large: e.large ?? null, cells: e.cells }))
     : [{ s: 0, shape: st.shape || 'grid', large: st.large ?? null, cells: Array.isArray(st.cells) ? st.cells : [] }];
   const tiles = (Array.isArray(st.tiles) ? st.tiles : []).filter(t => t && Number.isInteger(t.slot)).map(t => ({ ...t, sk: t.sk || '', id: t.id != null ? String(t.id) : '', title: t.title || '', art: t.art || '', live: !!t.live, duration: Number(t.duration) || 0, status: t.status || 'starting', message: t.message || '' }));
-  return { id: st.id, s, shape: SHAPES.includes(st.shape) ? st.shape : 'grid', large: Number.isInteger(st.large) ? st.large : null, sheet, epochs, tiles: st.ended ? [] : tiles, ended: !!st.ended };
+  return { id: st.id, s, shape: SHAPES.includes(st.shape) ? st.shape : 'grid', large: Number.isInteger(st.large) ? st.large : null, sheet, epochs, tiles: st.ended ? [] : tiles, ended: !!st.ended,
+    heard: Number.isInteger(st.heard) ? st.heard : null };
+}
+/** A view's state `st` (normState) taken into `m`, a screen's own record of it: {st, who: Map slot -> its title's key,
+ *  anchors: Map slot -> list (keepAnchor), gone: Set of slots taken away here and not yet by the server, hold: a change of
+ *  shape asked for and not yet answered, shape, large}. Each tile's anchors are kept (another title in its slot: its own
+ *  from then on); a slot taken away here is forgotten once the server has it gone too; the shape and large tile are the
+ *  server's unless one is held. Answers the tiles shown: the state's, less those taken away here. (The view's own screen,
+ *  public/multiview.js, and a screen following it, public/mvmirror.js; a watch-along device is told no source or id, so
+ *  its tiles' anchors run on in a slot whatever plays there: a newer anchor is in force from its second all the same.) */
+export function applyTiles(m, st) {
+  m.st = st;
+  for (const t of st.tiles) {
+    const who = `${t.sk}/${t.id}`;
+    if (m.who.get(t.slot) !== who) { m.who.set(t.slot, who); m.anchors.delete(t.slot); } // (another title in that place now: its own anchors)
+    if (t.anchor) m.anchors.set(t.slot, keepAnchor(m.anchors.get(t.slot), t.anchor));
+  }
+  for (const s of [...m.gone]) if (!st.tiles.some(t => t.slot === s)) m.gone.delete(s);
+  if (!m.hold) { m.shape = st.shape; m.large = st.large; }
+  return st.tiles.filter(t => !m.gone.has(t.slot));
 }
 /** Can tile `t` be paused? Not a live channel of a service whose own player only plays it at live (YouTube TV's, Prime
  *  Video's live channels and events: lib/multiview/services.js canPause). */

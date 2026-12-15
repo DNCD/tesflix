@@ -687,7 +687,7 @@ const out = { allowed: [], refused: [], public: [], bad: [] };
 for (const [m, p] of routes) {
   const url = sample(p), key = `${m} ${p}`;
   if (key === 'POST /api/watch/leave') { out.allowed.push(key); continue; } // (asked at the end: it removes the device)
-  if (/^\/api\/watch\/(events|mirror)$/.test(p) || p === '/api/car/events') { // (streams: the answer's status is all that is looked at)
+  if (/^\/api\/watch\/(events|mirror|view)$/.test(p) || p === '/api/car/events') { // (streams: the answer's status is all that is looked at)
     const ac = new AbortController(); const st = (await dev.req(m, url, null, { raw: true, signal: ac.signal }).catch(() => ({ status: 0 }))).status; ac.abort();
     (watch.allowed(m, url) ? (st < 400 || st === 409 ? out.allowed : out.bad) : st === 401 || st === 403 ? out.refused : out.bad).push(`${key} ${st}`);
     continue;
@@ -703,7 +703,7 @@ for (const [m, p] of routes) {
 }
 pairing.resetMisses();
 ok(out.bad.length === 0, `${routes.length} routes: ${out.allowed.length} on the device’s allow-list, ${out.refused.length} refused, ${out.public.length} public (the same with no cookie)${out.bad.length ? `; NOT: ${out.bad.join('; ')}` : ''}`);
-ok(out.allowed.length === 8 && out.allowed.every(x => / \/api\/watch\//.test(x)), `…the allow-list: ${out.allowed.join(', ')}`);
+ok(out.allowed.length === 9 && out.allowed.every(x => / \/api\/watch\//.test(x)), `…the allow-list: ${out.allowed.join(', ')}`);
 ok(out.allowed.some(x => x.startsWith('POST /api/watch/cmd 403')), '…its command route among them, refused at Watch');
 ok(out.refused.some(x => x.startsWith('POST /api/car/watchers/level')) && out.refused.some(x => x.startsWith('POST /api/car/watch-code')), '…setting a level, and making a code, refused to it');
 ok(routes.length > 250, `…the walk found the whole router (${routes.length} routes)`);

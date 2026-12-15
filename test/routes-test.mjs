@@ -101,8 +101,8 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
 // method and a whole path; test/watch-test.mjs walks every route with only that cookie.
 {
   const watch = await import('../lib/watch.js');
-  const yes = ['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/subs/3', 'POST /api/watch/leave', 'POST /api/watch/cmd'];
-  const no = ['GET /api/watch/cmd', 'POST /api/watch/cmd/x', 'POST /api/watch/cmdx', 'POST /api/watch/level', 'POST /api/car/watchers/level', 'POST /api/car/front', 'POST /api/remote/cmd', 'POST /api/watch/session', 'GET /api/watch/leave', 'PUT /api/watch/cmd'];
+  const yes = ['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/view', 'GET /api/watch/subs/3', 'POST /api/watch/leave', 'POST /api/watch/cmd'];
+  const no = ['GET /api/watch/cmd', 'POST /api/watch/view', 'GET /api/watch/view/x', 'POST /api/watch/cmd/x', 'POST /api/watch/cmdx', 'POST /api/watch/level', 'POST /api/car/watchers/level', 'POST /api/car/front', 'POST /api/remote/cmd', 'POST /api/watch/session', 'GET /api/watch/leave', 'PUT /api/watch/cmd'];
   ok(yes.every(k => watch.allowed(...k.split(' '))) && !no.some(k => watch.allowed(...k.split(' '))), `a watch-along cookie: these ${yes.length} routes and no others (${no.length} near ones refused)`);
   ok(order.includes('POST /api/watch/cmd') && order.includes('POST /api/car/watchers/level'), '…its command route and the vehicle’s level route are routes of the router');
   // "Which one is that?" and renaming a follower (2026-12-09): the main screen's alone, on no other list.
@@ -121,7 +121,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   // The ones left account-wide by that review, bound since (2026-12-10): the screen's report, a following screen's stream, following,
   // asking, the picker's list and stills name this sign-in's own screen (myScreen, or reportingScreen for the report); a one-player
   // claim, a screen not another sign-in's (boundTo). The two lists filter by the id named and claim nothing. test/watch-test.mjs tries each.
-  const bound = { 'POST /api/car/state': /\breportingScreen\(/, 'GET /api/car/mirror': /\bmyScreen\(/, 'POST /api/car/follow': /\bmyScreen\(/, 'GET /api/car/mains': /\bmyScreen\(/, 'GET /api/car/still': /\bmyScreen\(/, 'POST /api/car/follow-ask': /\bmyScreen\(/, 'POST /api/car/take': /\bboundTo\(/ };
+  const bound = { 'POST /api/car/state': /\breportingScreen\(/, 'GET /api/car/mirror': /\bmyScreen\(/, 'GET /api/car/mirror/view': /\bmyScreen\(/, 'POST /api/car/follow': /\bmyScreen\(/, 'GET /api/car/mains': /\bmyScreen\(/, 'GET /api/car/still': /\bmyScreen\(/, 'POST /api/car/follow-ask': /\bmyScreen\(/, 'POST /api/car/take': /\bboundTo\(/ };
   const unbound = Object.entries(bound).filter(([k, rx]) => { const h = handler(k); return !h || !rx.test(h) || (k !== 'POST /api/car/take' && /\bcarOf\(/.test(h)); }).map(([k]) => k);
   const claims = ['GET /api/car/remotes', 'GET /api/car/watchers'].filter(k => /\bcarOf\(/.test(handler(k)));
   const carOfLeft = (source.match(/(?<!function )\bcarOf\(req\)/g) || []).length; // (/api/car/events, and /api/car/take once boundTo has passed)
@@ -144,7 +144,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
 {
   const multiview = await import('../lib/multiview.js');
   const ROUTES = ['POST /api/multi', 'GET /api/multi/:id', 'DELETE /api/multi/:id', 'GET /api/multi/:id/stream', 'GET /api/multi/:id/events', 'POST /api/multi/:id/tiles',
-    'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape'];
+    'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape', 'POST /api/multi/:id/heard'];
   const notHere = app.router.stack.findLastIndex(l => !l.route && l.handle && /isn’t here any more/.test(l.handle.toString()));
   const idx = (k) => app.router.stack.findIndex(l => l.route && [].concat(l.route.path).includes(k.split(' ')[1]) && l.route.methods[k.split(' ')[0].toLowerCase()]);
   ok(notHere > 0 && ROUTES.every(k => idx(k) > 0 && idx(k) < notHere), `the ${ROUTES.length} multi-view routes are the router's, ahead of its “not here”`);
@@ -208,14 +208,14 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     if (!layer.route && layer.handle && /\bwhoFor\(/.test(layer.handle.toString())) gate = true;
     if (gate && layer.route) for (const p of [].concat(layer.route.path)) for (const m of Object.keys(layer.route.methods)) if (m !== '_all') gated.add(`${m.toUpperCase()} ${p}`);
   }
-  const car = ['GET events', 'GET clock', 'GET mirror', 'GET mains', 'GET still', 'GET followers', 'GET remotes', 'GET watchers', 'POST follow', 'POST follow-ask', 'POST follow-answer', 'POST followers/level', 'POST followers/remove', 'POST followers/point',
+  const car = ['GET events', 'GET clock', 'GET mirror', 'GET mirror/view', 'GET mains', 'GET still', 'GET followers', 'GET remotes', 'GET watchers', 'POST follow', 'POST follow-ask', 'POST follow-answer', 'POST followers/level', 'POST followers/remove', 'POST followers/point',
     'POST followers/name', 'POST followers/stop', 'POST name', 'POST rear-signin', 'POST front', 'POST state', 'POST remote-code', 'POST remotes/disconnect', 'POST remotes/remove', 'POST remotes/level', 'POST queue', 'POST queue/next', 'POST watch-code',
     'POST watchers/remove', 'POST watchers/level', 'POST watchers/point', 'POST watchers/name', 'POST take'].map(k => k.replace(' ', ' /api/car/'));
   const svc = (base, gets, posts) => [...gets.map(a => `GET ${base}/${a}`), ...posts.map(a => `POST ${base}/${a}`)];
   const YES = new Set([
     'GET /api/session', 'POST /api/news/seen', 'POST /api/tips/seen', 'POST /api/pins', 'POST /api/accounts/name', 'POST /api/vehicle', 'POST /api/client-error', 'POST /api/phone-keep', 'POST /api/card-art', 'GET /api/speed', 'POST /api/health', 'GET /api/avatar',
     'GET /api/profiles', 'POST /api/profiles/ask', 'POST /api/profiles/switch', 'POST /api/pair', 'GET /api/pair/:code/status', ...car,
-    ...svc('/api/remote', ['session', 'events'], ['queue', 'name', 'cmd']), ...svc('/api/watch', ['session', 'events', 'clock', 'mirror', 'art', 'subs/:sub'], ['cmd', 'leave']),
+    ...svc('/api/remote', ['session', 'events'], ['queue', 'name', 'cmd']), ...svc('/api/watch', ['session', 'events', 'clock', 'mirror', 'art', 'view', 'subs/:sub'], ['cmd', 'leave']),
     'GET /api/sources', 'POST /api/sources/:sk', 'GET /api/sources/:sk/libraries', 'POST /api/sources/:sk/libraries', 'POST /api/sources/:sk/streams/remove', 'POST /api/sources/:sk/refresh', 'POST /api/sources/:sk/remove', // (their own Live TV's: eight hex digits)
     'GET /api/stream/:sk/:id', 'GET /api/src/netflix/home', 'GET /api/src/prime/home', 'GET /api/src/prime/search', 'GET /api/src/appletv/home', 'GET /api/src/appletv/search', 'GET /api/src/netflix/item/:id', 'GET /api/src/netflix/next/:id', 'POST /api/src/netflix/progress',
     'GET /api/src/ytv/item/:id', 'GET /api/src/ytv/next/:id', 'POST /api/src/ytv/progress', 'GET /api/src/prime/item/:id', 'GET /api/src/prime/next/:id', 'GET /api/src/appletv/next/:id', 'GET /api/src/appletv/item/:id',
@@ -235,7 +235,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     ...svc('/api/twitch', ['status', 'signin', 'top', 'categories', 'category/:name', 'search', 'following', 'channel/:login'], ['enable', 'signin', 'signout', 'follow']),
     'GET /api/games/art', 'POST /api/ps/pair', 'GET /api/ps/psn', 'GET /api/ps/psn/:id/status', 'POST /api/ps/signout',
     'POST /api/multi', 'GET /api/multi/:id', 'DELETE /api/multi/:id', 'GET /api/multi/:id/stream', 'GET /api/multi/:id/events', // (a multi-view of their own, on their own screen)
-    'POST /api/multi/:id/tiles', 'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape',
+    'POST /api/multi/:id/tiles', 'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape', 'POST /api/multi/:id/heard',
   ]);
   // A route of several actions (`:act`): the actions a friend has, and near ones refused. (Each action's own route, where it has
   // one, is listed above.)
@@ -272,7 +272,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   ok(!nearWrong.length, `friends: ${near.length} near ones refused (a method a route doesn't have, a longer path, another source's settings, case)${nearWrong.length ? ` (ALLOWED: ${nearWrong.join(', ')})` : ''}`);
   // A friend's phone, watch-along device and chooser reach no more than a friend does (each list sits inside this one).
   const inside = (list) => list.filter(r => !friendAllowed(...fill(r)));
-  const out = [...inside(remote.PHONE), ...inside(remote.CHOOSER), ...inside(['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/subs/:sub', 'POST /api/watch/cmd', 'POST /api/watch/leave'].filter(k => watch.allowed(...fill(k))))];
+  const out = [...inside(remote.PHONE), ...inside(remote.CHOOSER), ...inside(['GET /api/watch/session', 'GET /api/watch/events', 'GET /api/watch/clock', 'GET /api/watch/mirror', 'GET /api/watch/art', 'GET /api/watch/view', 'GET /api/watch/subs/:sub', 'POST /api/watch/cmd', 'POST /api/watch/leave'].filter(k => watch.allowed(...fill(k))))];
   ok(!out.length, `friends: a friend's phone (${remote.PHONE.length}), a chooser (${remote.CHOOSER.length}) and a watch-along device reach only what a friend may${out.length ? ` (NOT A FRIEND'S: ${out.join(', ')})` : ''}`);
 }
 
