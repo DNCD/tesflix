@@ -16,6 +16,7 @@ import { stopMusic } from './music.js';
 import { mayPlay, maySignIn } from './takeover.js';
 import { askWhere } from './follow.js';
 import { formHtml, formParts, newDevice, ownForm, renewQr, signinUrl } from './signin-form.js';
+import { takeTile } from './mvadd.js';
 
 let view = null, timer = null, watching = false, armed = true, asked = 0;
 export function closeNetflix() { clearTimeout(timer); stopHome(); if (view) { view.close(); view = null; } }
@@ -235,6 +236,7 @@ function watchLoop(again) {
 // asked "Play where?" first (public/follow.js); `justHere`: answered already.
 export const playNetflix = (id, justHere = false) => begin(id, '', justHere, true);
 async function begin(id, title = '', justHere = false, byId = false) {
+  if (takeTile('netflix', id, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (starting || (watching && !byId)) return;
   if (!justHere && askWhere('video', { sk: 'netflix', id: String(id), title }, () => begin(id, title, true, byId))) return;
   starting = true; watching = true; armed = false;

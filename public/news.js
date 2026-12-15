@@ -85,6 +85,9 @@ export const TOUR = [
 // 2026-12-08d, and the rear screen's of 2026-12-03 were taken out on 2026-12-11: the first meant nothing to someone
 // new, the second was said again, with allowing, by 2026-12-08c.)
 export const RELEASES = [
+  { id: '2026-12-15', when: 'December 15', items: [
+    { title: 'Multi-view', icon: ICONS.mvGrid, text: 'Watch up to four things at once and choose which one you hear. Press the grid button in the player.', next: () => ({}) },
+  ] },
   { id: '2026-12-14b', when: 'December 14', items: [
     { title: 'Plex Channels', service: true, svc: 'plexlive', icon: ICONS.liveTv, text: 'Plex’s free live channels, in Live TV, with your Plex sign-in.',
       next: () => !has('plex') ? null : has('plexlive') ? { label: 'Open', go: '#/tv', on: true }

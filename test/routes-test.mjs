@@ -11,7 +11,8 @@ import path from 'node:path';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-routes-'));
 fs.writeFileSync(path.join(dir, 'tesflix.json'), '{}');
 const PORT = 18096, BASE = `http://127.0.0.1:${PORT}`;
-Object.assign(process.env, { CONFIG_DIR: dir, PORT: String(PORT), ACCESS_CODE: 'DEV', UPDATE_CHECK: '0', YTDLP_AUTOUPDATE: '0', PUBLIC_URL: '', SPOTIFY: '0', NETFLIX: '0', PRIMEVIDEO: '0', APPLETV: '0', PLEX_URL: 'http://127.0.0.1:9' });
+Object.assign(process.env, { CONFIG_DIR: dir, PORT: String(PORT), ACCESS_CODE: 'DEV', UPDATE_CHECK: '0', YTDLP_AUTOUPDATE: '0', PUBLIC_URL: '', SPOTIFY: '0', NETFLIX: '0', PRIMEVIDEO: '0', APPLETV: '0', PLEX_URL: 'http://127.0.0.1:9',
+  TEST_SOURCE: '1' }); // (the test pattern: a multi-view's tiles, below)
 const { app } = await import('../server.js');
 const { WEB } = await import('../lib/webservices.js');
 
@@ -137,6 +138,44 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   ok(!never.some(k => remote.chooserAllowed(...k.split(' '))) && remote.chooserAllowed('GET', '/api/src/plex/home') && remote.chooserAllowed('POST', '/api/remote/cmd'), `…none of ${never.length} near ones (naming itself, a title’s item, a stream, levels, other feeds, a deeper path)`);
 }
 
+// Multi-view (lib/multiview.js): its routes ahead of the API's "not here", none for a stranger; a screen's second view takes
+// the place of its first; MAX_MULTIVIEWS (1 here) for the whole server, whichever screen asks; a view is its own screen's,
+// to read, change or end.
+{
+  const multiview = await import('../lib/multiview.js');
+  const ROUTES = ['POST /api/multi', 'GET /api/multi/:id', 'DELETE /api/multi/:id', 'GET /api/multi/:id/stream', 'GET /api/multi/:id/events', 'POST /api/multi/:id/tiles',
+    'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape'];
+  const notHere = app.router.stack.findLastIndex(l => !l.route && l.handle && /isn’t here any more/.test(l.handle.toString()));
+  const idx = (k) => app.router.stack.findIndex(l => l.route && [].concat(l.route.path).includes(k.split(' ')[1]) && l.route.methods[k.split(' ')[0].toLowerCase()]);
+  ok(notHere > 0 && ROUTES.every(k => idx(k) > 0 && idx(k) < notHere), `the ${ROUTES.length} multi-view routes are the router's, ahead of its “not here”`);
+  const bare = await Promise.all(ROUTES.map(k => k.split(' ')).map(([m, p]) => [m, p.replace(':id', '0a1b2c3d4e5f').replace(':slot', '1')])
+    .map(([m, p]) => fetch(BASE + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: m === 'POST' ? '{"tiles":[]}' : undefined }).then(r => r.status)));
+  ok(bare.every(s => s === 401), `…each refuses a request with no sign-in (${bare.join(', ')})`);
+  const ac = new AbortController(), A = 'scr-routes-multi-a01', B = 'scr-routes-multi-b01';
+  for (const c of [A, B]) await fetch(`${BASE}/api/car/events?car=${c}&screen=s1`, { headers: { Cookie: cookie }, signal: ac.signal }); // (two screens of this sign-in's, on)
+  const tiles = [{ sk: 'test', id: '1' }, { sk: 'test', id: '2' }];
+  const first = await req('POST', `/api/multi?car=${A}`, { tiles }), second = await req('POST', `/api/multi?car=${A}`, { tiles });
+  ok(first.status === 200 && second.status === 200 && second.body.id !== first.body.id && !multiview.get(first.body.id) && !!multiview.get(second.body.id) && multiview.count() === 1,
+    'a second view on the same screen takes the place of the first (the first ends)');
+  ok((await req('GET', `/api/multi/${first.body.id}?car=${A}`)).status === 404, '…the first is gone');
+  const busy = await req('POST', `/api/multi?car=${B}`, { tiles });
+  ok(busy.status === 503 && busy.body.code === 'MULTI_BUSY' && multiview.count() === 1, `MAX_MULTIVIEWS (1): another screen's view is refused while one plays (${busy.status} ${busy.body && busy.body.code})`);
+  const id2 = second.body.id, asB = await Promise.all([['GET', ''], ['GET', '/stream?t=0'], ['GET', '/events'], ['POST', '/tiles', { sk: 'test', id: '3' }], ['DELETE', '/tiles/1'], ['POST', '/tiles/1', { play: false }], ['POST', '/shape', { shape: 'side' }], ['DELETE', '']]
+    .map(([m, p, b]) => req(m, `/api/multi/${id2}${p}${p.includes('?') ? '&' : '?'}car=${B}`, b).then(r => r.status)));
+  const still = multiview.get(id2);
+  ok(asB.every(s => s === 403) && still && still.tiles.filter(Boolean).length === 2 && still.shape === 'grid' && still.tiles[1].status !== 'paused', `…and that screen may not read, change or end it (${asB.join(', ')})`);
+  ok((await req('POST', `/api/multi?car=${A}`, { tiles: [] })).status === 400 && (await req('POST', `/api/multi?car=${A}`, { tiles: [...tiles, ...tiles, tiles[0]] })).status === 400 && multiview.get(id2), 'no tile, or five, is refused (one to four)');
+  ok((await req('POST', `/api/multi?car=${A}`, { tiles, shape: 'nothing' })).status === 400 && multiview.get(id2), '…and a shape there is not (the view playing left as it was)');
+  const solo = await req('POST', `/api/multi?car=${A}`, { tiles: [tiles[0]], shape: 'over' });
+  ok(solo.status === 200 && solo.body.tiles.length === 1 && solo.body.shape === 'over' && solo.body.large === 0 && solo.body.epochs[0].cells[0].w === 1440, `one tile is a view (${solo.status}, ${solo.body && solo.body.shape}, its cell ${solo.body && solo.body.epochs && solo.body.epochs[0].cells.map(c => `${c.w}×${c.h}`).join()})`);
+  second.body.id = solo.body.id;
+  ok((await req('DELETE', `/api/multi/${second.body.id}?car=${A}`)).status === 200 && multiview.count() === 0, 'its own screen ends it');
+  const after = await req('POST', `/api/multi?car=${B}`, { tiles });
+  ok(after.status === 200 && multiview.count() === 1, '…and then the other screen may start one');
+  multiview.endAll();
+  ac.abort();
+}
+
 // What a friend may call (lib/friends.js friendAllowed, each a method and a whole path since 2026-12-10): every route of the
 // router behind the sign-in gate (the routes ahead of it answer to a code or token of their own), each answered as listed
 // here. A route added later fails here until it is put in one list on purpose. The admin page's are refused by their prefix
@@ -174,6 +213,8 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     ...svc('/api/stremio', ['signin', 'streams/:id'], ['signin', 'signout', 'stream']),
     ...svc('/api/twitch', ['status', 'signin', 'top', 'categories', 'category/:name', 'search', 'following', 'channel/:login'], ['enable', 'signin', 'signout', 'follow']),
     'GET /api/games/art', 'POST /api/ps/pair', 'GET /api/ps/psn', 'GET /api/ps/psn/:id/status', 'POST /api/ps/signout',
+    'POST /api/multi', 'GET /api/multi/:id', 'DELETE /api/multi/:id', 'GET /api/multi/:id/stream', 'GET /api/multi/:id/events', // (a multi-view of their own, on their own screen)
+    'POST /api/multi/:id/tiles', 'DELETE /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/tiles/:slot', 'POST /api/multi/:id/shape',
   ]);
   // A route of several actions (`:act`): the actions a friend has, and near ones refused. (Each action's own route, where it has
   // one, is listed above.)
@@ -187,7 +228,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
     'POST /api/games/ps/:id/remove', 'POST /api/games/pc/window', 'POST /api/games/link', 'GET /api/games/pc/:id/status', 'POST /api/games/pc/:id/remove']);
   const admin = (k) => / \/api\/admin\//.test(k);
   const SAMPLE = { sk: 'plex', id: '101', code: 'ABCD2345', svc: 'disney', key: '1', what: 'all', sub: '3', name: 'x', login: 'someone', kind: 'home', cat: 'gaming', file: 'x', n: '1', sid: 'x' };
-  const OVER = { '/api/sources/': { sk: '0a1b2c3d' }, '/api/ps/psn/': { id: '0123456789abcdef' }, '/api/netflix/title/': { id: '81758875' }, '/api/xbox/consoles/': { id: 'F400000000000001' } };
+  const OVER = { '/api/multi/': { id: '0a1b2c3d4e5f', slot: '3' }, '/api/sources/': { sk: '0a1b2c3d' }, '/api/ps/psn/': { id: '0123456789abcdef' }, '/api/netflix/title/': { id: '81758875' }, '/api/xbox/consoles/': { id: 'F400000000000001' } };
   const fill = (k) => { const [m, p] = k.split(' '), o = Object.entries(OVER).find(([pre]) => p.startsWith(pre)); return [m, p.replace(/:(\w+)/g, (_, n) => (o && o[1][n]) || SAMPLE[n] || 'x1')]; };
   const unlisted = [...gated].filter(k => !YES.has(k) && !NO.has(k) && !ACTS[k] && !admin(k));
   const stale = [...YES, ...NO, ...Object.keys(ACTS)].filter(k => !gated.has(k));
@@ -200,7 +241,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   // Near ones: a method a route doesn't have, a deeper or longer path, another source's settings, case, the test stream.
   const near = ['GET /api/car/state', 'POST /api/car/events', 'GET /api/car/follow', 'POST /api/car/statex', 'POST /api/car/state/x', 'GET /api/car/followers/level', 'POST /api/profiles', 'GET /api/profiles/switch', 'GET /api/sources/0a1b2c3d', 'GET /api/sources/0a1b2c3d/remove',
     'POST /api/sources/plex', 'POST /api/sources/youtube/remove', 'POST /api/sources/plex/remove', 'POST /api/sources/plex-friendown01x/remove', 'POST /api/sources/plex-friendown01x/refresh', 'POST /api/sources/plex-friendown01x/streams/remove', 'GET /api/sources/plex-friendown01x', 'POST /api/sources/plex-FRIENDOWN/libraries', 'POST /api/sources/plex-/libraries', 'POST /api/sources/plex-friendown01xyz/libraries', 'POST /api/sources/plexx/libraries', 'GET /api/sources/youtube/libraries', 'POST /api/sources/plex-a/libraries/x', 'POST /api/src/plex/home', 'DELETE /api/src/plex/home', 'GET /api/src/plex/home/x', 'GET /api/src/plex/progress', 'GET /api/src/plex/item/1/x',
-    'GET /api/stream/test', 'GET /api/stream/TEST/x', 'GET /api/stream/plex/1/x', 'GET /api/twitch/top/x', 'GET /api/twitch/category', 'GET /api/yt/feed/a/b', 'POST /api/yt/status', 'GET /api/yt/enable', 'POST /api/netflix/status', 'GET /api/netflix/open',
+    'GET /api/stream/test', 'GET /api/stream/TEST/x', 'POST /api/multi/0a1b2c3d4e5f/tiles/4', 'DELETE /api/multi/0a1b2c3d4e5f/tiles/x', 'PUT /api/multi/0a1b2c3d4e5f/shape', 'GET /api/multi/0a1b2c3d4e5f/tiles', 'GET /api/stream/plex/1/x', 'GET /api/twitch/top/x', 'GET /api/twitch/category', 'GET /api/yt/feed/a/b', 'POST /api/yt/status', 'GET /api/yt/enable', 'POST /api/netflix/status', 'GET /api/netflix/open',
     'POST /api/web/disney/home', 'GET /api/web/disney/pair', 'POST /api/remote/session', 'GET /api/remote/cmd', 'POST /api/watch/events', 'GET /api/watch/cmd', 'GET /api/accounts/name', 'GET /api/spotify/pair', 'POST /api/spotify/ready',
     'GET /api/admin/live', 'GET /api/Admin/live', 'GET /API/car/state', 'POST /api/CAR/state', 'GET /api/diag/', 'PUT /api/car/state', 'DELETE /api/car/queue'];
   // Their Plex servers: which libraries show for them (the owner's as shared with them, and the others on their account), and a name for one of their own.

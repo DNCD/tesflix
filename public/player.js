@@ -58,6 +58,10 @@ export function audioContext() {
 // because pausing works by suspending it.
 let unlocked = false;
 export const audioUnlocked = () => unlocked;
+/** The page's sound output (after this screen's own volume), and how far ahead of the clock sound is lined up (s): for a
+ * player that lines up sounds of its own on the clock (public/multiplayer.js). */
+export function audioOut() { audioContext(); return master; }
+export const soundLead = () => audioLead || LEAD_MIN;
 export function unlockAudio() {
   if (unlocked) return;
   unlocked = true;
@@ -210,6 +214,8 @@ class AudioClock {
   }
   // How far behind the clock the listener hears it.
   get latency() { return this.ctx.outputLatency || this.ctx.baseLatency || 0; }
+  /** Where on the audio context's clock second `ts` of the stream plays (other sounds kept in step with this one). */
+  when(ts) { return this.anchorCtx + (ts - this.anchorMedia) / this.rate; }
   setVolume(v) { this.gain.gain.value = v; }
   schedule(buf, ts) {
     // Snap to the previous buffer's end when contiguous so rounding never
@@ -783,7 +789,7 @@ export class Player extends EventTarget {
       // is 1.2 s of silence, so it starts on less, and waits for more only after a gap.
       this.realtime = res.headers.get('X-Realtime') === '1';
       this.duration = this.live ? 0 : (Number(res.headers.get('X-Duration')) || this.duration);
-      this.target = recordedFrom(start, res.headers.get('X-Start'), this); // (a recording of a service's own player: from where it really is)
+      this.target = this._startOf(start, res.headers); // (a recording of a service's own player: from where it really is)
       this.height = Number(res.headers.get('X-Height')) || 0;
       this.stats.mode = res.headers.get('X-Video') || '';
       this._emit('info');
@@ -806,6 +812,7 @@ export class Player extends EventTarget {
         if (epoch !== this.epoch) return;
         if (out.samples.length) { this.retries = 0; this.resumeTries = 0; this.dryTries = 0; if (join) join.got = true; }
         for (const s of out.samples) {
+          if (s.trackId !== (s.kind === 'video' ? this.vTrack : this.aTrack)) { this._otherSample(s); continue; } // (a track this player doesn't play)
           if (s.kind === 'video') { this.rawV = s.time + s.duration; this.stats.vBytes += s.data.byteLength; this.stats.vSecs += s.duration; } // (rawV: as the stream numbers it, before any move of the source)
           if (this.rebasing) continue; // from the place being left
           if (s.kind === 'video') {
@@ -937,11 +944,21 @@ export class Player extends EventTarget {
     return true;
   }
 
+  // The sound this player plays, of the stream's tracks: the first it can. (A multi-view's player picks its first tile's, and
+  // plays the others itself: public/multiplayer.js.)
+  // Where the stream answered from begins, for asked second `start`.
+  _startOf(start, headers) { return recordedFrom(start, headers.get('X-Start'), this); }
+  _pickAudio(list) { return list.find(t => t.kind === 'audio' && t.supported); }
+  // A sample of a track this player doesn't play: let go.
+  _otherSample() {}
+
   async _configure(tracks, epoch) {
     const list = [...tracks.values()];
     const v = list.find(t => t.kind === 'video' && t.supported);
-    const at = list.find(t => t.kind === 'audio' && t.supported);
+    const at = this._pickAudio(list);
     const a = this.silent ? null : at;
+    // The tracks this player plays: the stream's samples of any other go to _otherSample (a multi-view's other sounds).
+    this.vTrack = v ? v.id : null; this.aTrack = at ? at.id : null;
     if (!v && !this.audioOnly) throw Object.assign(new Error('This video can’t play in the vehicle.'), { fatal: true });
     if (!v && !a) throw Object.assign(new Error('This song can’t play in the vehicle.'), { fatal: true });
 

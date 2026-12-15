@@ -32,6 +32,7 @@ import { carId, closeSheet, connectCar, phoneTipAway, phoneTipVisit, publishStat
 import { stepAside as followStepAside } from './follow.js';
 import { gearSync, gearTipAway, gearTipVisit } from './signedout.js';
 import { closePlayer, current, minimizePlayer, openPlayer, player, report, wirePlayer } from './playback.js';
+import { showMulti } from './multiview.js';
 import { closeGame, game, inPip, openGame, showGameLib, showGames, showPcAdd, showPsAdd, warmGameArt } from './games.js';
 // What the shared core asks of the other parts (it loads first, so it can't import them).
 Object.assign(hooks, { carId: () => carId, signedOut: showLogin, friendWaiting: showFriendWait, homeChanged: () => showHome(true) });
@@ -357,11 +358,13 @@ function titleApp(kind, sk) {
   const mine = apps.filter(a => a.id.startsWith(`${sk}/`) && a.kind === (music ? 'music' : 'watch'));
   return mine.find(a => a.id === lastApp()[music ? 'music' : 'watch']) || mine[0] || null;
 }
+/** The page the player was opened over (where leaving it goes back to). */
+export const pageBehind = () => (trail.length && trail[trail.length - 1].hash) || '#/';
 export function leavePlayer() {
   // (A player opened over its own page, as Netflix's film, YouTube TV's channel and Prime Video's and Apple TV's titles are, has that page still there underneath: it is closed, and there is no page to go back to.
   // One put into the small player carries on there instead.)
   if (current && (current.sk === 'netflix' || current.sk === 'ytv' || isWeb(current.sk))) return closePlayer();
-  if (current && !current.mini && !routeNow().startsWith('#/play/')) return closePlayer();
+  if (current && !current.mini && !/^#\/(play|multi)\//.test(routeNow())) return closePlayer();
   goTo((trail.length && trail[trail.length - 1].hash) || '#/');
 }
 function restoreScroll(y) {
@@ -374,21 +377,22 @@ function restoreScroll(y) {
 export async function route() {
   if (session.netflix) prefetchNetflix(); // (its front page is fetched ahead, so Netflix opens at once)
   const parts = routeNow().replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  const playing = parts[0] === 'play' || parts[0] === 'multi'; // (the player's own pages: a video, a multi-view)
   // Remember this page's place before leaving it; coming back to the page before it restores that.
   const here = routeNow() || '#/';
   let backTo = null;
-  if (parts[0] !== 'play' && here === trailNow && cameFromPlayer && trail.length) backTo = trail[trail.length - 1].y;
-  const arrived = parts[0] !== 'play' && here !== trailNow; // (a page opened or come back to: not a redraw, nor the player closing over it)
+  if (!playing && here === trailNow && cameFromPlayer && trail.length) backTo = trail[trail.length - 1].y;
+  const arrived = !playing && here !== trailNow; // (a page opened or come back to: not a redraw, nor the player closing over it)
   if (arrived) { phoneTipAway(); gearTipAway(); infoTipAway(); }
   if (arrived && parts[0] === 'settings') followStepAside(); // (a following screen: Settings is seen, not left under the picture it follows)
-  cameFromPlayer = parts[0] === 'play';
-  if (parts[0] !== 'play' && here !== trailNow) {
+  cameFromPlayer = playing;
+  if (!playing && here !== trailNow) {
     const i = trail.map(t => t.hash).lastIndexOf(here);
     if (i >= 0 && i >= trail.length - 2) { backTo = trail[i].y; trail.length = i + 1; }
     else { trail.push({ hash: here, y: 0 }); if (trail.length > 30) trail.shift(); }
     trailNow = here;
   }
-  if (parts[0] !== 'play') {
+  if (!playing) {
     const t = TITLE_PAGES.exec(here), prev = trail.length > 1 ? trail[trail.length - 2] : null;
     const app = t ? titleApp(t[1], decodeURIComponent(t[2])) : null;
     titleBack = !t ? null : prev ? { hash: prev.hash, name: prev.name || 'Back', app: app ? app.id : '' } : app ? { hash: app.href, name: app.name, app: app.id } : { hash: '#/', name: 'Home', app: '' };
@@ -400,6 +404,7 @@ export async function route() {
       if (parts[1] === 'test') return await openPlayer('test');
       if (parts[1] && parts[2]) return await openPlayer(parts[1], parts.slice(2).join('/'));
     }
+    if (parts[0] === 'multi' && parts[1]) return await showMulti(parts[1]); // (a multi-view: public/multiview.js)
     if (!minimizePlayer()) closePlayer(); // (a Spotify episode's video carries on in the mini bar)
     if (!inPip()) closeGame();
     closeNowPlaying();

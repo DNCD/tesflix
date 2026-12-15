@@ -13,6 +13,7 @@ import { channelStep, current, hasChannels, player, qualities, setAudio, setFav,
 import { closeGame, game, gameInfo, inPip, openGame } from './games.js';
 import { askEnded, askRearSignin, askScreenRole, chosenBy as followChosen, follow,followAsk, followAsked, followConn, offerFront, pointed, serverNow, setLevel, setMyName, syncClock, update as followUpdate } from './follow.js';
 import { chosenBy, closePlayer, musicChosen, setRear, setWatchNotice } from './playback.js';
+import { multiCommand, multiMoved, multiNow } from './multiview.js';
 import { isOne, mayPlay, movedNotice } from './takeover.js';
 import { devicesChanged, setMyScreenName } from './settings.js';
 import { buttonTip, comeGo } from './tip.js';
@@ -140,6 +141,12 @@ function carState() {
   // A PC game on screen: the phones offer their keyboard.
   if (game && gameInfo && !inPip()) return { view: 'game', kind: gameInfo.kind, hash: routeNow(), title: gameInfo.name, sub: gameInfo.where }; // (a following screen watches it; the phones' keyboard is for a PC's)
   if (!current || !player) return { view: 'browse', hash: routeNow() };
+  // A multi-view: the tile heard, as if it alone played (its title, live or not, playing or paused, its own time).
+  const mv = current.sk === 'multi' ? multiNow() : null;
+  if (mv) return { ...playerState(), title: mv.title, sub: '', thumb: mv.thumb, live: mv.live, relay: false, onAir: false, fav: null, chan: false, state: mv.state, time: mv.time, duration: mv.duration, levels: [] };
+  return playerState();
+}
+function playerState() {
   return {
     view: 'player', hash: routeNow(), sk: current.sk, id: current.id,
     title: current.title || $('p-title').textContent, sub: current.subtitle || $('p-sub').textContent, thumb: current.thumb || null,
@@ -192,7 +199,8 @@ export function publishState(now) {
 // it says where the title went.
 function lostPlayer(d) {
   if (!d || !d.sk) return;
-  if (current && current.sk === d.sk) { if (current.mini) closePlayer(); else leavePlayer(); }
+  if (current && current.sk === 'multi') multiMoved(d); // (a multi-view: the tile of that service alone, the rest play on)
+  else if (current && current.sk === d.sk) { if (current.mini) closePlayer(); else leavePlayer(); }
   else if (curTrack() && curTrack().sk === d.sk) stopMusic();
   movedNotice(d);
 }
@@ -201,6 +209,8 @@ function lostPlayer(d) {
 const songOf = (list, i) => { const t = curTrack(); return t && (list || []).some(x => x && x.sk === t.sk && String(x.id) === String(t.id)) ? t.title : ((list || [])[i || 0] || {}).title || ''; };
 function handleCmd(c) {
   const p = player;
+  // A multi-view: play, pause and skips are the tile heard's (public/multiview.js).
+  if (current && current.sk === 'multi' && ['toggle', 'pause', 'resume', 'skip', 'seek'].includes(c.type) && multiCommand(c)) { showControls(); return; }
   switch (c.type) {
     case 'play': {
       const hash = `#/play/${c.sk}/${enc(c.id)}`;

@@ -21,6 +21,7 @@ import { SD_LINE, formHtml, formParts, newDevice, ownForm, renewQr, signinUrl } 
 import { mayPlay, maySignIn } from './takeover.js';
 import { askWhere } from './follow.js';
 import { fitBillboard as fit, slideSrc as tag, startBillboard, stopBillboard, ticksHtml } from './billboard.js';
+import { takeTile } from './mvadd.js';
 
 const here = () => /^#\/appletv(\/|$)/.test(routeNow());
 let pic = null, timer = null, cwTimer = 0, watching = false, opening = false, showing = '', seq = 0, homeData = null, homeFor = '', restore = null;
@@ -333,6 +334,7 @@ document.addEventListener('click', (e) => {
  *  and the vehicle's player takes the picture and sound from there (as Prime Video's playPrime does). A following screen
  *  at Choose is asked "Play where?" first (public/follow.js); `justHere`: answered already. */
 export async function playAppleTv(id, title = '', justHere = false) {
+  if (takeTile('appletv', id, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (opening) return;
   if (!justHere && askWhere('video', { sk: 'appletv', id: String(id), title }, () => playAppleTv(id, title, true))) return;
   opening = true;

@@ -17,6 +17,7 @@ import { mayPlay, maySignIn } from './takeover.js';
 import { askWhere } from './follow.js';
 import { serviceOf } from './services.js';
 import { SD_LINE, formHtml, formParts, newDevice, ownForm, renewQr, signinUrl } from './signin-form.js';
+import { takeTile } from './mvadd.js';
 
 let svc = '', view = null, timer = null, watching = false, armed = true, asked = 0, starting = false, tabNow = 'home', tabs = [], noPhone = false;
 const keptPages = new Map(); // `${service}|${tab}` -> {at, data}
@@ -280,6 +281,7 @@ function watchLoop(again) {
 export function playWeb(id, item, justHere = false) { svc = id; return begin(item, '', justHere, true); }
 // A following screen at Choose is asked "Play where?" first (public/follow.js); `justHere`: answered already.
 async function begin(item, title = '', justHere = false, byId = false) {
+  if (takeTile(svc, item, { title })) return; // (adding tiles to a multi-view: added, not opened here. public/mvadd.js)
   if (starting || (watching && !byId)) return;
   const id = svc;
   if (!justHere && askWhere('video', { sk: id, id: String(item), title }, () => { svc = id; return begin(item, title, true, byId); })) return;
