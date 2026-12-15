@@ -2079,5 +2079,133 @@ lines
   globalThis.fetch = realFetch;
   fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
 }
+// Scores (lib/scores.js, public/scoresview.js): ESPN's scoreboard read and checked, each person's settings, what the strip
+// works out, and the server's asking (a stand-in on this machine for ESPN: SCORES_URL; nothing here asks ESPN).
+{
+  const sc = await import('../lib/scores.js');
+  const sv = await import('../public/scoresview.js');
+  const NFL = sc.LEAGUES.find(l => l.id === 'nfl');
+  const team = (id, abbr, name, extra = {}) => ({ id, abbreviation: abbr, displayName: name, logo: `https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/${abbr.toLowerCase()}.png`, ...extra });
+  const ev = (id, state, detail, home, away, more = {}) => ({ id, date: '2026-12-14T18:00Z', competitions: [{ status: { type: { state, shortDetail: detail } }, competitors: [{ homeAway: 'home', score: home[2], team: team(home[0], home[1], `${home[1]} Home`) }, { homeAway: 'away', score: away[2], team: team(away[0], away[1], `${away[1]} Away`) }], ...more }] });
+  const board = { leagues: [{ abbreviation: 'NFL', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/leagues/500/nfl.png', rel: ['full', 'default'] }, { href: 'https://a.espncdn.com/i/teamlogos/leagues/500-dark/nfl.png', rel: ['full', 'dark'] }] }], events: [
+    ev('401', 'post', 'Final', ['17', 'NE', '9'], ['16', 'MIN', '10']),
+    ev('402', 'in', 'Q3 4:12', ['4', 'CIN', '24'], ['12', 'KC', '20']),
+    ev('403', 'pre', '12/15 - 8:15 PM EST', ['5', 'CLE', '0'], ['1', 'ATL', '0']),
+    ev('402', 'in', 'again', ['4', 'CIN', '1'], ['12', 'KC', '2']), // (the same game twice)
+    ev('404', 'halftime', 'odd state', ['4', 'CIN', '1'], ['12', 'KC', '2']),
+    { id: '405', competitions: [{ status: { type: { state: 'post' } }, competitors: [{ homeAway: 'home', team: team('9', 'GB', 'Green Bay') }] }] }, // (one team)
+    { id: '406', competitions: [{ status: { type: { state: 'post', shortDetail: 'Final\u0007\n/OT' } }, competitors: [
+      { homeAway: 'away', score: { displayValue: '31' }, team: { id: '20', abbreviation: 'DET', displayName: 'Detroit\u0000 Lions', logo: 'https://evil.test/x.png' } },
+      { homeAway: 'home', score: '<b>', team: { id: '21', abbreviation: '', displayName: 'Tennessee Titans', logo: 'http://a.espncdn.com/i/x.png' } }] }] },
+    null, 'nope', { id: '../x', competitions: [] },
+  ] };
+  const b = sc.parseBoard(board, NFL);
+  check(b.id === 'nfl' && b.name === 'NFL' && b.logo === 'https://a.espncdn.com/i/teamlogos/leagues/500-dark/nfl.png', 'scores: a league is our own id and name, with the logo drawn for dark backgrounds');
+  check(b.games.map(g => `${g.id}:${g.state}`).join() === '401:post,402:in,403:pre,406:post', `scores: final, in-progress and upcoming games kept; the same game twice, an unknown state, one team and nonsense left out (${b.games.map(g => g.id).join()})`);
+  check(b.games[0].teams.map(t => `${t.abbr} ${t.score}`).join(' @ ') === 'MIN 10 @ NE 9' && b.games[0].detail === 'Final' && b.games[0].start === Date.parse('2026-12-14T18:00Z'), 'scores: the away team first, each with its score; the status line and start time');
+  const odd = b.games[3];
+  check(odd.detail === 'Final /OT' && odd.teams[0].name === 'Detroit Lions' && odd.teams[0].score === '31' && odd.teams[0].logo === null && odd.teams[1].abbr === 'TENN' && odd.teams[1].score === '' && odd.teams[1].logo === null,
+    'scores: outside text is cleaned (no control characters), a score that isn’t one is dropped, a logo off ESPN’s picture host (or not https) isn’t kept, a team without a short name gets one');
+  check(b.games[0].teams[0].logo === 'https://a.espncdn.com/i/teamlogos/nfl/500/scoreboard/min.png', 'scores: a team’s logo on ESPN’s picture host is kept');
+  check([null, undefined, 'x', 7, {}, { events: 'no' }, { leagues: 'x', events: [{}] }, []].every(j => sc.parseBoard(j, NFL).games.length === 0), 'scores: an empty or wrong answer gives no games');
+  const big = sc.parseBoard({ events: Array.from({ length: 200 }, (_, i) => ev(String(1000 + i), 'post', 'Final', ['1', 'A', '1'], ['2', 'B', '2'])) }, NFL);
+  check(big.games.length === 80, `scores: a league’s games have an end (${big.games.length})`);
+  const ts = sc.parseTeams({ sports: [{ leagues: [{ teams: [{ team: { id: '16', abbreviation: 'MIN', displayName: 'Minnesota Vikings', logos: [{ href: 'https://a.espncdn.com/i/teamlogos/nfl/500/min.png', rel: ['full', 'default'] }] } }, { team: { id: '17', abbreviation: 'NE', displayName: 'New England Patriots' } }, { team: { id: '16', displayName: 'Again' } }, { team: { displayName: 'No id' } }, null] }] }] });
+  check(ts.map(t => `${t.id}:${t.abbr}`).join() === '16:MIN,17:NE' && ts[0].logo === 'https://a.espncdn.com/i/teamlogos/nfl/500/min.png' && ts[1].logo === null && sc.parseTeams({}).length === 0, 'scores: a league’s teams for the search, each once, by name; a wrong answer gives none');
+  // Each person's settings, checked on the way in.
+  const d = sc.clean({});
+  check(d.on === false && d.leagues.join() === 'nfl,nba,nhl' && d.move === 'scroll' && d.spoilers === true && d.favFirst === true && d.teams.length === 0, 'scores settings: off until turned on; three leagues to start with, scrolling, spoilers shown');
+  const c = sc.clean({ on: 'yes', leagues: ['mls', 'xfl', 'nfl', 'nfl', 7], move: 'sideways', spoilers: false, teams: [{ league: 'nfl', id: '16', abbr: 'MIN', name: 'Minnesota Vikings', extra: 1 }, { league: 'nfl', id: '16', abbr: 'MIN' }, { league: 'xfl', id: '1' }, { league: 'nba', id: '../1' }, 'x'] }, { ...sc.DEFAULTS, on: true });
+  check(c.on === true && c.leagues.join() === 'nfl,mls' && c.move === 'scroll' && c.spoilers === false && JSON.stringify(c.teams) === '[{"league":"nfl","id":"16","abbr":"MIN","name":"Minnesota Vikings"}]',
+    `scores settings: only known leagues (in the strip’s order) and well-formed teams, each once; a field that isn’t right keeps what was there (${JSON.stringify(c)})`);
+  check(sc.clean({ teams: Array.from({ length: 50 }, (_, i) => ({ league: 'nba', id: String(i), abbr: 'X' })) }).teams.length === 30 && sc.clean({ move: 'page' }).move === 'page', 'scores settings: thirty favourite teams at most; the page movement');
+  // What the strip works out.
+  const favs = [{ league: 'nfl', id: '12' }, { league: 'nba', id: '16' }];
+  check(sv.ordered(b.games, 'nfl', favs, true).map(g => g.id).join() === '402,401,403,406' && sv.ordered(b.games, 'nfl', favs, false).map(g => g.id).join() === '401,402,403,406' && sv.ordered(b.games, 'nba', favs, true).map(g => g.id).join() === '401,402,403,406',
+    'scores strip: with Favourites first a favourite’s games lead its own league (a team of that id in another league doesn’t count); off, as they came');
+  check(sv.isFav(favs, 'nfl', { id: '12' }) && !sv.isFav(favs, 'nba', { id: '12' }) && !sv.isFav([], 'nfl', { id: '12' }), 'scores strip: a favourite is a team of that league');
+  check(sv.blurred({ state: 'in' }, false) && !sv.blurred({ state: 'post' }, false) && !sv.blurred({ state: 'pre' }, false) && !sv.blurred({ state: 'in' }, true), 'scores strip: spoilers off blurs only games still being played');
+  check(sv.loser(b.games[0]) === 1 && sv.loser(b.games[1]) === -1 && sv.loser({ state: 'post', teams: [{ score: '2' }, { score: '2' }] }) === -1 && sv.loser({ state: 'post', teams: [{ score: '' }, { score: '3' }] }) === -1, 'scores strip: the team that lost a game that is over (none for a draw, a game on, a missing score)');
+  const marks = [{ left: 0, id: 'nfl' }, { left: 900, id: 'nba' }, { left: 1500, id: 'nhl' }];
+  check(sv.leagueAt(marks, 0, 2000) === 'nfl' && sv.leagueAt(marks, -899, 2000) === 'nba' && sv.leagueAt(marks, -1499, 2000) === 'nhl' && sv.leagueAt(marks, -2100, 2000) === 'nfl' && sv.leagueAt(marks, -1000, 2000) === 'nba' && sv.leagueAt([], 0, 10) === null,
+    'scores strip: the tab names the league whose games are at the left edge, coming round with the run');
+  check(JSON.stringify(sv.pagesOf([300, 300, 300, 500], 1000)) === '[[0,1,2],[3]]' && JSON.stringify(sv.pagesOf([500, 500], 1000)) === '[[0,1]]' && JSON.stringify(sv.pagesOf([400, 1200, 300], 1000)) === '[[0],[1],[2]]' && JSON.stringify(sv.pagesOf([], 1000)) === '[]',
+    'scores strip: a page holds only whole games that fit (one that fits exactly stays; one wider than the strip has a page to itself)');
+  check(JSON.stringify(sv.pagesOf([300, 300, 300, 300, 300], 1280)) === '[[0,1,2,3],[4]]' && JSON.stringify(sv.pagesOf([300, 300, 300, 300, 300], 1830)) === '[[0,1,2,3,4]]', 'scores strip: a narrower strip, more pages');
+  const steps = sv.pageSteps([{ id: 'nfl', pages: 2 }, { id: 'nba', pages: 1 }]);
+  check(steps.map(s => `${s.league}${s.page + 1}/${s.of}`).join() === 'nfl1/2,nfl2/2,nba1/1' && sv.stepOn(2, 1, 3) === 0 && sv.stepOn(0, -1, 3) === 2 && sv.stepOn(0, 1, 0) === 0, 'scores strip: every league’s pages in turn, coming round at either end');
+  check(Math.abs(sv.speedFor(1920) - 0.06) < 1e-9 && Math.abs(sv.speedFor(1280) - 0.04) < 1e-9, 'scores strip: about 60 px a second at 1920 wide, in step with the width');
+  // The server's asking, against a stand-in.
+  const http = await import('node:http'), os = await import('node:os'), path = await import('node:path'), config = await import('../lib/config.js'), whoM = await import('../lib/who.js');
+  const asked = [];
+  let failing = false;
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAA=', 'base64');
+  const srv = http.createServer((req, res) => {
+    asked.push({ url: req.url, ua: req.headers['user-agent'], cookie: req.headers.cookie, referer: req.headers.referer });
+    if (req.url.startsWith('/pic/')) { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
+    if (failing) { res.writeHead(500); return res.end(); }
+    const j = req.url === '/football/nfl/scoreboard' ? { ...board, events: board.events.slice(0, 3).map(e => ({ ...e, competitions: [{ ...e.competitions[0], competitors: e.competitions[0].competitors.map(x => ({ ...x, team: { ...x.team, logo: `http://127.0.0.1:${srv.address().port}/pic/${x.team.abbreviation}.png` } })) }] })) }
+      : req.url === '/football/nfl/teams?limit=1000' ? { sports: [{ leagues: [{ teams: [{ team: { id: '16', abbreviation: 'MIN', displayName: 'Minnesota Vikings' } }] }] }] }
+      : req.url === '/basketball/nba/scoreboard' ? { leagues: [{}], events: [] } : null;
+    if (!j) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j));
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  process.env.SCORES_URL = `http://127.0.0.1:${srv.address().port}`;
+  const was = config.settings.configDir, realNow = Date.now;
+  config.settings.configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tesflix-scores-'));
+  config.load();
+  let ahead = 0;
+  Date.now = () => realNow() + ahead;
+  const owner = whoM.OWNER, friend = whoM.make('friend', '55', null), friendKid = whoM.make('friend', '55', 'kid');
+  try {
+    check((await whoM.run(owner, () => sc.now())).on === false && asked.length === 0, 'scores server: a person who hasn’t turned it on asks nothing of the source');
+    whoM.run(owner, () => sc.setMine({ on: true, leagues: ['nba', 'nfl'] }));
+    whoM.run(friendKid, () => sc.setMine({ on: true, leagues: ['nhl'] }));
+    const n1 = await whoM.run(owner, () => sc.now()), n2 = await whoM.run(owner, () => sc.now());
+    const boards = () => asked.filter(a => a.url.endsWith('/scoreboard')).map(a => a.url);
+    check(boards().join() === '/football/nfl/scoreboard,/basketball/nba/scoreboard' && JSON.stringify(n1) === JSON.stringify(n2), `scores server: each league asked once, the answer shared while it is under 20 s old (${boards().join()})`);
+    check(n1.on && n1.leagues.map(l => l.id).join() === 'nfl' && n1.leagues[0].games.length === 3 && n1.settings.leagues.join() === 'nfl,nba', 'scores server: only leagues with games, in the strip’s order, with the person’s settings');
+    const logo = n1.leagues[0].games[0].teams[0].logo;
+    check(/^\/api\/scores\/img\?u=http%3A%2F%2F127\.0\.0\.1%3A\d+%2Fpic%2FMIN\.png$/.test(logo) && n1.leagues[0].logo.startsWith('/api/scores/img?u=https%3A%2F%2Fa.espncdn.com'), `scores server: logos go through our own picture route (${logo})`);
+    check(asked.every(a => a.ua === 'Mozilla/5.0 (compatible)' && !a.cookie && !a.referer) && boards().every(u => !u.includes('?')), 'scores server: a plain browser’s name and the league, nothing else');
+    const u = decodeURIComponent(logo.split('u=')[1]);
+    const pic = await sc.image({ u, w: '96', h: '96' });
+    check(pic && pic.type === 'image/png' && pic.body.equals(PNG), 'scores server: a logo the answer named is served');
+    check(await sc.image({ u: `${process.env.SCORES_URL}/pic/OTHER.png` }) === null && await sc.image({ u: 'https://example.com/x.png' }) === null && await sc.image({}) === null, 'scores server: an address no answer named, or off the picture host, isn’t fetched');
+    const picsAsked = asked.filter(a => a.url.startsWith('/pic/')).length;
+    await sc.image({ u, w: '80', h: '80' });
+    check(asked.filter(a => a.url.startsWith('/pic/')).length === picsAsked, 'scores server: a logo is kept, not asked for again at the same size');
+    ahead = 25e3;
+    await whoM.run(owner, () => sc.now());
+    check(boards().length === 4, `scores server: asked again once 20 s old and someone asks (${boards().length})`);
+    failing = true; ahead = 50e3;
+    const stale = await whoM.run(owner, () => sc.now());
+    check(stale.leagues.map(l => l.id).join() === 'nfl' && stale.leagues[0].games.length === 3, 'scores server: a failed read answers with the last copy');
+    ahead = 7 * 60e3;
+    const gone = await whoM.run(owner, () => sc.now());
+    check(gone.on && gone.leagues.length === 0, 'scores server: after five minutes of failures, nothing (never an error)');
+    failing = false;
+    const tl = await sc.teamsOf('nfl');
+    check(tl.length === 1 && tl[0].abbr === 'MIN', 'scores server: a league’s teams for the search');
+    check(await sc.teamsOf('xfl').then(() => false, e => e.status === 404), 'scores server: no teams for a league it doesn’t offer');
+    process.env.SCORES_URL = 'http://127.0.0.1:9'; // (pointed at nothing)
+    ahead = 20 * 60e3;
+    const none = await whoM.run(owner, () => sc.now());
+    check(none.on && none.leagues.length === 0, 'scores server: a source that can’t be reached gives nothing, not an error');
+    check(whoM.run(friendKid, () => sc.mine()).leagues.join() === 'nhl' && whoM.run(friend, () => sc.mine()).on === false, 'scores settings: each person their own (a friend’s Plex Home profile its own)');
+    whoM.run(friend, () => sc.setMine({ on: true }));
+    sc.forget('55');
+    check(Object.keys(config.get().scores.people).join() === 'owner', 'scores settings: a friend who is gone takes theirs, every profile');
+    check(friendAllowed('GET', '/api/scores') && friendAllowed('POST', '/api/scores/settings') && friendAllowed('GET', '/api/scores/teams') && friendAllowed('GET', '/api/scores/img') && !friendAllowed('DELETE', '/api/scores/settings'), 'friends: may read and set their own Scores');
+    process.env.SCORES = '0';
+    check(!sc.on(), 'scores: SCORES=0 turns it off for the server');
+    delete process.env.SCORES;
+  } finally {
+    Date.now = realNow; delete process.env.SCORES_URL;
+    srv.close();
+    fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
+  }
+}
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

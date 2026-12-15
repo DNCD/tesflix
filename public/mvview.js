@@ -1,5 +1,6 @@
-// A multi-view on this screen, the parts that are only arithmetic: where each tile is shown, which packing of the sheet a
-// frame belongs to, a tile's own time, what a touch lands on, and adding tiles from the app's pages. Nothing here touches
+// A multi-view on this screen, the parts that are only arithmetic: where each tile is shown (clear of the player's own
+// buttons), which packing of the sheet a frame belongs to, a tile's own time and its time bar, what a touch lands on (the
+// Remove target among them), and adding tiles from the app's pages. Nothing here touches
 // the page, so the tests run it as it is (test/multiview-ui-test.mjs); public/multiview.js and public/mvadd.js use it.
 //
 // Two rectangles a tile: its cell on the sheet (the server's packing, lib/multiview.js, one per epoch) and where this
@@ -11,6 +12,14 @@ export const W = 1920, H = 1080; // the sheet (public/mvlayout.js SHEET), and th
 export const SLOTS = 4;
 export const TAP_SLOP = 10;      // CSS px: a press that moves less than this is a tap, more is a drag
 export const EASE_MS = 200;      // a change of layout or a swap, eased on the canvas
+export const AIR = 8;            // CSS px kept between a small tile and a button of the player's own
+// The corner the large tile's controls take in the full screen layout (style.css .mv-ctl and .mv-time: 10 px in, a pill
+// 58 high, 8 between, a time bar 50 high and at most 400 wide), with air, in CSS px: kept clear whether or not they show.
+export const CORNER = { w: 420, h: 136 };
+// The player's own buttons a small tile keeps clear of in the full screen layout, in sheet px, as a 1920×1080 screen has
+// them (style.css): the close button, the large tile's speaker, the layout pill, the large tile's controls' corner. Each
+// with its air. The view measures them on the page (public/multiview.js keepNow); these are for when it can't.
+export const KEEP = [{ x: 28, y: 22, w: 76, h: 76 }, { x: 1854, y: 2, w: 64, h: 64 }, { x: 1814, y: 414, w: 78, h: 252 }, { x: 0, y: 1080 - CORNER.h, w: CORNER.w, h: CORNER.h }];
 
 const CELLS = {
   side: { big: { x: 0, y: 0, w: 1280, h: 720 }, small: [{ x: 1280, y: 0, w: 640, h: 360 }, { x: 1280, y: 360, w: 640, h: 360 }, { x: 1280, y: 720, w: 640, h: 360 }] },
@@ -44,12 +53,31 @@ export function largeOf(shape, large, slots) {
 export function clampRect(r) {
   return { ...r, x: Math.round(Math.max(0, Math.min(W - r.w, r.x))), y: Math.round(Math.max(0, Math.min(H - r.h, r.y))) };
 }
+/** Do two rectangles overlap (more than touch)? */
+export const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+/** A small tile at `r` kept clear of the player's own buttons (`keep`, sheet px): where it is when it is clear, else the
+ *  nearest place on the sheet that is. (The nearest clear place lies against an edge of a button, or of the sheet, in one
+ *  direction or both: those are the places tried.) Other tiles are not kept clear of. */
+export function keepClear(r, keep = []) {
+  const c = clampRect(r), hits = (p) => keep.some(k => overlaps(p, k));
+  if (!hits(c)) return c;
+  const xs = [c.x, 0, W - c.w], ys = [c.y, 0, H - c.h];
+  for (const k of keep) { xs.push(Math.floor(k.x - c.w), Math.ceil(k.x + k.w)); ys.push(Math.floor(k.y - c.h), Math.ceil(k.y + k.h)); } // (whole pixels, outward: a button measured on the page has fractions)
+  let best = null, d = Infinity;
+  for (const x0 of xs) for (const y0 of ys) {
+    const p = { ...c, x: Math.max(0, Math.min(W - c.w, x0)), y: Math.max(0, Math.min(H - c.h, y0)) };
+    const dd = (p.x - c.x) ** 2 + (p.y - c.y) ** 2;
+    if (dd < d && !hits(p)) { d = dd; best = p; }
+  }
+  return best || c;
+}
 
 /** Where this screen shows each tile in use: [{slot, x, y, w, h, big, float}] in drawing order (what is drawn later is on
  *  top: in `over` the small tiles, after the large one). `slots`: the slots in use; `arr`: this screen's order (ownOrder);
  *  `floats`: in `over`, a small tile's dropped place {slot: {x, y}}. In the grid a slot keeps its corner (by the order);
- *  beside and over, the small tiles follow the order, top to bottom. */
-export function arrange(shape, large, slots, arr, floats = {}) {
+ *  beside and over, the small tiles follow the order, top to bottom. `keep`: in `over`, the player's own buttons (sheet
+ *  px, KEEP), which a small tile is kept clear of, at its first place or one kept from before (keepClear). */
+export function arrange(shape, large, slots, arr, floats = {}, keep = []) {
   const used = [...new Set((slots || []).filter(s => Number.isInteger(s) && s >= 0 && s < SLOTS))];
   const o = ownOrder(arr);
   if (!SHAPES.includes(shape) || shape === 'grid') {
@@ -66,7 +94,8 @@ export function arrange(shape, large, slots, arr, floats = {}) {
   const out = [{ slot: L, ...c.big, y: c.big.y + drop, big: true, float: false }];
   o.filter(s => used.includes(s) && s !== L).forEach((slot, k) => {
     const f = shape === 'over' && floats && floats[slot];
-    const r = f && Number.isFinite(f.x) && Number.isFinite(f.y) ? clampRect({ ...c.small[k], x: f.x, y: f.y }) : { ...c.small[k], y: c.small[k].y + few };
+    let r = f && Number.isFinite(f.x) && Number.isFinite(f.y) ? clampRect({ ...c.small[k], x: f.x, y: f.y }) : { ...c.small[k], y: c.small[k].y + few };
+    if (shape === 'over') r = keepClear(r, keep);
     out.push({ slot, x: r.x, y: r.y, w: r.w, h: r.h, big: false, float: shape === 'over' });
   });
   return out;
@@ -127,15 +156,20 @@ export function hitTile(rects, x, y, except = null) {
 }
 /** A press that moved (dx, dy) CSS px: a tap, or a drag. */
 export const isTap = (dx, dy) => Math.hypot(dx, dy) < TAP_SLOP;
+/** Is a finger at sheet point (x, y) over the Remove target at the foot of the screen (a tile let go there is removed)?
+ *  The middle two fifths of the width, the lowest fifth or so of the height: wider than the target itself, as a finger
+ *  holding a tile is not exact. */
+export const overBin = (x, y) => x >= W * 0.3 && x <= W * 0.7 && y >= H * 0.78;
 /** What a drag of tile `slot` let go at sheet point (x, y) does in `shape`: {kind: 'swap', with}, {kind: 'large', with}
  *  (one of the two is the large tile: the server makes the other large), {kind: 'float', x, y} (over: a small tile stays
- *  where it is dropped, `rect` its place as dragged) or {kind: 'back'}. */
-export function dropOf(shape, large, rects, slot, x, y, rect = null) {
+ *  where it is dropped, `rect` its place as dragged, or the nearest place clear of the player's buttons `keep`: `moved`)
+ *  or {kind: 'back'}. */
+export function dropOf(shape, large, rects, slot, x, y, rect = null, keep = []) {
   if (shape === 'over') {
     const me = (rects || []).find(r => r.slot === slot);
     if (!me || me.big || !rect) return { kind: 'back' };
-    const c = clampRect(rect);
-    return { kind: 'float', x: c.x, y: c.y };
+    const c = clampRect(rect), k = keepClear(c, keep);
+    return { kind: 'float', x: k.x, y: k.y, moved: k.x !== c.x || k.y !== c.y };
   }
   const t = hitTile(rects, x, y, slot);
   if (t == null) return { kind: 'back' };
@@ -170,6 +204,19 @@ export function normState(st) {
 /** Can tile `t` be paused? Not a live channel of a service whose own player only plays it at live (YouTube TV's, Prime
  *  Video's live channels and events: lib/multiview/services.js canPause). */
 export const pausable = (t) => !!t && !(t.sk === 'ytv' || (t.sk === 'prime' && t.live));
+/** Can tile `t` be moved through (a time bar)? A film with a length, whose service lets it be paused (lib/multiview.js
+ *  control refuses a seek on a live one). */
+export const seekable = (t) => !!t && Number(t.duration) > 0 && !t.live && pausable(t);
+/** Second `s` as a clock ("4:05", "1:02:09"); in hours too when the whole (`dur`) runs an hour or more, so the two line up. */
+export function clockOf(s, dur = 0) {
+  s = Math.max(0, Math.floor(Number(s) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0');
+  return h || dur >= 3600 ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
+}
+/** The share of a time bar `width` px wide, starting at `left`, under a finger at `x` (0 to 1). */
+export const fracAt = (x, left, width) => (width > 0 ? Math.max(0, Math.min(1, (x - left) / width)) : 0);
+/** The second a share `f` of a film `dur` long is (to a tenth; never its very end, where the server stops too). */
+export const seekTime = (f, dur) => (dur > 0 ? Math.round(Math.max(0, Math.min(dur - 1, f * dur)) * 10) / 10 : 0);
 /** What a tile shows over its picture: null while it plays; else its line ("Starting…", the source's message, "Ended"). */
 export function tileSay(t) {
   if (!t || t.status === 'playing' || t.status === 'paused') return null;

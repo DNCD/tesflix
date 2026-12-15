@@ -4,7 +4,7 @@ import { openNews, openTour, releasesFor, tourFor } from './news.js';
 import { LEVEL_SAY, followerRows, goTo, levelChip, levelSaid, levelSeg, ringedInitial, rowLevel, rowSay } from './util.js';
 import { runDiagnostics, checkSpeed, checkLocation, setup as diagSetup } from './diagnostics.js';
 import { MAX_PINS, backdrop, chrome, dockApps, goFullscreen, isTesla, lastArt, pins, renderFs, togglePin } from './app.js';
-import { GAME_QUALITY, allSections, api, forgetHome, myBuild, pref, prefs, reloadSession, session, sourceName, sources, toast, undoable, view } from './core.js';
+import { GAME_QUALITY, allSections, api, forgetHome, myBuild, pref, prefs, reloadSession, session, sized, sourceName, sources, toast, undoable, view } from './core.js';
 import { BRAND, ICONS } from './icons.js';
 import { BACK_SVG, showLogin } from './setup.js';
 import { isFriend, whoRow } from './profiles.js';
@@ -13,12 +13,14 @@ import { SERVICES, TYPES, inType, serviceOf, serviceOfKind } from './services.js
 import { answerFollow, asksWaiting, setFollowerLevel, showPicker } from './follow.js';
 import { PAD_SVG, PC_SVG, pcStatus, psStatus, setStatus } from './games.js';
 import { requestsSeen } from './signedout.js'; // (each imports the other: neither uses the other's until a page is drawn)
+import { scoresChanged } from './scores.js';
 
 // ---- Settings -----------------------------------------------------------------------------
 
 const SET_SECTIONS = [
   ['sources', 'Sources', '#30D158', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><ellipse cx="12" cy="6" rx="8" ry="3"></ellipse><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg>'],
   ['playback', 'Playback', '#0A84FF', '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2c0-.8.9-1.3 1.6-.9l10 6.4c.6.4.6 1.3 0 1.7l-10 6.4c-.7.4-1.6-.1-1.6-.9z"></path></svg>'],
+  ['scores', 'Scores', '#FF375F', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"></rect><path d="M12 5v14M6.5 10.5v3M17.5 10.5h-1.2a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1h1.2"></path></svg>'],
   ['people', 'People', '#BF5AF2', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c1-3 3.6-4.6 6.5-4.6s5.5 1.6 6.5 4.6M16 4.3a3.5 3.5 0 0 1 0 6.4M18 15.6c1.7.6 2.9 2 3.5 4.4"></path></svg>'],
   ['devices', 'Devices', '#FF9F0A', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="10" rx="2"></rect><path d="M6 18h6"></path><rect x="15.5" y="9" width="6.5" height="11.5" rx="1.8"></rect></svg>'],
   ['display', 'Display', '#BF5AF2', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>'],
@@ -26,8 +28,8 @@ const SET_SECTIONS = [
   ['about', 'About', '#636366', '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5v.5"></path></svg>'],
 ];
 // A friend's car has their own sources (YouTube sign-in), playback, phones, display and about.
-const FRIEND_SECTIONS = ['sources', 'playback', 'devices', 'display', 'about'];
-const setSections = () => SET_SECTIONS.filter(s => !isFriend() || FRIEND_SECTIONS.includes(s[0]));
+const FRIEND_SECTIONS = ['sources', 'playback', 'scores', 'devices', 'display', 'about'];
+const setSections = () => SET_SECTIONS.filter(s => (!isFriend() || FRIEND_SECTIONS.includes(s[0])) && (s[0] !== 'scores' || session.scoresOk)); // (Scores: only where the server has it, SCORES)
 const setNav = (active) => whoRow() + setSections().map(([k, label, color, icon]) => `<a href="#/settings/${k}" class="${k === active ? 'on' : ''}"><span class="set-ico" data-bg="${color}">${icon}</span>${label}${k === 'people' && session.friendRequests ? `<span class="nav-badge" aria-label="${session.friendRequests} waiting">${session.friendRequests}</span>` : ''}</a>`).join('');
 
 function seg(name, value, options) {
@@ -242,6 +244,8 @@ export async function showSettings(section = 'sources', arg) {
       <div class="group">${toggle('captions', p.captions, 'Show subtitles')}
         <div class="set-row col"><span class="set-label">Size</span>${seg('capSize', p.capSize, [['s', 'Small'], ['m', 'Standard'], ['l', 'Large']])}
         <div class="cap-preview cap-${esc(p.capSize)}"><span>Subtitles look like this.</span></div></div></div>`;
+  } else if (section === 'scores') {
+    body = `<h1>Scores</h1><div id="sc-set"><div class="group">${'<div class="set-row"><span class="grow"><span class="sk sk-line"></span></span></div>'.repeat(3)}</div></div>`;
   } else if (section === 'people') {
     body = `<h1>People</h1><div id="people"><div class="group">${'<div class="set-row who"><span class="sk sk-av"></span><span class="grow"><span class="sk sk-line"></span></span></div>'.repeat(3)}</div></div>`;
   } else if (section === 'devices') {
@@ -315,6 +319,7 @@ export async function showSettings(section = 'sources', arg) {
     });
   }
   if (section === 'people') renderPeople();
+  if (section === 'scores') renderScores();
   if ($('fs-set')) { $('fs-set').onclick = goFullscreen; renderFs(); }
   if (section === 'display') wireThisScreen();
   if (section === 'devices') {
@@ -329,6 +334,94 @@ export async function showSettings(section = 'sources', arg) {
       try { await api('/api/phone-keep', { body: { keep: b.dataset.v } }); await reloadSession(); showSettings('devices'); } catch (err) { toast(err.message); }
     });
   }
+}
+
+// ---- Settings → Scores: each person's own (lib/scores.js), saved as each control changes ----------------------------
+// The switch; the leagues as chips; favourite teams found by name in the chosen leagues' team lists (each asked for once,
+// when the search is first used) and kept as chips, a tap on one taking it off; how the strip moves; spoilers.
+let scSet = null, scLeagues = [];
+const scTeams = new Map(); // league id -> its teams (a promise), for the search and the chosen teams' logos
+const teamsOf = (id) => { if (!scTeams.has(id)) scTeams.set(id, api(`/api/scores/teams?league=${enc(id)}`).then(r => r.teams || [], () => { scTeams.delete(id); return []; })); return scTeams.get(id); };
+const scLogo = (u) => (u ? `<img src="${esc(sized(u, 96, 96))}" alt="">` : '');
+const scName = (id) => (scLeagues.find(l => l.id === id) || {}).name || '';
+function scRow(key, on, label, hint) {
+  return `<label class="set-row"><span><span class="set-label">${esc(label)}</span><span class="hint">${esc(hint)}</span></span><input type="checkbox" class="switch" data-sc="${key}" aria-label="${esc(label)}" ${on ? 'checked' : ''}></label>`;
+}
+async function renderScores() {
+  const box = $('sc-set');
+  if (!box) return;
+  try { const r = await api('/api/scores/settings'); scSet = r.settings; scLeagues = r.leagues || []; }
+  catch (err) { if (box.isConnected) box.innerHTML = `<div class="group"><div class="set-row"><span class="hint">${esc(err.message)}</span></div></div>`; return; }
+  if (!box.isConnected) return;
+  const s = scSet;
+  box.innerHTML = `<div class="group">${scRow('on', s.on, 'Scores in the player', 'Adds a scoreboard button to the player; it shows a strip under the picture.')}</div>
+    <div class="sc-needs${s.on ? '' : ' off'}" id="sc-needs">
+    <p class="group-h">Leagues</p>
+    <div class="group"><div class="set-row"><div class="chips sc-chips" role="group" aria-label="Leagues">${scLeagues.map(l => `<button type="button" class="chip${s.leagues.includes(l.id) ? ' on' : ''}" data-lg="${esc(l.id)}" aria-pressed="${s.leagues.includes(l.id)}">${scLogo(l.logo)}${esc(l.name)}</button>`).join('')}</div></div></div>
+    <p class="group-h">Favourite teams</p>
+    <div class="group"><div class="set-row col"><input class="field-s sc-find" id="sc-find" type="search" placeholder="Find a team" aria-label="Find a team" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      <div class="chips sc-chips" id="sc-found" role="group" aria-label="Teams found" hidden></div><div class="chips sc-chips" id="sc-favs" role="group" aria-label="Favourite teams"></div></div>
+      ${scRow('favFirst', s.favFirst, 'Favourites first', 'Their games lead each league.')}</div>
+    <p class="group-h">The strip</p>
+    <div class="group"><div class="set-row"><span><span class="set-label">Movement</span><span class="hint">Scrolling can be dragged; it waits a few seconds after you let go.</span></span>
+      <div class="seg sc-seg" role="radiogroup" aria-label="Movement" data-sc="move">${[['scroll', 'Scrolling'], ['page', 'A page at a time']].map(([v, label]) => `<button type="button" role="radio" aria-checked="${v === s.move}" class="${v === s.move ? 'on' : ''}" data-v="${v}">${label}</button>`).join('')}</div></div>
+      ${scRow('spoilers', s.spoilers, 'Show spoilers', 'Off blurs the scores of games still being played.')}</div>
+    </div>`;
+  drawFavs();
+  for (const id of new Set(s.teams.map(t => t.league))) teamsOf(id).then(() => drawFavs()); // (their logos)
+  const save = async (patch) => {
+    try { scSet = (await api('/api/scores/settings', { body: patch })).settings; scoresChanged(scSet); } catch (err) { toast(err.message); }
+    if ($('sc-needs')) $('sc-needs').classList.toggle('off', !scSet.on);
+  };
+  box.querySelectorAll('input.switch[data-sc]').forEach(i => { i.onchange = () => save({ [i.dataset.sc]: i.checked }); });
+  box.querySelector('.seg[data-sc="move"]').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-v]'); if (!b) return;
+    b.parentElement.querySelectorAll('button').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+    save({ move: b.dataset.v });
+  });
+  box.querySelectorAll('[data-lg]').forEach(b => { b.onclick = () => {
+    const on = !b.classList.contains('on');
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    save({ leagues: [...box.querySelectorAll('[data-lg].on')].map(x => x.dataset.lg) });
+  }; });
+  // Find a team: by name or short name, in the chosen leagues (in all of them while none is chosen); a tap adds it.
+  let found = [], seq = 0;
+  const find = $('sc-find'), list = $('sc-found');
+  const look = async () => {
+    const q = find.value.trim().toLowerCase(), me = ++seq;
+    if (q.length < 2) { list.hidden = true; list.innerHTML = ''; return; }
+    const ids = scSet.leagues.length ? scSet.leagues : scLeagues.map(l => l.id);
+    const all = (await Promise.all(ids.map(async id => (await teamsOf(id)).map(t => ({ ...t, league: id }))))).flat();
+    if (me !== seq || !list.isConnected) return;
+    const has = new Set(scSet.teams.map(t => `${t.league}|${t.id}`));
+    found = all.filter(t => !has.has(`${t.league}|${t.id}`) && (t.name.toLowerCase().includes(q) || t.abbr.toLowerCase() === q)).slice(0, 8);
+    list.innerHTML = found.length ? found.map((t, i) => `<button type="button" class="chip" data-add="${i}">${scLogo(t.logo)}${esc(t.name)} · ${esc(scName(t.league))}</button>`).join('') : '<span class="hint">No team by that name.</span>';
+    list.hidden = false;
+  };
+  let typing = 0;
+  find.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(look, 150); });
+  list.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    const t = found[Number(b.dataset.add)]; if (!t) return;
+    find.value = ''; list.hidden = true; list.innerHTML = '';
+    await save({ teams: [...scSet.teams, { league: t.league, id: t.id, abbr: t.abbr, name: t.name }] });
+    drawFavs();
+  });
+  $('sc-favs').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-rm]'); if (!b) return;
+    await save({ teams: scSet.teams.filter(t => `${t.league}|${t.id}` !== b.dataset.rm) });
+    drawFavs();
+  });
+}
+// The chosen teams, each a chip with its logo (once its league's list is here) and an × to take it off.
+async function drawFavs() {
+  const box = $('sc-favs');
+  if (!box || !scSet) return;
+  const lists = new Map(await Promise.all([...new Set(scSet.teams.map(t => t.league))].filter(id => scTeams.has(id)).map(async id => [id, await scTeams.get(id)])));
+  if (!box.isConnected) return;
+  box.innerHTML = scSet.teams.map(t => { const full = (lists.get(t.league) || []).find(x => x.id === t.id);
+    return `<button type="button" class="chip on" data-rm="${esc(`${t.league}|${t.id}`)}" aria-label="Remove ${esc(t.name)}">${scLogo(full && full.logo)}${esc(t.abbr)} · ${esc(scName(t.league))}<span class="sc-x" aria-hidden="true">✕</span></button>`; }).join('');
+  box.hidden = !scSet.teams.length;
 }
 
 // ---- Settings → Display: this screen's name, and which main screen it follows -------------------------------------

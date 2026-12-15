@@ -297,6 +297,7 @@ async function begin(item, title = '', justHere = false, byId = false) {
   } catch (err) {
     watching = false;
     toast((err && err.message) || `${nameOf(svc)} didn’t open that.`);
+    if (err && err.code === 'WEB_GATE') live(false, true); // (it asks who is watching: picked on its own page, then back here)
     if (err && err.code === 'WEB_SIGNED_OUT') { await reloadSession().catch(() => {}); showWeb(svc); }
   } finally { starting = false; }
 }

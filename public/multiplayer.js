@@ -14,6 +14,15 @@ import { W, H, cellOf, ease, epochAt, lerpRect } from './mvview.js';
 
 const FADE = 0.03;   // a switch of sound (s)
 const TURN = 16;     // pieces of sound handed to a lane's decoder each turn (as the player's own, a few at a time)
+// How a dragged tile looks: its size (k, about its middle) and how solid (a). Over the Remove target it shrinks; removed, it
+// falls away to nothing where it was let go.
+const LOOKS = { '': { k: 1, a: 1 }, hot: { k: 0.55, a: 0.75 }, gone: { k: 0.05, a: 0 } };
+// A change {from, to, at (performance.now), ms} easing on the app's curve: the share of it done now (all, with no time).
+const doneOf = (e) => (e && e.ms > 0 ? ease((performance.now() - e.at) / e.ms) : 1);
+const easing = (e) => !!e && e.ms > 0 && performance.now() - e.at < e.ms;
+const lookNow = (e) => { const n = doneOf(e); return { k: e.from.k + (e.to.k - e.from.k) * n, a: e.from.a + (e.to.a - e.from.a) * n }; };
+const shadeNow = (e) => (e ? e.from + (e.to - e.from) * doneOf(e) : 0);
+const scaled = (r, k) => (k === 1 ? r : { x: r.x + (r.w * (1 - k)) / 2, y: r.y + (r.h * (1 - k)) / 2, w: r.w * k, h: r.h * k });
 
 export class MultiPlayer extends Player {
   constructor(canvas, urlFor, opts = {}) {
@@ -27,7 +36,9 @@ export class MultiPlayer extends Player {
     this.epochs = [];     // the sheet's packings (mvview.js epochAt)
     this.shown = [];      // where this screen draws each tile, in drawing order
     this.anim = null;     // a change of places easing: {from: Map slot -> rect, at, ms}
-    this.drag = null;     // {slot, rect}: a tile under the finger
+    this.drag = null;     // {slot, rect, look, fx}: a tile under the finger (fx: its look easing, LOOKS)
+    this.out = null;      // {slot, rect, fx}: a tile removed by a drag, falling away where it was let go
+    this.shade = null;    // {from, to, at, ms}: the dark at the foot while a tile is dragged, easing in or out (0 to 1)
     this.frozen = new Map(); // slot -> {frame, cell}: drawn from this copy, not the stream
     this.last = null; this.lastTs = 0; // a copy of the last frame drawn, and its time: drawn again between frames
     this.scale = 1;       // CSS px a sheet pixel (the heard tile's line is 3 CSS px)
@@ -163,21 +174,36 @@ export class MultiPlayer extends Player {
     g.fillStyle = '#000';
     g.fillRect(0, 0, W, H);
     const now = this._rectsNow(), ep = epochAt(this.epochs, this.lastTs);
-    const order = this.shown.map(r => r.slot);
-    if (this.drag) order.push(order.splice(order.indexOf(this.drag.slot), 1)[0]); // (the tile being dragged, over the others)
+    const order = this.shown.map(r => r.slot), dragged = this.drag && order.includes(this.drag.slot) ? this.drag.slot : null;
+    if (dragged != null) order.push(order.splice(order.indexOf(dragged), 1)[0]); // (the tile being dragged, over the others)
+    const tile = (slot, at, alpha = 1) => {
+      const fz = this.frozen.get(slot), f = fz ? fz.frame : frame, c = fz ? fz.cell : cellOf(ep, slot);
+      if (!f || !c || !(alpha > 0)) return;
+      g.globalAlpha = alpha; this._cut(f, c, at); g.globalAlpha = 1;
+    };
+    const look = dragged != null ? lookNow(this.drag.fx) : null;
     for (const slot of order) {
       const at = now.get(slot);
       if (!at) continue;
-      const fz = this.frozen.get(slot), f = fz ? fz.frame : frame, c = fz ? fz.cell : cellOf(ep, slot);
-      if (f && c) this._cut(f, c, at);
+      if (slot === dragged) this._shade(); // (the dark at the foot lies over the others, under the tile being dragged)
+      tile(slot, at, slot === dragged ? look.a : 1);
+    }
+    if (dragged == null) this._shade();
+    // A tile removed by a drag: it falls away where it was let go (its cell is still in the frames already here).
+    if (this.out) {
+      const o = this.out, l = lookNow(o.fx);
+      if (!easing(o.fx)) this.out = null; else tile(o.slot, scaled(o.rect, l.k), l.a);
     }
     // The heard tile: a white line 3 px wide on the screen, just inside its edge (in the sheet's pixels, as scaled to fit).
     const h = now.get(this.heard);
     if (h && this.tiles.length > 1) {
       const lw = 3 / (this.scale || 1);
+      g.globalAlpha = this.heard === dragged ? look.a : 1;
       g.strokeStyle = '#fff'; g.lineWidth = lw;
       g.strokeRect(h.x + lw / 2, h.y + lw / 2, h.w - lw, h.h - lw);
+      g.globalAlpha = 1;
     }
+    if (this.out || easing(this.shade) || (this.drag && easing(this.drag.fx))) this.dirty = true; // (drawn again next turn until each has finished)
     // A small copy for whoever asked (the small player, while the viewer itself is put away): the view as it is drawn here.
     const m = this.mirror;
     if (m && m.isConnected) { try { (m._ctx || (m._ctx = m.getContext('2d'))).drawImage(this.canvas, 0, 0, W, H, 0, 0, m.width, m.height); } catch {} }
@@ -194,13 +220,22 @@ export class MultiPlayer extends Player {
     x1 = Math.min(x1, fw); y1 = Math.min(y1, fh);
     if (x1 > x0 && y1 > y0) this.ctx2d.drawImage(frame, x0, y0, x1 - x0, y1 - y0, at.x, at.y, at.w, at.h);
   }
-  // Where each tile is drawn at this moment: on its way from where it was while a change eases, under the finger while dragged.
+  // The dark at the foot of the screen while a tile is dragged (toward the Remove target: public/multiview.js).
+  _shade() {
+    const v = shadeNow(this.shade);
+    if (!(v > 0)) return;
+    const g = this.ctx2d, gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0.55, 'rgba(0,0,0,0)'); gr.addColorStop(1, `rgba(0,0,0,${(0.7 * v).toFixed(3)})`);
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  }
+  // Where each tile is drawn at this moment: on its way from where it was while a change eases, under the finger while
+  // dragged (at the size its look has reached, about its middle).
   _rectsNow() {
     const out = new Map(), a = this.anim;
     let k = 1;
     if (a) { k = ease((performance.now() - a.at) / a.ms); if (k >= 1) this.anim = null; }
     for (const r of this.shown) out.set(r.slot, a && a.from.has(r.slot) ? lerpRect(a.from.get(r.slot), r, k) : r);
-    if (this.drag) out.set(this.drag.slot, this.drag.rect);
+    if (this.drag) out.set(this.drag.slot, scaled(this.drag.rect, lookNow(this.drag.fx).k));
     return out;
   }
 
@@ -215,8 +250,29 @@ export class MultiPlayer extends Player {
   }
   /** The packings of the sheet, as the server keeps them ([{s, cells}], mvview.js mergeEpochs). */
   setEpochs(list) { this.epochs = Array.isArray(list) ? list : []; this.dirty = true; }
-  /** Tile `slot` under the finger, drawn at `rect` (sheet pixels); null: let go. */
-  setDrag(slot, rect) { this.drag = rect ? { slot, rect } : null; this.dirty = true; }
+  /** Tile `slot` under the finger, drawn at `rect` (sheet pixels), looking `look` ('' or 'hot': over the Remove target),
+   *  eased there over `ms`; null: let go. */
+  setDrag(slot, rect, look = '', ms = 0) {
+    if (!rect) { this.drag = null; this.dirty = true; return; }
+    const was = this.drag && this.drag.slot === slot ? this.drag : null, to = LOOKS[look] || LOOKS[''];
+    const fx = !was ? { from: to, to, at: 0, ms: 0 } : was.look !== look ? { from: lookNow(was.fx), to, at: performance.now(), ms } : was.fx;
+    this.drag = { slot, rect, look, fx };
+    this.dirty = true;
+  }
+  /** The tile being dragged was let go over the Remove target: it falls away there over `ms` (it is no longer shown). */
+  dropOut(slot, ms = 0) {
+    const d = this.drag;
+    this.drag = null;
+    this.out = d && d.slot === slot && ms > 0 ? { slot, rect: d.rect, fx: { from: lookNow(d.fx), to: LOOKS.gone, at: performance.now(), ms } } : null;
+    this.dirty = true;
+  }
+  /** The dark at the foot of the screen, in (`on`) or out, over `ms`. */
+  setShade(on, ms = 0) {
+    const v = shadeNow(this.shade), to = on ? 1 : 0;
+    if (this.shade && this.shade.to === to) return;
+    this.shade = { from: v, to, at: performance.now(), ms };
+    this.dirty = true;
+  }
   /** Stop drawing tile `slot` from the stream (and stop hearing it): what it showed last stays, until thaw(). */
   freeze(slot) {
     if (this.frozen.has(slot)) return;

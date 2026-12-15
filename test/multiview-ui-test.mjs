@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pack } from '../public/mvlayout.js';
-import { W, H, FULL_SAY, TAP_SLOP, anchorAt, arrange, cellOf, clampRect, contain, dropOf, ease, epochAt, hitTile, isTap, keepAnchor, largeOf, lerpRect, makeAdding, mergeEpochs, normState, ownOrder, pausable, swapOrder, tileSay, tileTime, toSheet } from '../public/mvview.js';
+import { W, H, CORNER, FULL_SAY, KEEP, TAP_SLOP, anchorAt, arrange, cellOf, clampRect, clockOf, contain, dropOf, ease, epochAt, fracAt, hitTile, isTap, keepAnchor, keepClear, largeOf, lerpRect, makeAdding, mergeEpochs, normState, overBin, overlaps, ownOrder, pausable, seekable, seekTime, swapOrder, tileSay, tileTime, toSheet } from '../public/mvview.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -103,6 +103,47 @@ const of = (rects, slot) => rects.find(r => r.slot === slot);
   const ov = dropOf('over', 0, o, 2, 0, 0, { x: -30, y: 50, w: 480, h: 270 });
   check(ov.kind === 'float' && ov.x === 0 && ov.y === 50, 'over: a small tile stays where it is let go, kept on the sheet');
   check(dropOf('over', 0, o, 0, 10, 10, { x: 10, y: 10, w: 1440, h: 810 }).kind === 'back', 'over: the large one isn’t moved');
+  // The Remove target at the foot.
+  check(overBin(W / 2, H - 60) && overBin(W * 0.3, H * 0.78) && !overBin(W / 2, H / 2) && !overBin(100, H - 60) && !overBin(W - 100, H - 60), 'overBin: the foot’s middle is the Remove target; the middle of the screen and the foot’s corners aren’t');
+}
+
+// ---- Small tiles keep clear of the player's own buttons (full screen layout) ---------------------------------------------
+{
+  const [close, spk, pill, corner] = KEEP, free = (r, keep = KEEP) => !keep.some(k => overlaps(r, k));
+  const inSheet = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H;
+  check(close.x < 100 && close.y < 100 && spk.x > W - 100 && spk.y < 100 && pill.x > W - 120 && pill.y < H / 2 && pill.y + pill.h > H / 2 && corner.x === 0 && corner.y + corner.h === H && corner.w === CORNER.w,
+    'KEEP: the close button at the top left, the large tile’s speaker at the top right, the layout pill at the right edge’s middle, the controls’ corner at the bottom left');
+  check(overlaps({ x: 0, y: 0, w: 10, h: 10 }, { x: 5, y: 5, w: 10, h: 10 }) && !overlaps({ x: 0, y: 0, w: 10, h: 10 }, { x: 10, y: 0, w: 10, h: 10 }), 'overlaps: sharing an edge isn’t overlapping');
+  const at = { x: 700, y: 300, w: 480, h: 270 };
+  check(rect(keepClear(at, KEEP)) === rect(at), 'keepClear: a tile clear of every button stays where it is');
+  // Let go on each of the four buttons: it moves the least it can to be clear of all of them, and stays on the sheet.
+  const drops = { 'the close button': { x: 10, y: 10 }, 'the large tile’s speaker': { x: 1500, y: 0 }, 'the layout pill': { x: 1500, y: 400 }, 'the controls’ corner': { x: 100, y: 800 } };
+  for (const [what, p] of Object.entries(drops)) {
+    const r = { ...p, w: 480, h: 270 }, k = keepClear(r, KEEP), d = Math.hypot(k.x - r.x, k.y - r.y);
+    // (No clear place nearer: every place within that distance, on a 4 px grid, touches a button or leaves the sheet.)
+    let nearer = false;
+    for (let x = Math.max(0, r.x - d); x <= Math.min(W - r.w, r.x + d) && !nearer; x += 4) for (let y = Math.max(0, r.y - d); y <= Math.min(H - r.h, r.y + d); y += 4) if (Math.hypot(x - r.x, y - r.y) < d - 6 && free({ x, y, w: r.w, h: r.h })) { nearer = true; break; }
+    check(free(k) && inSheet(k) && !nearer && d > 0, `keepClear: let go on ${what} at ${rect(r)}, it slides ${Math.round(d)} px to ${rect(k)}, the nearest clear place`);
+  }
+  check(rect(keepClear({ x: 1500, y: 0, w: 480, h: 270 }, [])) === '1440,0 480×270', 'keepClear: no buttons, only kept on the sheet');
+  // Measured on another screen (sheet px, scaled): fractions are kept clear of, outward.
+  const odd = [{ x: 30.4, y: 20.7, w: 90.3, h: 90.3 }];
+  const k2 = keepClear({ x: 40, y: 40, w: 480, h: 270 }, odd);
+  check(free(k2, odd) && Number.isInteger(k2.x) && Number.isInteger(k2.y), `keepClear: a button measured with fractions is kept clear of, on whole pixels (${rect(k2)})`);
+  // The first places, and places kept from before, obey it too.
+  const o = arrange('over', 0, [0, 1, 2, 3], null, {}, KEEP);
+  check(o.slice(1).every(r => free(r)) && rect(of(o, 1)) === '1416,786 480×270' && rect(of(o, 3)) === '424,786 480×270', 'arrange over: the small tiles’ first places, along the foot, are already clear of every button (unchanged)');
+  const kept = arrange('over', 0, [0, 1, 2, 3], null, { 1: { x: 0, y: 0 }, 2: { x: 1440, y: 400 }, 3: { x: 0, y: 810 } }, KEEP);
+  check(kept.slice(1).every(r => free(r) && inSheet(r)), `arrange over: places kept from before on a button are moved clear (${kept.slice(1).map(rect).join(' | ')})`);
+  check(rect(of(arrange('over', 0, [0, 1], null, { 1: { x: 0, y: 0 } }, []), 1)) === '0,0 480×270', 'arrange over: with no buttons given, a kept place is kept as it was');
+  const g = arrange('grid', null, [0, 1, 2, 3], null, {}, KEEP);
+  check(rect(of(g, 0)) === '0,0 960×540', 'arrange: the grid and beside aren’t moved for the buttons (their tiles fill the screen)');
+  // A drop.
+  const o3 = arrange('over', 0, [0, 1, 2], null, {}, KEEP);
+  const onPill = dropOf('over', 0, o3, 1, 0, 0, { x: 1500, y: 400, w: 480, h: 270 }, KEEP), clear = dropOf('over', 0, o3, 1, 0, 0, { x: 700, y: 300, w: 480, h: 270 }, KEEP);
+  check(onPill.kind === 'float' && onPill.moved && free({ ...onPill, w: 480, h: 270 }) && clear.kind === 'float' && !clear.moved && clear.x === 700, 'dropOf over: let go on the layout pill, it goes to the nearest clear place (moved, so it slides); let go clear, it stays');
+  const both = arrange('over', 0, [0, 1, 2], null, { 1: { x: 700, y: 300 }, 2: { x: 800, y: 350 } }, KEEP);
+  check(rect(of(both, 1)) === '700,300 480×270' && rect(of(both, 2)) === '800,350 480×270', 'small tiles may lie over each other: only the buttons are kept clear of');
 }
 
 // ---- The server's state as read here ---------------------------------------------------------------------------------------
@@ -116,6 +157,23 @@ const of = (rects, slot) => rects.find(r => r.slot === slot);
     'tileSay: a tile that isn’t playing says why, in its cell');
   check(pausable({ sk: 'netflix', live: false }) && pausable({ sk: 'prime', live: false }) && pausable({ sk: 'plex', live: true }) && !pausable({ sk: 'ytv', live: true }) && !pausable({ sk: 'prime', live: true }),
     'pausable: every tile but a live one its service plays only at live (YouTube TV, a Prime Video channel or event): no pause there');
+}
+
+// ---- A film's time bar --------------------------------------------------------------------------------------------------------
+{
+  check(seekable({ sk: 'test', duration: 120 }) && seekable({ sk: 'prime', duration: 5400, live: false }) && !seekable({ sk: 'test', duration: 0 }) && !seekable({ sk: 'plex', duration: 0, live: true }) && !seekable({ sk: 'ytv', duration: 3600 }) && !seekable({ sk: 'prime', duration: 3600, live: true }) && !seekable(null),
+    'seekable: a film with a length has a time bar; a live channel, one not yet known to have a length, and a service played only at live have none');
+  check(clockOf(0) === '0:00' && clockOf(65.9) === '1:05' && clockOf(3725) === '1:02:05' && clockOf(65, 5400) === '0:01:05' && clockOf(5400, 5400) === '1:30:00' && clockOf(-3) === '0:00' && clockOf(NaN) === '0:00',
+    'clockOf: m:ss, or h:mm:ss when the film runs an hour or more (so the two times line up); never below nothing');
+  check(fracAt(100, 100, 200) === 0 && fracAt(200, 100, 200) === 0.5 && fracAt(300, 100, 200) === 1 && fracAt(50, 100, 200) === 0 && fracAt(999, 100, 200) === 1 && fracAt(150, 100, 0) === 0,
+    'fracAt: the share of the bar under the finger, held to the bar past either end');
+  check(seekTime(0.5, 120) === 60 && seekTime(0, 120) === 0 && seekTime(1, 120) === 119 && seekTime(0.3333, 120) === 40 && seekTime(0.5, 0) === 0,
+    'seekTime: the second that share is (a tenth at most), short of the very end');
+  // On a small tile (480×270 on a 1920×1080 screen) and the large one: the bar, inside its pill, is where the finger is.
+  for (const [what, w] of [['a small tile', 480], ['the large one', 1920]]) {
+    const pillW = Math.min(w - 20, 400), barW = pillW - 32 - 2 * (12 + 40), left = 10 + 16 + 40 + 12;
+    check(barW > 120 && seekTime(fracAt(left + barW * 0.25, left, barW), 120) === 30, `${what}: the bar is ${barW} px long, a quarter of the way along is 0:30 of a 2:00 film`);
+  }
 }
 
 // ---- Adding tiles from the app's pages (the server and the player stood in) -----------------------------------------------

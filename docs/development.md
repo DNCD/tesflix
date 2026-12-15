@@ -32,6 +32,7 @@ The owners' guide is [`docs/settings.md`](settings.md). Keep it in step with thi
 | `PARAMOUNTPLUS` | on | `0` removes Paramount+ (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
 | `HULU` | on | `0` removes Hulu (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
 | `CRUNCHYROLL` | on | `0` removes Crunchyroll (each person signs in to their own account; see [docs/settings.md](settings.md#disney-hbo-max-paramount-hulu-and-crunchyroll)) |
+| `SCORES` | on | `0` removes Scores (each person turns it on and picks leagues and teams; ESPN's public scoreboard, read by the server; see [docs/settings.md](settings.md#files-and-updates)). `SCORES_URL` points it at a stand-in, for tests only |
 | `BROWSER_MEMORY_GB` | `8` | memory the hidden browsers may use at most: one for each person and each service of theirs that plays on its own web page, about 0.75 GB each while it runs |
 | `BROWSERS_PER_PERSON` | `3` | how many of those services one person plays at once, across their screens |
 

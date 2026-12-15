@@ -18,6 +18,7 @@ import { playWeb } from './web.js';
 import { playYtv } from './youtubetv.js';
 import { isWeb } from './services.js';
 import { isOne, mayPlay } from './takeover.js';
+import { toggleScores } from './scores.js';
 import { epCard, epCode } from './cards.js';
 import { EP_SPEEDS, music, spotifySeek, stopMusic } from './music.js';
 import { carId, carQueue, isRear, lastPublish, playNext, pointFollower, publishState, removeWatcher, renderNext, setWatcherLevel, watchers, watchingLine, wirePhoneButton } from './phones.js';
@@ -980,6 +981,44 @@ function wirePip() {
 // (The same for every kind of video: the X stops it; Picture in picture, or a swipe down on the
 // picture, keeps it playing small. Not the browser's own player, which can't be copied small.)
 const keeps = () => !!current && !!player && (current.pipWanted || current.mini) && player.state !== 'error' && player.state !== 'ended' && player.state !== 'idle';
+// A film in the small player: press anywhere along its bottom line and drag (or tap) to move through it. While held the
+// line lifts into a track with a knob and the second line of text gives the time; the film goes there on letting go.
+// Arrow keys move 10 s. (The press is kept from the card: it is not a drag of the small player, nor "open".)
+function wireMiniSeek(m) {
+  const s = m.querySelector('.mini-seek'), sub = m.querySelector('.mini-txt span');
+  if (!s) return;
+  let held = null, was = '';
+  const dur = () => (player && !current.live && player.duration ? player.duration : 0);
+  const at = (x) => { const r = s.getBoundingClientRect(), pad = 18; return Math.max(0, Math.min(1, (x - r.left - pad) / Math.max(1, r.width - pad * 2))); };
+  const show = (f) => { const d = dur(); $('mini-prog').style.width = `${f * 100}%`; if (sub && d) sub.textContent = `${fmt(d * f)} of ${fmt(d)}`; };
+  const end = (go) => {
+    if (!held) return;
+    const f = held.pct; held = null;
+    m.classList.remove('seeking'); seeking = false;
+    if (sub) sub.textContent = was;
+    const d = dur();
+    if (go && d) player.seek(Math.min(f * d, Math.max(0, d - 1)));
+    renderTime();
+  };
+  s.addEventListener('pointerdown', (e) => {
+    if (!dur() || e.button > 0) return;
+    e.preventDefault(); e.stopPropagation();
+    try { s.setPointerCapture(e.pointerId); } catch {}
+    held = { id: e.pointerId, pct: at(e.clientX) }; was = sub ? sub.textContent : '';
+    seeking = true; m.classList.add('seeking');
+    show(held.pct);
+  });
+  s.addEventListener('pointermove', (e) => { if (held && e.pointerId === held.id) { held.pct = at(e.clientX); show(held.pct); } });
+  s.addEventListener('pointerup', (e) => { if (held && e.pointerId === held.id) end(true); });
+  s.addEventListener('pointercancel', () => end(false));
+  s.addEventListener('click', (e) => e.stopPropagation());
+  s.addEventListener('keydown', (e) => {
+    const k = e.key === 'ArrowRight' ? 10 : e.key === 'ArrowLeft' ? -10 : 0, d = dur();
+    if (!k || !d) return;
+    e.preventDefault(); e.stopPropagation();
+    player.seek(Math.max(0, Math.min(d - 1, player.currentTime + k)));
+  });
+}
 function renderVmini() {
   const m = $('mini'), paused = player.state === 'paused';
   m.classList.add('vmini');
@@ -988,17 +1027,21 @@ function renderVmini() {
   const skip = (v, id, label) => current.live && !liveBack() ? '' : `<button type="button" class="skip" data-v="${v}" aria-label="${label}">${$(id).innerHTML}</button>`;
   const ctl = `<div class="mini-ctl">${skip('rew', 'p-rew', 'Back 10 seconds')}<button type="button" data-v="toggle" aria-label="${paused ? 'Play' : 'Pause'}">${paused ? V_PLAY : V_PAUSE}</button>${skip('fwd', 'p-fwd', 'Forward 30 seconds')}<button type="button" data-v="stop" aria-label="Stop">${V_STOP}</button></div>`;
   const back = `aria-label="Back to ${esc(current.title || 'the episode')}"`;
+  // The line along the bottom: for a film, also where you move through it (pressed and dragged, as the music player's: wireMiniSeek below). A channel's and a multi-view's only shows.
+  const bar = current.live || current.sk === 'multi' ? '<div class="mini-bar"><i id="mini-prog"></i></div>'
+    : '<div class="mini-seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><div class="mini-bar"><i id="mini-prog"><b class="mini-knob"></b></i></div></div>';
   // With the picture: a small player of its own in the corner (the picture on top, big enough to
   // watch). With the sound alone: the ordinary bar, with the cover.
   m.classList.toggle('pip', !current.audioOnly);
   pipCorner(current.audioOnly ? '' : adding() ? 'br' : pref.get('pipCorner', 'br')); // (adding tiles to a multi-view: its bar is at the bottom left, public/mvadd.js)
   m.style.width = current.audioOnly ? '' : `${pipWidth(pref.get('pipWidth', 460))}px`;
   m.innerHTML = current.audioOnly
-    ? `<button class="mini-open" type="button" data-v="open" ${back}>${current.thumb ? `<img src="${sized(current.thumb, 112, 112)}" alt="">` : '<span class="mini-noart"></span>'}${txt}</button>${ctl}<div class="mini-bar"><i id="mini-prog"></i></div>`
+    ? `<button class="mini-open" type="button" data-v="open" ${back}>${current.thumb ? `<img src="${sized(current.thumb, 112, 112)}" alt="">` : '<span class="mini-noart"></span>'}${txt}</button>${ctl}${bar}`
     : `<button class="pip-open" type="button" data-v="open" ${back}><canvas class="mini-pip" id="mini-pip" width="640" height="360"></canvas></button>
-      <div class="pip-row"><button class="mini-open" type="button" data-v="open" tabindex="-1" aria-hidden="true">${txt}</button>${ctl}</div><div class="mini-bar"><i id="mini-prog"></i></div>
+      <div class="pip-row"><button class="mini-open" type="button" data-v="open" tabindex="-1" aria-hidden="true">${txt}</button>${ctl}</div>${bar}
       <div class="pip-size" role="separator" aria-label="Drag to resize"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M 26.9 29.4 A 18 18 0 0 1 10.6 13.1"></path></svg></div>`;
   m.hidden = false;
+  wireMiniSeek(m);
   player.mirror = $('mini-pip') || null;
   if (player.mirror) { try { player.mirror.getContext('2d').drawImage($('screen'), 0, 0, player.mirror.width, player.mirror.height); } catch {} } // (the picture at once, not black until the next frame)
   renderTime();
@@ -1136,6 +1179,8 @@ export function wirePlayer() {
   $('p-pip').onclick = (e) => { e.stopPropagation(); goPip($('player').getBoundingClientRect()); };
   // Multi-view: what plays goes small, and Play anywhere adds a tile to it (public/mvadd.js).
   $('p-mv').onclick = (e) => { e.stopPropagation(); startAdding(); };
+  // Scores: the strip under the picture shows or goes (public/scores.js).
+  $('p-sc').onclick = (e) => { e.stopPropagation(); toggleScores(); showControls(); };
   // Screens are following this one: their menu (each one's level, and Stop: on its own until this title ends).
   $('p-rear').onclick = (e) => { e.stopPropagation(); if (!$('p-menu').hidden && $('p-menu').dataset.kind === 'rear') closeMenu(); else openMenu('rear'); };
   // The mini bar, while it holds an episode's video.
@@ -1156,7 +1201,7 @@ export function wirePlayer() {
   pl.addEventListener('pointerdown', (e) => {
     sw = null;
     if (!current || !player || current.mini || !e.isPrimary) return;
-    if (e.target.closest('button, input, a, .menu, .vbright, .seek-wrap, .p-tools, .transport, .perror, .p-upnext')) return;
+    if (e.target.closest('button, input, a, .menu, .vbright, .seek-wrap, .p-tools, .transport, .perror, .p-upnext, .sc-strip')) return;
     if (onPhone() && e.target.closest('.p-under')) return; // (an upright phone's controls and episodes scroll under the picture: a drag there is theirs)
     sw = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false, dy: 0 };
   });

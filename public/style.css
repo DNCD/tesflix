@@ -390,7 +390,8 @@ body.scrolled:has(#bb) .bar { background: linear-gradient(var(--bg) 30%, rgba(5,
 /* The music mini player's line is also where you move through the song: a strip along the bottom
    edge takes the press (its buttons stay above it); held, the line lifts into a track with a knob. */
 .mini-seek { position: absolute; left: 0; right: 0; bottom: 0; height: 24px; z-index: 1; touch-action: none; cursor: pointer; }
-.mini > .mini-ctl { position: relative; z-index: 2; }
+.mini > .mini-ctl, .mini.pip .pip-row .mini-ctl { position: relative; z-index: 2; } /* (the small video player's buttons too: its line is moved through the same way, public/playback.js wireMiniSeek) */
+.mini.pip .mini-seek { height: 30px; cursor: pointer; }
 .mini-seek .mini-bar { transition: left .16s ease, right .16s ease, bottom .16s ease, height .16s ease, border-radius .16s ease; }
 .mini-seek .mini-bar i { position: relative; }
 .mini-knob { position: absolute; right: -7px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--fg); box-shadow: 0 2px 8px rgba(0,0,0,.5); transform: scale(0); transition: transform .16s ease; }
@@ -645,6 +646,17 @@ body:has(#yt-body)::after { content: ''; position: fixed; inset: 0; z-index: -1;
 button.add-row { width: 100%; background: none; border: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; } /* (a button looks like the links beside it) */
 .field-s { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.35); color: var(--fg); width: min(320px, 60vw); }
 .rename { display: flex; gap: 8px; align-items: center; }
+/* Settings → Scores (public/settings.js): leagues and teams as chips, a search the row's width; off, the rest waits greyed. */
+.sc-chips { margin: 0; }
+.sc-chips:empty { display: none; }
+.sc-chips .chip { gap: 8px; cursor: pointer; font: inherit; font-size: 16px; font-weight: 600; }
+.sc-chips .chip img { width: 26px; height: 26px; margin-left: -6px; object-fit: contain; }
+.sc-chips .sc-x { margin-left: 2px; font-size: 14px; }
+.set-row .field-s.sc-find { width: 100%; box-sizing: border-box; min-height: 52px; padding: 0 20px; border-radius: 26px; border: 0; background: rgba(255,255,255,.08); font: inherit; }
+.set-row.col:has(.sc-find) { gap: 14px; }
+.sc-seg { flex: none; }
+.sc-seg button { padding: 0 16px; white-space: nowrap; }
+.sc-needs.off { opacity: .4; pointer-events: none; }
 .cap-preview { height: 130px; border-radius: 16px; background: linear-gradient(135deg, #2b3440, #151a20); display: flex; align-items: flex-end; justify-content: center; padding: 14px; margin-top: 6px; }
 .diag-row { display: grid; grid-template-columns: 16px 280px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); min-height: 52px; }
 .diag-row:last-child { border-bottom: 0; }
@@ -763,6 +775,17 @@ img.ta-cover { object-fit: cover; }
 @keyframes ta-mv { 0% { opacity: 0; } 1.5%, 25% { opacity: 1; } 26.5%, 100% { opacity: 0; } }
 .ta-mv-pill { display: flex; gap: 2px; padding: 4px; border-radius: 26px; background: #26262A; color: var(--fg-2); }
 .ta-mv-pill i { width: 44px; height: 44px; border-radius: 22px; display: grid; place-items: center; } .ta-mv-pill i.on { background: var(--fg); color: var(--bg); } .ta-mv-pill svg { width: 22px; height: 22px; }
+/* Scores' slide: the player with the strip under the picture (the picture ends above it), the button pressed. */
+.ta-sc { width: 100%; aspect-ratio: 16 / 9; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; border-radius: 18px; border: 3px solid #5A5A61; background: #000; }
+.ta-sc-pic { position: relative; flex: 1; background: linear-gradient(135deg, #1f3f8a, #0f1d44 55%, #1d4a2c); }
+.ta-sc-btn { position: absolute; right: 12px; top: 12px; width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; background: var(--fg); color: var(--bg); } .ta-sc-btn svg { width: 22px; height: 22px; }
+.ta-sc-strip { flex: none; height: 15%; display: flex; align-items: stretch; overflow: hidden; font-size: 13px; font-weight: 650; white-space: nowrap; background: #141416; border-top: 1px solid rgba(255,255,255,.1); }
+.ta-sc-tab { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 12px; font-weight: 800; background: #26262A; border-right: 1px solid rgba(255,255,255,.14); }
+.ta-sc-run { display: flex; align-items: center; }
+.ta-sc-g { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-right: 1px solid rgba(255,255,255,.1); }
+.ta-sc-g b { font-weight: 750; font-variant-numeric: tabular-nums; } .ta-sc-g small { color: var(--fg-2); font-size: 11px; } .ta-sc-g small.live { color: #FF6166; }
+.ta-sc i { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.ta-sc .c0 { background: #D50A0A; } .ta-sc .c1 { background: #4F2683; } .ta-sc .c2 { background: #002244; box-shadow: inset 0 0 0 2px #C60C30; } .ta-sc .c3 { background: #E31837; } .ta-sc .c4 { background: #FB4F14; } .ta-sc .c5 { background: #A71930; } .ta-sc .c6 { background: #FF3C00; }
 .ta-held { width: 100%; display: flex; gap: 16px; align-items: flex-start; }
 .ta-held > i { flex: 1 1 0; height: 150px; border-radius: 18px; background: #3A2A23; border: 3px solid var(--fg); box-sizing: border-box; }
 .ta-held > div { flex: 1 1 0; border-radius: 18px; background: #26262A; padding: 8px; display: grid; gap: 6px; font-size: 16px; font-weight: 600; }
@@ -782,7 +805,8 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
 /* A multi-view (public/multiview.js): each tile has controls of its own; of the player's, only close stays (and a following
    screen's volume). The layout pill takes the brightness strip's place at the right edge. */
 #player.multi :is(.p-tools, .p-bottom, .transport, #p-bright, #p-skip, #p-upnext, .p-eps, #captions, .p-watch) { display: none !important; }
-#player:not(.multi) :is(.mv-pill, .mv-layer) { display: none; }
+#player:not(.multi) :is(.mv-pill, .mv-layer, .mv-bin, .mv-undo) { display: none; }
+#player.multi { user-select: none; -webkit-user-select: none; } /* (a mouse drag of a tile selects no text: a later press inside a selection would drag that text, not the tile) */
 .follow #p-mv { display: none; }
 .mv-pill { position: absolute; right: 36px; top: 50%; transform: translateY(-50%); z-index: 6; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 30px; }
 .mv-pill { transition: opacity .25s; }
@@ -803,10 +827,78 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
 .mv-ctl .cap.icon { width: 48px; padding: 0; }
 .mv-live { gap: 8px; font-size: 16px; }
 .mv-live i { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
-.mv-tile:not(.sel) .mv-ctl { display: none; }
-.mv-spk, .mv-ctl { transition: opacity .2s cubic-bezier(.2,.8,.2,1); }
-.controls.hide ~ .mv-layer :is(.mv-spk, .mv-ctl), .mv-layer.dragging :is(.mv-spk, .mv-ctl) { opacity: 0; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .mv-spk, .mv-ctl { transition: none; } }
+/* A film's time bar, over its controls (the same 10 px in; at most 400 wide, so the large tile's corner stays small:
+   mvview.js CORNER). The bar itself is 48 high to press; its line, filled to --pct (multiview.js renderTime), and a knob. */
+.mv-time { position: absolute; left: 10px; bottom: 76px; width: calc(100% - 20px); max-width: 400px; box-sizing: border-box; height: 50px; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-radius: 25px; pointer-events: auto; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mv-time, .mv-bin, .mv-undo { -webkit-user-select: none; user-select: none; } /* (a mouse's drag across the screen selects no times: a press in a selection would drag that text, not a tile) */
+.mv-seek { position: relative; flex: 1 1 auto; min-width: 0; height: 48px; touch-action: none; cursor: pointer; --pct: 0%; }
+.mv-seek::before, .mv-fill { content: ''; position: absolute; left: 0; top: 50%; height: 6px; margin-top: -3px; border-radius: 3px; }
+.mv-seek::before { right: 0; background: rgba(255,255,255,.22); }
+.mv-fill { width: var(--pct); background: var(--fg); }
+.mv-knob { position: absolute; left: var(--pct); top: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: var(--fg); box-shadow: 0 2px 8px rgba(0,0,0,.5); transition: transform .12s; }
+.mv-seek.held .mv-knob { transform: scale(1.3); }
+.mv-seek:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 8px; }
+.mv-tile:not(.sel) :is(.mv-ctl, .mv-time) { display: none; }
+.mv-spk, .mv-ctl, .mv-time { transition: opacity .2s cubic-bezier(.2,.8,.2,1); }
+.controls.hide ~ .mv-layer :is(.mv-spk, .mv-ctl, .mv-time), .mv-layer.dragging :is(.mv-spk, .mv-ctl, .mv-time) { opacity: 0; pointer-events: none; }
+/* While a tile is dragged: the Remove target at the foot, red with the tile over it (multiview.js; the dark toward it is
+   drawn on the picture, multiplayer.js). After a removal, a moment to undo it, in the same place. */
+.mv-bin, .mv-undo { position: absolute; left: 50%; bottom: 54px; z-index: 7; height: 72px; box-sizing: border-box; display: flex; align-items: center; border-radius: 36px; }
+.mv-bin { gap: .6em; padding: 0 1.5em; font-size: 22px; font-weight: 650; color: var(--fg); opacity: 0; pointer-events: none; transform: translateX(-50%) scale(.9); transition: transform .2s cubic-bezier(.2,.8,.2,1), opacity .2s, background-color .15s, color .15s, border-color .15s; }
+.mv-bin svg { width: 1.3em; height: 1.3em; }
+.mv-layer.dragging ~ .mv-bin { opacity: 1; transform: translateX(-50%) scale(1); }
+.mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger); border-color: var(--danger); color: #fff; transform: translateX(-50%) scale(1.14); }
+body.flat .mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger) !important; }
+.mv-undo { gap: 1em; padding: 0 8px 0 26px; max-width: calc(100% - 48px); font-size: 20px; opacity: 0; pointer-events: none; transform: translate(-50%, 20px); transition: transform .22s, opacity .22s; }
+.mv-undo.on { opacity: 1; pointer-events: auto; transform: translateX(-50%); }
+.mv-undo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-undo button { flex: none; height: 76%; padding: 0 1.2em; border: 0; border-radius: 28px; background: var(--fg); color: var(--bg); font: inherit; font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { .mv-spk, .mv-ctl, .mv-time, .mv-knob, .mv-bin, .mv-undo { transition: none; } }
+/* Scores (public/scores.js): a strip under the picture. While it shows (#player.sc-on) the picture and everything placed
+   from it end above the strip: the controls' box (its bars and tools with it), the dimming, the captions, the skip and
+   next cards, the spinner, a multi-view's pill and Remove target (its tiles' layer follows the picture: multiview.js place).
+   Nothing is laid over the strip, and the strip over nothing. Its size follows the screen's width, as the mockup's. */
+#player { --sc: 0px; }
+#player.sc-on { --sc: clamp(56px, 3.6vw, 76px); }
+#player.sc-on > .screen { height: calc(100% - var(--sc)); } /* (a canvas: its height, not its bottom, or it keeps its own shape) */
+#player.sc-on > :is(.dim, .controls, .p-poster) { bottom: var(--sc); }
+#player.sc-on > .captions { bottom: calc(6% + var(--sc)); }
+#player.sc-on:not(.osd-hidden) > .captions { bottom: calc(190px + var(--sc)); }
+#player.sc-on > :is(#p-skip, #p-upnext) { bottom: calc(170px + var(--sc)); }
+#player.sc-on > .spinner { top: calc((100% - var(--sc)) / 2 - 75px); }
+#player.sc-on > .perror { top: calc((100% - var(--sc)) * .42); }
+#player.sc-on > .menu { max-height: calc(100vh - 140px - var(--sc)); }
+#player.sc-on > .mv-pill { top: calc((100% - var(--sc)) / 2); }
+#player.sc-on > :is(.mv-bin, .mv-undo) { bottom: calc(54px + var(--sc)); }
+/* (The ordinary player eases the picture up and down; a multi-view moves at once, its tiles' layer placed from it.) */
+#player:not(.multi) > .screen { transition: height .3s cubic-bezier(.2,.8,.2,1); }
+#player:not(.multi) > .controls { transition: opacity .25s, bottom .3s cubic-bezier(.2,.8,.2,1); }
+.p-tools #p-sc.on { background: var(--fg); color: var(--bg); }
+.mv-rule:has(+ #mv-sc[hidden]) { display: none; } /* (no Scores for this person: no line over nothing in the pill) */
+.sc-strip { position: absolute; left: 0; right: 0; bottom: 0; height: var(--sc); z-index: 6; box-sizing: border-box; display: flex; align-items: stretch; overflow: hidden; font-size: clamp(16px, 1.2vw, 23px); line-height: 1.2; background: #141416; border-top: 1px solid rgba(255,255,255,.1); touch-action: none; -webkit-user-select: none; user-select: none; }
+.sc-tab { flex: none; min-width: 6.4em; display: flex; align-items: center; justify-content: center; gap: .5em; padding: 0 1em; font-weight: 800; white-space: nowrap; background: #26262A; border-right: 1px solid rgba(255,255,255,.14); }
+.sc-strip img { width: 1.7em; height: 1.7em; object-fit: contain; pointer-events: none; }
+.sc-tab img, .sc-div img { width: 1.9em; height: 1.9em; }
+.sc-pg { font-size: .7em; font-weight: 600; color: var(--fg-2); font-variant-numeric: tabular-nums; } /* (where a league with several pages is: "2/3") */
+.sc-win { flex: 1; min-width: 0; position: relative; overflow: hidden; cursor: grab; }
+.sc-win.held { cursor: grabbing; }
+.sc-run, .sc-page, .sc-measure { position: absolute; top: 0; bottom: 0; left: 0; display: flex; align-items: center; white-space: nowrap; }
+.sc-run { will-change: transform; }
+.sc-page { right: 0; }
+.sc-page.sc-in { animation: sc-in .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes sc-in { from { opacity: 0; transform: translateX(1.2em); } }
+.sc-measure { visibility: hidden; }
+.sc-g { flex: none; height: 56%; display: flex; align-items: center; gap: .7em; padding: 0 1.4em; border-right: 1px solid rgba(255,255,255,.1); }
+.sc-div { flex: none; height: 70%; box-sizing: border-box; display: flex; align-items: center; gap: .5em; margin: 0 .9em 0 1.4em; padding: 0 1.1em 0 .7em; border-radius: 99px; font-weight: 800; background: #2A2A2F; border: 1px solid rgba(255,255,255,.16); }
+.sc-t { display: flex; align-items: center; gap: .4em; font-weight: 650; }
+.sc-t.lose { color: var(--fg-2); font-weight: 500; }
+.sc-t.fav::after { content: '★'; font-size: .7em; color: var(--star); margin-left: .1em; }
+.sc-s { font-weight: 750; font-variant-numeric: tabular-nums; }
+.sc-st { color: var(--fg-2); font-size: .86em; }
+.sc-st.live { color: #FF6166; font-weight: 650; }
+.sc-g.hide .sc-s { filter: blur(.35em); } /* (spoilers off: a game still being played) */
+@media (prefers-reduced-motion: reduce) { #player:not(.multi) > .screen { transition: none; } #player:not(.multi) > .controls { transition: opacity .25s; } .sc-page.sc-in { animation: none; } }
+@media (max-width: 640px) { #sc-strip, #p-sc { display: none !important; } } /* (never on an upright phone: public/scores.js) */
 .dim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 3; }
 .controls { position: absolute; inset: 0; transition: opacity .25s; z-index: 4; }
 .controls.hide { opacity: 0; pointer-events: none; }

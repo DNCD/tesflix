@@ -68,6 +68,7 @@ import * as multiview from './lib/multiview.js';
 import * as watch from './lib/watch.js';
 import * as players from './lib/players.js';
 import * as warm from './lib/warm.js';
+import * as scores from './lib/scores.js';
 import * as devbrowse from './lib/devbrowse.js';
 
 // The last 50 warnings and errors, for Settings → Diagnostics (the container log has them
@@ -860,6 +861,7 @@ app.get('/api/session', wrap(async (req, res) => {
   out.xbox = xbox.signedIn(); // signed in to Xbox Cloud Gaming (a friend's Games tab appears with it)
   out.phoneKeep = remote.phoneKeep(w); // how long their vehicle keeps its phones
   out.watchAlong = watch.on(); // tablets and phones can watch along (off with WATCHALONG=0: lib/watch.js)
+  out.scoresOk = scores.on(); out.scores = scores.on() && scores.mine().on; // Scores (lib/scores.js): offered on this server, and this person turned it on
   out.gfn = gfn.signedIn(); // and to GeForce NOW
   out.ytv = ytv.enabled(); out.ytvOk = ytv.on(); out.ytvAs = out.ytv ? ytv.account() : ''; // YouTube TV (ytvOk: offered on this server; ytv: a sign-in kept, with a plan)
   out.netflix = netflix.enabled() && netflix.kept(); out.netflixOk = netflix.enabled(); // netflixOk: offered on this server
@@ -1294,7 +1296,7 @@ plex.setOnUnlinked(() => tell({
 // the server. (Their Plex and YouTube sign-ins go in lib/friends.js.) Switched back on, they sign in to each again.
 friends.setOnGone((uid) => {
   const steps = [['Spotify', () => spotify.signOut(uid)], ['Twitch', () => twitch.forget(uid)], ['YouTube', () => youtube.forget(uid)], ['YouTube TV', () => { ytv.forget(uid); ytvplay.forget(uid); }], ['Stremio', () => stremio.forget(uid)], ['Xbox', () => xbox.forget(uid)],
-    ['GeForce NOW', () => gfn.forget(uid)], ['PlayStation', () => ps.forget(uid)], ['Netflix', () => netflix.forget(uid)], ['Amazon Prime Video', () => { prime.forget(uid); primeplay.forget(uid); }], ['Apple TV', () => appletv.forget(uid)], ...[...WEB.values()].map(s => [s.name, () => s.forget(uid)]), ['Live TV', () => sources.dropPerson(uid)], ['Plex Channels', () => plexlive.forget(uid)], ['browser', () => browser.drop(uid)], ['notices', () => notices.forget(uid)], ['warm-ups', () => warm.forget(uid)]];
+    ['GeForce NOW', () => gfn.forget(uid)], ['PlayStation', () => ps.forget(uid)], ['Netflix', () => netflix.forget(uid)], ['Amazon Prime Video', () => { prime.forget(uid); primeplay.forget(uid); }], ['Apple TV', () => appletv.forget(uid)], ...[...WEB.values()].map(s => [s.name, () => s.forget(uid)]), ['Live TV', () => sources.dropPerson(uid)], ['Plex Channels', () => plexlive.forget(uid)], ['browser', () => browser.drop(uid)], ['notices', () => notices.forget(uid)], ['warm-ups', () => warm.forget(uid)], ['Scores', () => scores.forget(uid)]];
   for (const [name, fn] of steps) { try { fn(); } catch (err) { console.warn(`Forgetting a friend: ${name} failed (${err.message})`); } }
 });
 // A service ended someone's saved sign-in (lib/notices.js): their screens are told at once, and the owner, for their
@@ -1725,6 +1727,18 @@ const stremioOn = (fn) => wrap(async (req, res) => { if (!stremio.signedIn()) re
 app.get('/api/stremio/streams/:id', stremioOn((req) => stremio.streamChoices(str(req.params.id, 700))));
 app.post('/api/stremio/stream', stremioOn(async (req) => { const { id, key } = req.body || {}; stremio.choose(str(id, 700), str(key, 120)); return { ok: true }; }));
 
+// Scores (lib/scores.js): each person's own strip under the player's picture. SCORES=0: none of these answer.
+app.use('/api/scores', (req, res, next) => (scores.on() ? next() : res.status(404).json({ error: 'Scores are switched off on this server.' })));
+app.get('/api/scores', wrap(async (req, res) => { res.set('Cache-Control', 'no-store'); res.json(await scores.now()); }));
+app.get('/api/scores/settings', (req, res) => res.json({ settings: scores.mine(), leagues: scores.catalogue() }));
+app.post('/api/scores/settings', (req, res) => res.json({ settings: scores.setMine(req.body || {}) }));
+app.get('/api/scores/teams', wrap(async (req, res) => res.json({ teams: await scores.teamsOf(str(req.query.league, 10)) })));
+app.get('/api/scores/img', wrap(async (req, res) => {
+  const pic = await scores.image(req.query);
+  if (!pic) return res.status(404).end();
+  res.set('Content-Type', pic.type).set('Cache-Control', 'private, max-age=86400').set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.send(pic.body);
+}));
 // Twitch (lib/twitch.js): nobody signs in; the channels a person follows are kept here.
 // Plex Channels (lib/plexlive.js): each person's own switch, read with their own Plex sign-in. {on: false} turns theirs off.
 app.post('/api/plexlive/enable', wrap(async (req, res) => { plexlive.setEnabled((req.body || {}).on !== false); res.json({ ok: true, on: plexlive.enabled() }); }));
