@@ -6,6 +6,7 @@
 // screen, public/follow.js), over its picture (public/choose.js), laid out for a tablet (body.chooser, remote.css). It
 // browses as the main screen's person, as a phone does; its bar's Picture, a pick played now, or its level taken back
 // returns it to the picture. Every request says so (`choose`): the server checks its level on each one.
+import { ICONS } from './icons.js';
 import { logoAttrs, tileClass } from './pics.js'; // (pictures that fail, and Live TV logos' tiles, as on the vehicle)
 import { $, esc, enc, clean, continueOrder, LEVEL_NAME, levelChip, pretty, pulseChip, skipTally } from './util.js';
 const CHOOSE = (new URLSearchParams(location.search).get('choose') || '').slice(0, 64);
@@ -620,6 +621,8 @@ $('browse').addEventListener('click', async (e) => {
     if (await queueOp(upNextBody(mctx.item))) toast('Added to Up Next');
     return;
   }
+  const pt = e.target.closest('[data-pl]');
+  if (pt) { const it = cards[Number(pt.dataset.pl)]; if (it) showChildren(it, it.title); return; }
   // A YouTube playlist: Play (from its first video) and Shuffle, for all of it.
   const pb = e.target.closest('[data-plplay]');
   if (pb) { const v = cards[Number(pb.dataset.i)]; if (v && !limited()) cmd('play', { sk: v.sk, id: v.id, list: v.from, ...(pb.dataset.plplay === 'shuffle' ? { shuffle: true } : {}) }); return; }
@@ -1186,7 +1189,8 @@ function showSearch() {
   if (searchQ) run(); else $('s-q').focus();
 }
 
-// YouTube: search, paste a link, or pick from the feed.
+// YouTube: search, paste a link, or pick from the feed. Its playlists: a tap opens one (showChildren).
+const ytLists = (list) => list.length ? `<section class="fade-in"><h2>Playlists</h2><div class="rm-rail">${list.map(p => `<button class="rm-pl press" data-pl="${cards.push(p) - 1}">${ICONS.yt}<b>${esc(p.title)}</b></button>`).join('')}</div></section>` : '';
 const ytId = (s) => (String(s).match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/) || String(s).match(/^([\w-]{11})$/) || [])[1];
 async function showYt(q) {
   cards = [];
@@ -1204,9 +1208,9 @@ async function showYt(q) {
     const r = await api(`/api/src/youtube/search?q=${enc(q)}`);
     $('yt-body').innerHTML = r.items.length ? `<h2>Results</h2>${grid(r.items, 'wide')}` : '<p class="muted">No matches.</p>';
   } else {
-    const [home, subs] = await Promise.all([api('/api/yt/feed/home').catch(() => ({ items: [] })), api('/api/yt/feed/subs').catch(() => ({ items: [] }))]);
+    const [home, subs, lib] = await Promise.all([api('/api/yt/feed/home').catch(() => ({ items: [] })), api('/api/yt/feed/subs').catch(() => ({ items: [] })), api('/api/yt/feed/library').catch(() => ({}))]);
     const vids = home.items || [];
-    const html = rail('Recommended', vids.slice(0, 12)) + rail('Shorts', home.shorts || [], 'short') + rail('Subscriptions', subs.items || []) + (vids.length > 12 ? rail('More for you', vids.slice(12)) : '');
+    const html = rail('Recommended', vids.slice(0, 12)) + ytLists(lib.playlists || []) + rail('Shorts', home.shorts || [], 'short') + rail('Subscriptions', subs.items || []) + (vids.length > 12 ? rail('More for you', vids.slice(12)) : '');
     $('yt-body').innerHTML = html || `<p class="muted">${home.signedOut ? 'Search above, or sign in to YouTube on the vehicle for recommendations.' : 'Nothing here.'}</p>`;
   }
   renderState();

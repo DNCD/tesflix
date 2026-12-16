@@ -147,10 +147,12 @@ ok(out.bad.length === 0, `${routes.length} routes: ${out.allowed.length} on the 
 const rx = (r) => new RegExp(`^${r.replace(/:\w+/g, '[^/]+')}$`);
 const unused = remote.PHONE.filter(r => !routes.some(([m, p]) => rx(r).test(`${m} ${sample(p)}`) || rx(`${m} ${p}`).test(r.replace(/:\w+/g, 'x'))));
 { const r = await a.req('GET', `/api/car/mirror?car=${CAR}&kind=audio&item=spotify%2Ftr.x&t=1`); ok([401, 403].includes(r.status), `a song’s sound from the splitter (a Spotify song’s, say): refused to a phone (${r.status})`); }
-ok(remote.PHONE.length === 19 && !unused.length, `…the list is ${remote.PHONE.length} routes, each one the router has${unused.length ? `; NOT: ${unused.join(', ')}` : ''}`);
+ok(remote.PHONE.length === 20 && !unused.length, `…the list is ${remote.PHONE.length} routes, each one the router has${unused.length ? `; NOT: ${unused.join(', ')}` : ''}`);
 console.log(`     allowed: ${out.allowed.map(x => x.replace(/ \d+$/, '')).join(', ')}`);
 ok(routes.length > 250, `…the walk found the whole router (${routes.length} routes)`);
 { const mine = ['GET /api/car/mains', 'GET /api/car/still', 'POST /api/car/follow-ask', 'POST /api/car/follow-answer', 'GET /api/car/followers', 'POST /api/car/followers/level', 'POST /api/car/followers/remove', 'POST /api/car/name']; ok(mine.every(k => routes.some(([m, p]) => `${m} ${p}` === k) && out.refused.includes(k)), '…the following screens’ routes (the picker and its stills, asking, levels, names) among the refused'); }
+// Watch later and Liked videos are the person's own: their videos are never a phone's, however the list is named.
+{ const own = []; for (const id of ['pl.WL', 'WL', 'pl.LL', 'LL', 'pl.LM', 'pl.VLWL']) own.push((await a.req('GET', `/api/src/youtube/children/${id}`)).body?.code); ok(own.every(c => c === 'REMOTE_DENIED'), `a phone isn’t given Watch later or Liked videos (${own.join(', ')})`); }
 // Look-alikes of the routes on the list, a deeper path, another method: refused at the gate, never answered.
 const look = [['GET', '/api/src/plex/imgX'], ['GET', '/api/src/plex/homeanything'], ['GET', '/api/src/plex/searchXYZ'], ['GET', '/api/src/plex/live/groupsZ'], ['GET', '/api/src/plex/children/1/2'], ['GET', '/api/remote/anything'], ['GET', '/api/yt/feed/history'], ['POST', '/api/src/plex/home'], ['GET', '/api/src/plex/home/'], ['GET', '/API/src/plex/home']];
 const lr = [];
@@ -270,7 +272,7 @@ ok((await jar().req('GET', '/api/remote/session', null, { headers: { Cookie: `tc
 
 // ---- A phone's level: Queue (Up Next only) or Control (2026-12-10) ------------------------------------------------------------------
 {
-  ok(remote.PHONE_QUEUE.length === 17 && remote.PHONE_QUEUE.every(r => remote.PHONE.includes(r)) && !remote.PHONE_QUEUE.includes('POST /api/remote/cmd') && !remote.PHONE_QUEUE.includes('POST /api/src/:sk/watched'), `Queue's list: ${remote.PHONE_QUEUE.length} of the phone's routes, without commands and marking watched`);
+  ok(remote.PHONE_QUEUE.length === 18 && remote.PHONE_QUEUE.every(r => remote.PHONE.includes(r)) && !remote.PHONE_QUEUE.includes('POST /api/remote/cmd') && !remote.PHONE_QUEUE.includes('POST /api/src/:sk/watched'), `Queue's list: ${remote.PHONE_QUEUE.length} of the phone's routes, without commands and marking watched`);
   const q = await pair(IPHONE);
   const qs = (await q.req('GET', '/api/remote/session')).body;
   const qid = qs.me.pid;

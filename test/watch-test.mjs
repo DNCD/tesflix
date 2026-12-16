@@ -263,7 +263,7 @@ await wait(300);
   const id = (await car.req('GET', '/api/car/watchers')).body.devices.find(d => d.name === 'iPad').id;
   const lv = () => JSON.parse((heard.split('event: level\ndata: ').pop() || '').split('\n')[0] || '{}');
   const EXPECT =['GET /api/remote/session', 'GET /api/remote/events', 'POST /api/remote/queue', 'POST /api/remote/cmd',
-    'GET /api/yt/feed/home', 'GET /api/yt/feed/subs',
+    'GET /api/yt/feed/home', 'GET /api/yt/feed/subs', 'GET /api/yt/feed/library',
     'GET /api/src/:sk/home', 'GET /api/src/:sk/search', 'GET /api/src/:sk/img',
     'GET /api/src/:sk/section/:key', 'GET /api/src/:sk/section/:key/:what', 'GET /api/src/:sk/children/:id',
     'GET /api/src/:sk/music/:key', 'GET /api/src/:sk/music/:key/:what', 'GET /api/src/:sk/mpl/:id',

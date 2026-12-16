@@ -1797,7 +1797,10 @@ app.get('/api/twitch/channel/:login', twitchOn((req) => twitch.channel(String(re
 app.post('/api/twitch/follow', twitchOn(async (req) => { twitch.follow(String((req.body || {}).login || ''), !!(req.body || {}).on); return { ok: true }; }));
 app.get('/api/yt/live', (req, res) => res.json({ categories: youtube.liveCategories() }));
 app.get('/api/yt/live/:cat', wrap(async (req, res) => res.json(await youtube.liveCategory(String(req.params.cat)))));
-app.get('/api/yt/feed/:kind', wrap(async (req, res) => res.json(await youtube.feed(req.params.kind, req.query.next ? String(req.query.next).slice(0, 6200) : undefined))));
+app.get('/api/yt/feed/:kind', wrap(async (req, res) => {
+  const r = await youtube.feed(req.params.kind, req.query.next ? String(req.query.next).slice(0, 6200) : undefined);
+  res.json(r.playlists && !auth.isAuthed(req) ? { ...r, playlists: r.playlists.filter(p => !youtube.ownList(p.id)) } : r); // (a phone's, or a watch-along device's: without the person's own two)
+}));
 
 // ---- Sources ----------------------------------------------------------------
 
@@ -1904,7 +1907,9 @@ app.get('/api/src/:sk/search', wrap(async (req, res) => {
   const q = str(req.query.q, 100);
   res.json(q.length < 2 ? { items: [], channels: [] } : await sources.search(sk(req), q));
 }));
-app.get('/api/src/:sk/children/:id', wrap(async (req, res) => res.json(await sources.children(sk(req), req.params.id))));
+// (Watch later and Liked videos, asked for by a phone or a watch-along device: lib/youtube.js ownList)
+const youtubeOwn = (req) => req.params.sk === 'youtube' && youtube.ownList(req.params.id) && !auth.isAuthed(req);
+app.get('/api/src/:sk/children/:id', wrap(async (req, res) => youtubeOwn(req) ? res.status(403).json({ error: 'Only the vehicle can open that.', code: 'REMOTE_DENIED' }) : res.json(await sources.children(sk(req), req.params.id))));
 // Netflix isn't a source with a library: what the player needs to know about "the film on now" comes from Netflix's page.
 // How tall a service played on the server sends this title, for the player's quality list (that height and those below it): its
 // known cap, else what its own video says, read again a moment later should it still be sharpening, as a step at least 480 tall.
