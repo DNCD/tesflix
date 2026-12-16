@@ -7,7 +7,7 @@
 //   node test/profiles-test.mjs
 import http from 'node:http';
 import { DESK, findChrome, openTab, startChrome, wait } from './headless-chrome.mjs';
-import { PIN_PAGES, PROFILE_PAGES, pickOn, pinOn, profilesJs, profilesOf } from '../lib/webvideo.js';
+import { PIN_PAGES, PROFILE_PAGES, chooserAt, chooserOpenJs, pickOn, pinOn, profilesJs, profilesOf } from '../lib/webvideo.js';
 
 let failed = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++; };
@@ -41,6 +41,12 @@ const PIN = page('Who\'s Watching?', `<img src="/avatar/1.svg" alt="" width="80"
   });
   document.getElementById('cancel').onclick = () => { location.href = '/profiles/select'; };`);
 const HOME = page('Home', '<h1>Home</h1>');
+// Crunchyroll's shape (seen 2026-12-16): "Who's going on an adventure?" over the page, with no address of its own, brought up
+// by "Switch Profile" in the footer; a pick takes it away in place.
+const OVER = page('Discover', `<h1>Discover</h1><div id="at"></div><div style="height:3000px"></div><footer><button type="button" data-t="switch-profile-link">Switch Profile</button></footer>`,
+`const tile = (n, name) => '<div class="erc-profile-item-wrapper"><button data-t="profile-button" aria-label="' + name + ' Profile"><img src="/avatar/' + n + '.svg" width="80" height="80" alt=""><span>' + name + '</span></button></div>';
+  document.querySelector('footer button').onclick = () => { document.getElementById('at').innerHTML = '<div class="erc-multiple-profiles-layout" style="position:fixed;inset:0;background:#420"><h1>Who is going on an adventure?</h1>' + tile(0, 'Ann') + tile(1, 'Test2') + '<a href="/profiles/manage/create"><span>Add New</span></a><a href="/profiles/manage">MANAGE PROFILES</a><a href="/out">Log Out</a></div>';
+    document.querySelectorAll('[data-t="profile-button"]').forEach(b => { b.onclick = () => { document.title = b.innerText.trim(); document.getElementById('at').innerHTML = ''; }; }); };`);
 const typed = []; // (what reached the stand-in's PIN boxes as key events, to check each digit went as a key)
 const server = http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
@@ -49,6 +55,7 @@ const server = http.createServer((req, res) => {
   if (av) return send('image/svg+xml', pic(Number(av[1])));
   if (p === '/profiles/select') return send('text/html', SELECT);
   if (/^\/profiles\/select\/enter-pin\/\d+$/.test(p)) return send('text/html', PIN);
+  if (p === '/discover') return send('text/html', OVER);
   if (p === '/home') return send('text/html', HOME);
   res.writeHead(404); res.end();
 });
@@ -104,6 +111,17 @@ try {
 
   await tab.go('home');
   ok((await pinOn(steps, gate, sel, RIGHT, 500)).gone === true && profilesOf(await steps.run(profilesJs())).length <= 1, 'away from a PIN step, a PIN is typed nowhere (said to be gone)');
+  // A chooser with no address (spec.chooser, Crunchyroll's).
+  const cr = { open: '[data-t="switch-profile-link"]', up: '.erc-multiple-profiles-layout, [data-t="profile-button"]' }, crSel = { profileSel: '[data-t="profile-button"]', pinSel: '' };
+  await tab.go('discover');
+  const over = { ...steps, at: () => chooserAt(cr, steps.run, steps.at) }, before = await over.at();
+  const pressed = await steps.run(chooserOpenJs(cr)), shown = await over.at(), both = profilesOf(await steps.run(profilesJs(crSel.profileSel)));
+  const crPick = await pickOn(over, gate, crSel, 'Test2', 3000);
+  ok(/\/discover$/.test(before) && pressed === true && /\/profiles\/select$/.test(shown) && both.map(p => p.name).join() === 'Ann,Test2' && crPick.ok === true && /\/discover$/.test(await over.at()) && await steps.run('document.title') === 'Test2',
+    `a chooser drawn over the page is brought up, read and picked from, its address never changing (${both.map(p => p.name).join(', ')}; ${JSON.stringify(crPick)})`);
+  const generic = (await steps.run(chooserOpenJs(cr)), profilesOf(await steps.run(profilesJs())));
+  ok(!generic.some(p => /add new|manage|log out/i.test(p.name)), `…and “Add New” is never a profile (${generic.map(p => p.name).join(', ')})`);
+
   ok(!tab.errors.length, `no script errors on the stand-in (${tab.errors.join('; ')})`);
 } finally {
   await browser.cleanup();
