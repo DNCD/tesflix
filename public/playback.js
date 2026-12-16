@@ -1,7 +1,7 @@
 // Playing a video: opening it, the controls, Skip Intro and Credits, the next episode,
 // quality, audio and subtitles.
 import { $, esc, enc, anyPhone, onAnyPhoneChange, onPhone, onPhoneChange } from './util.js';
-import { markOf } from './mark.js';
+import { markOf, markSays } from './mark.js';
 import { cardMeta, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
 import { LEVEL_SAY, followerRows, goTo, levelSaid, levelSeg, ringedInitial, routeNow, rowLevel, rowSay } from './util.js';
 import { Player, setBoost, setCut, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
@@ -474,10 +474,11 @@ export async function openPlayer(sk, id, here = false, opened = false) {
     } else {
       $('p-title').textContent = meta.title;
       current.about = String((meta.live ? meta.station : meta.year) || ''); // (a live channel's programme: the channel's name under it; a Spotify episode: its show)
-      $('p-sub').textContent = [current.about, sourceName(sk)].filter(Boolean).join(' · ');
+      current.subtitle = [current.about, sourceName(sk)].filter(Boolean).join(' · '); // (for the phones and the vehicle's own card, which show no logo)
+      $('p-sub').textContent = markSays(sk, sourceName(sk)) ? current.about : current.subtitle;
     }
     // What's playing, for wherever the car or the browser shows it (as music does: music.js).
-    cardMeta({ title: meta.title || '', artist: $('p-sub').textContent }, meta.art || meta.thumb);
+    cardMeta({ title: meta.title || '', artist: current.subtitle || $('p-sub').textContent }, meta.art || meta.thumb);
     if (chosen) sayChosen(meta.title || 'something'); // ("iPad chose Sintel", with Undo) // (the vehicle's own Now Playing card, util.js: a video's wide picture, its still or backdrop, as a video site gives one; the poster only where there is no other)
     if ((p.resume || sk === 'spotify') && !meta.live && meta.viewOffset > 30 && !isFinished(meta.viewOffset, meta.duration) && !(current.byList >= 0 && meta.duration < SONG)) start = meta.viewOffset; // (finished.js: as the server decides it)
     if (inBrowser(sk) && !meta.live) start = meta.viewOffset || 0; // (the film is taken from where Netflix has it)
@@ -495,7 +496,7 @@ export async function openPlayer(sk, id, here = false, opened = false) {
     if (meta.type === 'episode') api(`/api/src/${sk}/next/${enc(id)}`).then(r => { if (current && current.id === id) current.nextEp = r.next; }).catch(() => {});
     if (meta.type === 'episode') { current.showId = meta.showId || null; current.season = meta.parentIndex; loadEps(); }
     current.thumb = meta.thumb || meta.art || null;
-    current.title = $('p-title').textContent; current.subtitle = $('p-sub').textContent;
+    current.title = $('p-title').textContent; current.subtitle = current.subtitle || $('p-sub').textContent;
     if (small && current.mini) renderVmini(); // (its name, known now)
     renderProg();
     renderPic();

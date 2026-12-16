@@ -847,7 +847,7 @@ body.flat .toast { backdrop-filter: none; -webkit-backdrop-filter: none; backgro
 .mv-spk, .mv-ctl, .mv-time { transition: opacity .2s cubic-bezier(.2,.8,.2,1); }
 .controls.hide ~ .mv-layer :is(.mv-spk, .mv-ctl, .mv-time, .mv-mark), .mv-layer.dragging :is(.mv-spk, .mv-ctl, .mv-time, .mv-mark) { opacity: 0; pointer-events: none; }
 /* Each tile's service, small beside its speaker button (public/mark.js): there with the tile's other controls. (Not a bottom corner: the layout pill and a channel's own mark are there.) */
-.mv-mark { position: absolute; right: 68px; top: 17px; transition: opacity .2s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+.mv-mark { position: absolute; right: 70px; top: 10px; height: 48px; display: flex; align-items: center; transition: opacity .2s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
 .mv-mark .kind { width: 34px; height: 34px; border-radius: 9px; font-size: 11px; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
 .mv-mark:empty { display: none; }
 /* While a tile is dragged: the Remove target at the foot, red with the tile over it (multiview.js; the dark toward it is
@@ -957,9 +957,13 @@ body.flat .mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger) !im
 .un-btns .btn { min-height: 52px; padding: 0 22px; font-size: 18px; }
 .p-sub { font-size: 16px; font-weight: 600; color: rgba(245,245,247,.75); min-height: 1.2em; }
 /* The mark of the service that plays (public/mark.js), leading the line over the title. */
-.p-meta { position: relative; } .p-mark { position: absolute; left: 0; top: 0; } /* (not floated: the block is as wide as its words, and a float took its width from them) */
-.p-mark .kind { width: 26px; height: 26px; border-radius: 7px; font-size: 10px; }
-.p-mark:not([hidden]) ~ .p-sub { line-height: 26px; min-height: 26px; padding-left: 34px; }
+.p-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; } /* (a line too long to stand beside the logo goes under it) */
+.p-line .p-sub { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-line .p-sub:empty { min-height: 0; }
+.p-line:has(> .p-mark:not([hidden])) { min-height: 30px; }
+.p-mark { flex: 0 0 auto; display: flex; align-items: center; }
+.p-mark > svg, .mv-mark > svg { display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)) drop-shadow(0 0 8px rgba(0,0,0,.45)); } /* (a logo in its own colour, over any picture) */
+.p-mark .kind { width: 28px; height: 28px; border-radius: 8px; font-size: 10px; }
 .p-title { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
 .p-times { display: flex; justify-content: space-between; font-size: 17px; font-weight: 600; color: rgba(245,245,247,.75); font-variant-numeric: tabular-nums; }
 /* A 64 px touch area around an 8 px line (the negative margin keeps the layout as it was). */
@@ -1882,7 +1886,7 @@ body:has(#bar:not([hidden])) .toast { top: calc(max(18px, env(safe-area-inset-to
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 /* Netflix, stage 1: the live picture of the server's Chrome, and the row for typing into it. */
 /* An advert in Netflix's film: said so in its yellow, and nothing to skip with. */
-.p-ad { display: inline-block; margin-bottom: 8px; padding: 4px 12px; border-radius: 8px; background: #f5c518; color: #111; font: 700 16px/1.3 var(--font); letter-spacing: 0; }
+.p-ad { flex: 0 0 auto; white-space: nowrap; padding: 4px 12px; border-radius: 8px; background: #f5c518; color: #111; font: 700 16px/1.3 var(--font); letter-spacing: 0; }
 #player.nf-ad #p-rew, #player.nf-ad #p-fwd { visibility: hidden; }
 #player.nf-ad .seek { pointer-events: none; opacity: .35; }
 #player.nf-ad #p-times { visibility: hidden; }
