@@ -539,6 +539,10 @@ body.flat .ob-glow { display: none; }
 /* ---- YouTube ---------------------------------------------------------------------------------- */
 .vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 26px 20px; }
 .vgrid .card { flex: none; }
+.yt-pl { margin: 22px 0 28px; }
+.yt-pl h2 { font-size: 44px; line-height: 1.08; letter-spacing: -.03em; margin: 0 0 8px; }
+.yt-pl .meta { color: rgba(245,245,247,.8); font-size: 19px; }
+@media (max-width: 640px) { .yt-pl { margin: 14px 0 20px; } .yt-pl h2 { font-size: 30px; } .yt-pl .meta { font-size: 15px; } }
 /* YouTube Live: a red dot on the tab, category chips under it, a Live tag on each picture. */
 .yl-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #FF3B30; margin-right: 8px; vertical-align: 1px; }
 .yl-cats { margin-top: -4px; }
@@ -878,7 +882,7 @@ body.flat .mv-layer.dragging ~ .mv-bin.hot { background-color: var(--danger) !im
 /* (The ordinary player eases the picture up and down; a multi-view moves at once, its tiles' layer placed from it.) */
 #player:not(.multi) > .screen { transition: height .3s cubic-bezier(.2,.8,.2,1); }
 #player:not(.multi) > .controls { transition: opacity .25s, bottom .3s cubic-bezier(.2,.8,.2,1); }
-.p-tools #p-sc.on { background: var(--fg); color: var(--bg); }
+.p-tools :is(#p-sc, #p-rep).on { background: var(--fg); color: var(--bg); }
 .mv-rule:has(+ #mv-sc[hidden]) { display: none; } /* (no Scores for this person: no line over nothing in the pill) */
 .sc-strip { position: absolute; left: 0; right: 0; bottom: 0; height: var(--sc); z-index: 6; box-sizing: border-box; display: flex; align-items: stretch; overflow: hidden; font-size: clamp(16px, 1.2vw, 23px); line-height: 1.2; background: #141416; border-top: 1px solid rgba(255,255,255,.1); touch-action: none; -webkit-user-select: none; user-select: none; }
 .sc-tab { flex: none; min-width: 6.4em; display: flex; align-items: center; justify-content: center; gap: .5em; padding: 0 1em; font-weight: 800; white-space: nowrap; background: #26262A; border-right: 1px solid rgba(255,255,255,.14); }
