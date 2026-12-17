@@ -158,7 +158,7 @@ export function keepPosition(duration, position) {
 /** What's playing, for the system's media controls: `m` is { title, artist, album }, `pic` its picture
  * (TesFlix's own address or another site's). The vehicle's card fetches the picture itself, without
  * the sign-in, so TesFlix's own pictures go there as a copy the server keeps (lib/cardart.js). */
-export function cardMeta(m, pic) {
+export function cardMeta(m, pic, spare) { // (`spare`: the picture to show where `pic` can't be had)
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   // `pics`: one address, or a list of {src, sizes, type} (several sizes of the same picture, each with its type).
   const set = (pics, sizes = '512x512', more = '') => { const artwork = !pics ? [] : typeof pics === 'string' ? [{ src: pics, sizes }] : pics; try { navigator.mediaSession.metadata = new MediaMetadata({ title: (m.title || '') + more, artist: m.artist || '', album: m.album || '', artwork }); } catch {} };
@@ -204,8 +204,8 @@ export function cardMeta(m, pic) {
   if (yt) { give([{ src: `https://i.ytimg.com/vi/${yt[1]}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' }]); return; }
   const own = pic && /^\/api\/src\/[\w-]+\/img\?/.test(pic);
   if (!own) { give([{ src: `${pic}${pic.includes('?') ? '&' : '?'}w=512&h=512`, sizes: '512x512' }]); return; }
-  fetch('/api/card-art', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src: pic, build: (new RegExp('/v/([^/]+)/').exec(import.meta.url) || [])[1] || '' }) })
-    .then(r => r.ok ? r.json() : null)
+  const made = (src) => fetch('/api/card-art', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src, build: (new RegExp('/v/([^/]+)/').exec(import.meta.url) || [])[1] || '' }) }).then(r => r.ok ? r.json() : null);
+  made(pic).then(j => (j && j.url) || !spare || spare === pic || !same() ? j : made(spare))
     .then(j => { if (!j || !j.url) return bare(); if (same()) return give(j.pics && j.pics.length ? j.pics.map(p => ({ src: location.origin + p.url, sizes: `${p.w}x${p.h}`, type: p.type })) : [{ src: location.origin + j.url, sizes: '512x512' }]); })
     .catch(() => bare());
 }

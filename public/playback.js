@@ -478,8 +478,8 @@ export async function openPlayer(sk, id, here = false, opened = false) {
       $('p-sub').textContent = markSays(sk, sourceName(sk)) ? current.about : current.subtitle;
     }
     // What's playing, for wherever the car or the browser shows it (as music does: music.js).
-    cardMeta({ title: meta.title || '', artist: current.subtitle || $('p-sub').textContent }, meta.art || meta.thumb);
-    if (chosen) sayChosen(meta.title || 'something'); // ("iPad chose Sintel", with Undo) // (the vehicle's own Now Playing card, util.js: a video's wide picture, its still or backdrop, as a video site gives one; the poster only where there is no other)
+    cardMeta({ title: meta.title || '', artist: current.subtitle || $('p-sub').textContent }, (!meta.live && meta.poster) || meta.art || meta.thumb, meta.art || meta.thumb);
+    if (chosen) sayChosen(meta.title || 'something'); // ("iPad chose Sintel", with Undo) // (the vehicle's own Now Playing card, util.js: a film's poster, an episode's show's, cut to a square by the server: lib/cardart.js. A wide picture lost its sides on the card and left its people tiny, 2026-12-16; it is shown only where there is no poster)
     if ((p.resume || sk === 'spotify') && !meta.live && meta.viewOffset > 30 && !isFinished(meta.viewOffset, meta.duration) && !(current.byList >= 0 && meta.duration < SONG)) start = meta.viewOffset; // (finished.js: as the server decides it)
     if (inBrowser(sk) && !meta.live) start = meta.viewOffset || 0; // (the film is taken from where Netflix has it)
     try {

@@ -23,7 +23,7 @@ What TesFlix must do for the vehicle's own Now Playing card to show the title, t
 
 ## The title and picture
 
-`cardMeta(m, pic)`: `m` is `{ title, artist, album }`, `pic` the picture's address. Called by the video player (`public/playback.js`) and the music player (`public/music.js`).
+`cardMeta(m, pic, spare)`: `m` is `{ title, artist, album }`, `pic` the picture's address, `spare` the one to use where `pic` can't be had. A film gives its poster and an episode its show's, with the wide picture as the spare. Called by the video player (`public/playback.js`) and the music player (`public/music.js`).
 
 Sequence for one title:
 
@@ -45,7 +45,7 @@ Nothing in this sequence pauses or restarts the hidden silence (R2).
 `POST /api/card-art` (signed in) and `GET /api/card-art/<token>` (open), `server.js` and `lib/cardart.js`.
 
 - **Input:** `{ src }`, one of TesFlix's own picture addresses. JPEG, PNG, WebP or GIF, up to 3 MB.
-- **Output:** `{ pics: [{ url, w, h, type }] }`: up to three JPEGs in the picture's own shape, the longer side 128, 256 and 512. Nothing is cropped or padded.
+- **Output:** `{ pics: [{ url, w, h, type }] }`: up to three JPEGs, the longer side 128, 256 and 512. The card shows a square, so a tall picture (a poster) is cut to one, from a little above its middle. A wide one keeps its shape and the card cuts its sides. Nothing is padded.
 - **Address:** `/api/card-art/<token>`, a random token. The page names it with its origin in front.
 - **Kept:** in memory, for six hours, the last 120 (40 titles).
 - **Served with:** `Cache-Control: public, max-age=21600`, `Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin`.

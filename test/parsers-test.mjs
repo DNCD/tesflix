@@ -2317,5 +2317,19 @@ lines
     fs.rmSync(config.settings.configDir, { recursive: true, force: true }); config.settings.configDir = was;
   }
 }
+// The vehicle's Now Playing card's picture (lib/cardart.js): a poster is cut to a square from a little above its middle, a wide
+// picture keeps its shape. (Needs ffmpeg, as the server does: passed over where there is none.)
+{
+  const { spawnSync } = await import('node:child_process'), { fit } = await import('../lib/cardart.js');
+  const draw = (filter) => spawnSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', filter, '-frames:v', '1', '-f', 'image2', '-c:v', 'mjpeg', '-'], { maxBuffer: 1e8 }).stdout;
+  // (a poster of three bands, 100 high each: black, white, black)
+  const tall = draw('color=black:s=200x300,drawbox=y=100:h=100:w=200:color=white:t=fill');
+  if (tall && tall.length) {
+    const sq = await fit(tall, 512), wide = await fit(draw('color=gray:s=640x360'), 512), small = await fit(tall, 128);
+    const px = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf', 'format=gray,crop=1:ih:100:0', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { input: sq.body }).stdout;
+    const from = [...px].findIndex(v => v > 128);
+    check(sq.w === 200 && sq.h === 200 && small.w === 128 && small.h === 128 && wide.w === 512 && wide.h === 288 && from > 74 && from < 82, `card picture: a poster becomes a square, cut from a little above its middle (its white band begins at ${from} of 200, 100 of 300 before), and a wide one keeps its shape`);
+  }
+}
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);
