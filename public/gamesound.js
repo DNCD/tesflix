@@ -4,9 +4,9 @@
 // previous do nothing. Each game starts with its sound on; GeForce NOW's goes on as its advertisements were left.
 import { ICONS } from './icons.js';
 import { api } from './core.js';
-import { cardMeta, keepMedia, keepPlaying, mediaButtons } from './util.js';
-import { music } from './music.js';
-import { current } from './playback.js'; // (each imports the other's kin: none is used until a game is opened)
+import { cardMeta, keepMedia, keepPlaying, mediaButtons, noPosition } from './util.js';
+import { music, musicCard, musicPlaying } from './music.js';
+import { current, videoCard, videoOn } from './playback.js'; // (each imports the other's kin: none is used until a game is opened)
 
 let quiet = false;
 const told = new Set();
@@ -31,12 +31,15 @@ document.addEventListener('click', (e) => { if (e.target.closest && e.target.clo
 // ---- The card --------------------------------------------------------------------------------------------------------
 const BY = { xbox: 'Xbox Cloud Gaming', xhome: 'Xbox Remote Play', gfn: 'GeForce NOW', ps: 'PS Remote Play' };
 let what = null, held = false, timer = 0;
-// (Music or a film of TesFlix's own going on beside the game, in the small window say, keeps the card and the wheel.)
-const busy = () => !!music.player || !!current;
+// (Music or a film of TesFlix's own playing beside the game has the card and the wheel. Paused or over, it gives way, and has
+// them back when it goes on or the game ends.)
+const busy = () => musicPlaying() || videoOn();
+const giveBack = () => { if (music.player) musicCard(); else if (current) videoCard(); keepPlaying(busy()); };
 function claim() {
   held = true;
   keepMedia('game', true);
-  mediaButtons({ isPaused: quietNow, play: () => setQuiet(false), pause: () => setQuiet(true) });
+  mediaButtons({ isPaused: quietNow, play: () => setQuiet(false), pause: () => setQuiet(true), own: true }); // (own: the browser pausing the page by itself doesn't mute it, util.js startKeep)
+  noPosition();
   keepPlaying(!quiet);
   if (what.ready) cardMeta({ title: what.title, artist: what.by, copy: true }, what.pics[0], what.pics[1]);
 }
@@ -45,13 +48,13 @@ export function nameCard(kind, id, name, where) {
   const key = `${kind}|${id}|${name}`;
   if (what && what.key === key) return;
   const me = what = { key, title: name || (kind === 'ps' ? 'PlayStation' : kind === 'xhome' ? 'Xbox' : 'Game'), by: BY[kind] || where || 'Gaming PC', pics: [], ready: false };
-  const turn = () => { if (busy()) { if (held) { held = false; keepMedia('game', false); } } else if (!held) claim(); };
+  const turn = () => { if (busy()) { if (held) { held = false; keepMedia('game', false); giveBack(); } } else if (!held) claim(); };
   clearInterval(timer); timer = setInterval(turn, 2000);
   held = false; turn();
   // (Its cover first, for three seconds at most: the card takes a picture only with the title it is named with, util.js cardMeta.)
-  Promise.race([covers(kind, id).catch(() => []), new Promise(r => setTimeout(r, 3000, []))]).then(p => { if (what !== me) return; me.pics = p.filter(Boolean); me.ready = true; if (held) claim(); });
+  Promise.race([covers(kind, id).catch(() => []), new Promise(r => setTimeout(r, 3000, []))]).then(p => { if (what !== me) return; me.pics = p.filter(Boolean); me.ready = true; if (held && !busy()) claim(); else turn(); });
 }
-export function endCard() { clearInterval(timer); timer = 0; what = null; if (held) { held = false; keepMedia('game', false); } }
+export function endCard() { clearInterval(timer); timer = 0; what = null; if (held) { held = false; keepMedia('game', false); giveBack(); } }
 
 /** A game's pictures, the best first: its tall cover, then its wide picture. A console's: the game last played on it. */
 async function covers(kind, id) {

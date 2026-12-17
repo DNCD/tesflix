@@ -155,6 +155,8 @@ export function keepPosition(duration, position) {
   posAt = Date.now();
   try { navigator.mediaSession.setPositionState({ duration, position: Math.max(0, Math.min(duration, position || 0)), playbackRate: 1 }); } catch {}
 }
+/** Nothing with a length is on: the bar of what was before goes. */
+export function noPosition() { posAt = 0; try { navigator.mediaSession.setPositionState(); } catch {} }
 /** What the wheel's next and previous do just now, for a controller's bumpers (nav.js). */
 export const pressMedia = (name) => { if (buttons && buttons[name]) buttons[name](); };
 /** What's playing, for the system's media controls: `m` is { title, artist, album }, `pic` its picture
@@ -253,7 +255,7 @@ function startKeep() {
       const at = Date.now();
       setTimeout(() => {
         if (stopping) return;
-        if (lastAction < at - 800 && buttons && !buttons.isPaused()) buttons.pause();
+        if (lastAction < at - 800 && buttons && !buttons.own && !buttons.isPaused()) buttons.pause();
         go();
       }, 300);
     });
@@ -270,7 +272,7 @@ function startKeep() {
 /** `h`: isPaused(), play(), pause(), and next() / prev() where there is a queue. */
 export function mediaButtons(h) {
   buttons = h; // (also for the steering wheel's pause: startKeep above)
-  if (!('mediaSession' in navigator)) return;
+  if (!('mediaSession' in navigator)) return h;
   let skipped = 0;
   const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn ? (d) => { lastAction = Date.now(); fn(d || {}); } : null); } catch {} };
   on('play', () => h.play());
@@ -287,6 +289,7 @@ export function mediaButtons(h) {
   on('seekbackward', can ? (d) => h.seekTo(Math.max(0, h.now() - (d.seekOffset || 10))) : null);
   on('seekforward', can ? (d) => h.seekTo(h.now() + (d.seekOffset || 10)) : null);
   on('seekto', can ? (d) => { if (typeof d.seekTime === 'number' && isFinite(d.seekTime)) h.seekTo(Math.max(0, d.seekTime)); } : null);
+  return h;
 }
 
 // ---- Full screen ---------------------------------------------------------------------------------------------------------

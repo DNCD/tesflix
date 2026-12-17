@@ -583,6 +583,8 @@ export async function openGame(kind, id, name, where, here = false) {
   chrome(false);
   const msg = (t) => { if (!$('game-msg')) return; $('game-msg').hidden = !t; if (t) $('game-state').textContent = t; };
   const menu = (open) => { $('game-menu').hidden = !open; el.classList.toggle('menu-open', open); if (!open && game) game.menuClosed(); };
+  let ending = 0; // (said why it ended, then closed: this game's screen alone, and not once it is connected again)
+  const endSoon = () => { clearTimeout(ending); ending = setTimeout(() => { if ($('game') === el) closeGame(); }, 6000); };
   const setTouch = (on, keep = true) => { // (keep: remember it for the next game)
     if (keep) pref.set('touchPad', on);
     const sw = el.querySelector('[data-act="touch"] .sw');
@@ -737,7 +739,7 @@ export async function openGame(kind, id, name, where, here = false) {
         },
         onEnd: (reason, error) => {
           if (swapping || !$('game')) return;
-          if (error && reason) { if (inPip()) gamePip(false); msg(reason); $('game-msg').classList.add('ended'); setTimeout(closeGame, 6000); }
+          if (error && reason) { if (inPip()) gamePip(false); msg(reason); $('game-msg').classList.add('ended'); endSoon(); }
           else closeGame();
         },
       });
@@ -746,8 +748,11 @@ export async function openGame(kind, id, name, where, here = false) {
       if (pc || kind === 'gfn') gameInput = pcInput($('game-screen'), game, () => !inPip() && !!$('game-menu') && $('game-menu').hidden && !pref.get('touchPad', false));
     };
     connect();
-    again = () => {
-      if (!$('game')) return;
+    let soon = 0;
+    again = () => { clearTimeout(soon); soon = setTimeout(round, 600); }; // (a moment, for someone going along the choices: each is a connection made)
+    const round = () => {
+      if ($('game') !== el) return;
+      clearTimeout(ending); $('game-msg').classList.remove('ended');
       forced = pref.get('gameQuality', 'auto'); auto = !GAME_QUALITY[forced]; fitted = auto && kind !== 'gfn'; level = auto ? GAME_STEPS[0] : forced;
       swapping = true;
       try { if (game) game.stop(); } catch {}
@@ -759,7 +764,7 @@ export async function openGame(kind, id, name, where, here = false) {
   } catch (err) {
     msg(err.message);
     if ($('game-msg')) $('game-msg').classList.add('ended');
-    setTimeout(closeGame, 6000);
+    endSoon();
   }
 }
 

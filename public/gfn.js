@@ -96,7 +96,7 @@ export async function showGfnPlay(id, name) {
   const forced = pref.get('gameQuality', 'auto');
   const quality = GAME_QUALITY[forced] || GAME_QUALITY[autoGameLevel(pref.get('gameAuto', null))] || GAME_QUALITY.high;
   clearTimeout(timer);
-  setQuiet(false);
+  if (!$('game')) setQuiet(false); // (another game goes on in the small window: its sound is left as it is)
   setupPage(`<div class="gfn-q"><div class="gfn-ad" id="gfn-ad" hidden><canvas id="gfn-pic" width="1280" height="720" aria-label="Advertisement"></canvas>${soundBtn()}</div>
     <div class="sc-body sc-center"><h1>${esc(game.name)}</h1>${waitLine('Asking GeForce NOW…', 'gfn-q-state')}<p class="muted" id="gfn-q-ad"></p><button class="btn" id="gfn-play" hidden>Play</button></div></div>`, opts);
   view.querySelector('.setup').classList.add('gfn-wait'); // (the whole screen, as a game's is: the advertisement fills it and the wait's lines sit along the bottom)
@@ -124,7 +124,8 @@ export async function showGfnPlay(id, name) {
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
   // (How long the clip now playing has really been on: the clock runs only while it plays.)
   const onNow = () => ad.ranMs + (ad.startedAt ? Date.now() - ad.startedAt : 0);
-  const tick = setInterval(() => { if (over || !here()) { if (!$('game')) endCard(); return clearInterval(tick); } if (ad.playing && ad.startedAt) show(); }, 1000);
+  const tick = setInterval(() => { if (over || !here()) { if (!$('game')) endCard(); return clearInterval(tick); } if (!$('game')) nameCard('gfn', game.id, game.name); // (named once: a game in the small window has ended)
+    if (ad.playing && ad.startedAt) show(); }, 1000);
   let telling = Promise.resolve();
   const report = (event, m = ad.last) => {
     const body = { id: ad.id, event, watchedMs: m.watchedMs || 0, durationMs: m.durationMs || 0, playedMs: m.playedMs || 0, clips: ad.done, totalMs: ad.watched };
@@ -209,7 +210,7 @@ export async function showGfnPlay(id, name) {
   };
   // The advertisement's sound: the one mute of every game (gamesound.js), which the game then starts with. The vehicle's card names the game from here on.
   const heard = onQuiet((q) => { if (over || !here()) return heard(); tell({ cmd: 'sound', on: !q }); });
-  nameCard('gfn', game.id, game.name);
+  if (!$('game')) nameCard('gfn', game.id, game.name);
   // The X ends the wait (there was an End button as well: two ways out, one of which left the wait running unseen).
   const x = view.querySelector('.sc-close');
   x.setAttribute('aria-label', 'End the wait');
@@ -217,7 +218,7 @@ export async function showGfnPlay(id, name) {
   // many seconds, and the X did nothing to see for all of them (the owner, in the vehicle, 2026-12-04).
   x.onclick = (e) => { e.preventDefault(); if (over && !$('gfn-ad')) return; over = true; tell({ cmd: 'stop' }); onAdMessage = null; endLive(); clearTimeout(timer); fetch('/api/gfn/session', { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); leave(); };
   try { session = waiting || await api('/api/gfn/session', { body: { id: game.id, height: quality.height, fps: quality.fps } }); }
-  catch (err) { state(err.message, 'err'); return; }
+  catch (err) { state(err.message, 'err'); over = true; return; }
   show(); maybePlay();
   const poll = async () => {
     if (over || !here()) { onAdMessage = null; endLive(); return; }

@@ -874,6 +874,7 @@ initNav({
     volume: (d) => nudgeVolume(d), scrub: (part) => scrubBy(part), scrubbed: () => scrubEnd(),
   },
   page: {
+    gaming: () => !!game && inPip(),
     tab: dockStep, sub: chipStep, step: (d) => pressMedia(d < 0 ? 'prev' : 'next'),
     menu: (at) => { const el = at.closest('[data-item]'), r = el && el.getBoundingClientRect(); if (el) el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 20 })); }, // (what holding it opens: watched.js)
     search: () => { const b = $('search-open'); if ($('bar').hidden) return; if (b.offsetWidth) b.click(); else $('search').focus(); },

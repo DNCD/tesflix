@@ -8,7 +8,8 @@
 //             (a game is on screen: the controller and keys belong to it)
 //   back()    go back a page
 //   player    { toggle(), skip(seconds), close(), step(d), volume(points), scrub(part), scrubbed() }
-//   page      { tab(d), sub(d), menu(card), search(), step(d) } (step: the song before or after, over the full music player)
+//   page      { tab(d), sub(d), menu(card), search(), step(d), gaming() } (step: the song before or after, over the full
+//             music player; gaming: a game is going on in the small window)
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), [tabindex]:not([tabindex="-1"])';
 
 const visible = (el) => {
@@ -170,12 +171,17 @@ export function initNav({ mode, back, player, page }) {
   // Controller: D-pad or left stick moves (repeating while held), A opens, B goes back.
   let held = '', heldAt = 0, repeatAt = 0, wasA = false, wasB = false, polling = false;
   let was = [], lastAt = 0, scrubbing = false;
-  const STILL = 0.18; // (a stick at rest isn't quite at nothing)
+  // (A stick at rest isn't quite at nothing: up to STILL is nothing, and it starts from nothing there.)
+  const STILL = 0.2, past = (v) => (Math.abs(v) < STILL ? 0 : Math.sign(v) * (Math.abs(v) - STILL) / (1 - STILL));
+  // (The buttons and stick below go by the standard layout. A pad laid out some other way can have a trigger where the stick
+  // is, at -1 when let go, and went through a film untouched: it has them only if it is as large and both were at rest first.)
+  const laid = new Map();
+  const isLaid = (p) => { const k = `${p.index} ${p.id}`, ax = p.axes || []; if (!laid.has(k)) laid.set(k, p.mapping === 'standard' || (p.buttons.length >= 16 && ax.length >= 4 && Math.abs(ax[2]) < 0.3 && Math.abs(ax[3]) < 0.3)); return laid.get(k); };
   // LB, RB, LT, RT, X and Y, each once a press.
   const extra = (i) => {
     const m = mode(), sheet = layer() !== document.body, np = !!document.querySelector('#np:not([hidden])');
     document.body.classList.add('pad-on'); // (their letters show by what they turn: style.css)
-    if (m === 'player') { if (i === 4 || i === 5) player.step(i === 4 ? -1 : 1); return; }
+    if (m === 'player') { if ((i === 4 || i === 5) && layer().id === 'player') player.step(i === 4 ? -1 : 1); return; }
     if ((i === 4 || i === 5) && np) return page.step(i === 4 ? -1 : 1);
     if (sheet) return; // (a sheet, a menu or the PIN pad is up: what is under it stays)
     ringOn();
@@ -186,10 +192,10 @@ export function initNav({ mode, back, player, page }) {
     if (i === 3) page.search();
   };
   const rightStick = (x, y, dt) => {
-    if (Math.abs(x) < STILL) x = 0; if (Math.abs(y) < STILL) y = 0;
+    x = past(x); y = past(y);
     if (mode() !== 'player' || layer().id !== 'player') { if (scrubbing) { scrubbing = false; player.scrubbed(); } if (x || y) glideBy(x, y, dt); return; }
     if (scrubbing || Math.abs(x) > Math.abs(y)) { // (once moving through it, until let go)
-      if (x) { scrubbing = true; player.scrub(x * Math.abs(x) * dt * 0.00012); } else if (scrubbing && !y) { scrubbing = false; player.scrubbed(); }
+      if (x) { scrubbing = true; player.scrub(x * Math.abs(x) * dt * 0.00012); } else { scrubbing = false; player.scrubbed(); }
     } else if (y) player.volume(-y * dt * 0.06);
   };
   const poll = () => {
@@ -197,7 +203,7 @@ export function initNav({ mode, back, player, page }) {
     if (!pads.length) { polling = false; return; }
     requestAnimationFrame(poll);
     const at = performance.now(), dt = Math.min(50, at - lastAt); lastAt = at;
-    if (mode() === 'off' || document.hidden) { held = ''; wasA = wasB = true; was = Array(8).fill(true); return; } // (true: a button held as a game ends doesn't fire here)
+    if (mode() === 'off' || document.hidden) { held = ''; wasA = wasB = true; was = Array(8).fill(true); if (scrubbing) { scrubbing = false; player.scrubbed(); } return; } // (true: a button held as a game ends doesn't fire here)
     const p = pads[0], b = (i) => !!(p.buttons[i] && p.buttons[i].pressed), ax = p.axes || [];
     const dir = b(14) || ax[0] < -0.6 ? 'left' : b(15) || ax[0] > 0.6 ? 'right' : b(12) || ax[1] < -0.6 ? 'up' : b(13) || ax[1] > 0.6 ? 'down' : '';
     const now = performance.now();
@@ -208,8 +214,9 @@ export function initNav({ mode, back, player, page }) {
     if (a && !wasA) act('ok');
     if (bb && !wasB) act('back');
     wasA = a; wasB = bb;
-    for (const i of [2, 3, 4, 5, 6, 7]) { const on = b(i) || ((p.buttons[i] || {}).value || 0) > 0.5; if (on && !was[i]) extra(i); was[i] = on; }
     document.body.classList.toggle('pad-ps', PS.test(p.id));
+    if (!isLaid(p) || page.gaming()) { was = Array(8).fill(true); return; } // (a game in the small window has the controller: aiming in it isn't the page's to scroll by)
+    for (const i of [2, 3, 4, 5, 6, 7]) { const on = b(i) || ((p.buttons[i] || {}).value || 0) > 0.5; if (on && !was[i]) extra(i); was[i] = on; }
     rightStick(ax[2] || 0, ax[3] || 0, dt);
   };
   const startPolling = () => { if (!polling) { polling = true; requestAnimationFrame(poll); } };
