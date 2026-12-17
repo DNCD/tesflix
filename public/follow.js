@@ -888,7 +888,7 @@ export function askWhere(kind, x, here) {
     if (w === 'all' && one && !(await mayPlay(one, kind === 'video' ? x.title : '', false, { everyone: true }).catch((err) => { toast(err.message); return false; }))) { back(); return; }
     back();
     try {
-      if (kind === 'video' && w === 'all') await toFront({ type: 'play', sk: x.sk, id: String(x.id) });
+      if (kind === 'video' && w === 'all') await toFront({ type: 'play', sk: x.sk, id: String(x.id), ...(x.list ? { list: x.list, ...(x.shuffle ? { shuffle: true } : {}) } : {}) }); // (from a YouTube playlist: the main screen plays it through)
       else if (kind === 'video') {
         const it = isOne(x.sk) ? { title: x.title || '' } : await api(`/api/src/${x.sk}/item/${enc(x.id)}`).catch(() => ({}));
         await toFront({ type: 'queue', sk: x.sk, id: String(x.id), title: String(it.title || '').slice(0, 200), sub: String(it.subtitle || it.year || '').slice(0, 200), thumb: typeof it.thumb === 'string' && it.thumb.startsWith('/api/') ? it.thumb : '' });

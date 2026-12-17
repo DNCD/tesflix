@@ -108,7 +108,7 @@ Diagnostics tests the one in use and, if it fails, names the ones that work; the
 | Where | What |
 |---|---|
 | Playback → Starting quality | Auto, or a fixed size. Auto starts at the best size the connection carries, measured as the video opens. Two stalls within a minute lower it a step. After a few minutes without one, what the connection has to spare is measured again and it goes back up a step if there is room. |
-| Playback → Games | Auto, Best (1080p at 60, about 15 Mb/s), Balanced (720p at 60, about 8) or Data saver (720p at 30, about 4). Auto asks for the best and fits the picture to the connection as you play: smaller when the connection falls behind (down to 360p), back up when it has room, without a pause. GeForce NOW fits its own picture. Kept per vehicle. |
+| Playback → Games | Auto, Best (1080p at 60, about 15 Mb/s), Balanced (720p at 60, about 8) or Data saver (720p at 30, about 4; Xbox stays at 60). Also in the menu during a game. Auto asks for the best and fits the picture to the connection as you play: smaller when the connection falls behind (down to 360p), back up when it has room, without a pause. GeForce NOW fits its own picture. Kept per vehicle. |
 | Playback → Skip intros automatically | Where your server has found a show's intro, a ring counts three seconds and skips it. Tap anywhere else to keep watching. Off, the Skip Intro button still shows. |
 | Playback → Skip credits automatically | The same for the credits. Off unless you turn it on: the credits then show a **Skip Credits** button to tap. When an episode has ended, the next one starts after a count of ten seconds; **Play now** goes at once and a tap elsewhere stops the count. |
 | Diagnostics | “Is everything working?” One line says so, or how many things need attention, and those are marked red: the server and its start-up checks, the way of converting video in use, and each service. A PC or console that is off is grey, not red. |
@@ -133,8 +133,10 @@ Diagnostics tests the one in use and, if it fails, names the ones that work; the
 - **On a phone** the header has the page's name, a search button that opens the search field in its place (**Cancel** closes it) and the settings button. The dock is a bar at the foot of the screen: Home, Watch, Music, Games. Watch and Music open a sheet from the bottom with every app of theirs, the one you are in lit; tap the tab again, the dimmed page or drag the sheet down to close it. Hold an app in the sheet to pin it: one pin takes a fifth place in the bar, two or three become **Pinned**, which opens them as a short column. Hold a pin to remove it.
 - **A film or show on a phone** opens with its art across the top: Resume and ⋯ under its name, then Start over and **Up Next**. A show's season is one button that opens every season as a sheet; its episodes run down the page. In the player the picture stands at the top, with the controls and the season's episodes under it; turned on its side, the controls lie over the picture. Every player menu opens as a sheet. The phone's own brightness sets the picture's.
 - **Arrow keys or a controller** move a white ring between cards and buttons. Enter or A opens; Escape or B goes back. In a video, Space or A plays and pauses; left and right skip.
+- **The controller's other buttons.** LB and RB change the tab at the foot of the screen, and Watch and Music raise their apps. LT and RT change a page's own tabs. The right stick scrolls the page and slides a row. X opens a card's menu, Y the search. In a video, the right stick is the volume (up, down) and moves through it (left, right); LB and RB go to the previous and next. In a game every button is the game's.
+- **In a game,** the speaker at the top right mutes it, its advertisements too, as do the vehicle's Now Playing card and the steering wheel. **Quality** is in the game's menu: a PC or PlayStation changes at once, Xbox takes its data limit at once and its picture size with the next game, GeForce NOW both with the next game.
 - **Hold a card** in Continue Watching to mark it watched, which takes it out of the row, or to mark a part-watched one unwatched.
-- **The vehicle's own Now Playing card** shows what TesFlix is playing, with its picture, and the steering wheel's buttons control it.
+- **The vehicle's own Now Playing card** shows what TesFlix is playing, with its picture (a film's poster, an episode's show's), and the steering wheel's buttons control it.
 
 ## On Unraid
 
@@ -174,6 +176,16 @@ Each person signs in to their own Netflix account: Settings → Sources → Watc
 - **Risk.** Netflix doesn't offer this way of watching and could act against an account that uses it. Each person takes that risk with their own account.
 - **When Netflix changes its site** some of TesFlix's Netflix pages can stop filling in until TesFlix is updated. Netflix.com on that page keeps working.
 - **Signing out** (**Forget sign-in** on the Netflix.com view) takes Netflix's sign-in out of that person's browser profile.
+
+## YouTube
+
+Add it under Settings → Sources → Watch → Add. Sign in from its page for Home, Subscriptions, Library and History; search works without.
+
+- **Playlists play through.** Tap a video and the playlist goes on from there, in the small player too. **Play** starts at the first and **Shuffle** mixes the order. **Repeat**, in the player, starts it again after the last.
+- **Next and previous** on the steering wheel move through the playlist, as does Next in the player and on a phone.
+- **Up Next plays first**, then the playlist carries on.
+- **A video that can't be played** is skipped. After a few in a row it stops and says why.
+- **Where a video starts.** When the playlist moves on, a video under 20 minutes plays from its start, and a longer one from where you left it.
 
 ## YouTube TV
 
@@ -215,6 +227,7 @@ Each person adds their own: Settings → Sources → Watch → Add. On the vehic
 - **How it plays.** As Netflix: the service's own site runs in the person's hidden browser on the server (see Spotify, above), TesFlix records the film off its screen and sends that to the vehicle's player. The service's own player decodes the film, as in any browser.
 - **Signing in.** The form shows the step the service's sign-in page is on. What is typed there is entered into that page on the server, a key at a time, and is stored nowhere. A terms or cookie prompt during the sign-in is accepted for the person. Hulu signs in with a Disney account.
 - **Browsing.** TesFlix's pages are drawn from the service's own pages for that person: its rows, its tabs and its search. A page TesFlix can't read shows the service's own page as a live picture. Crunchyroll's Home starts with Continue Watching, then the watchlist.
+- **Profiles.** The button at the top right of the service's page shows who is watching, and lists its profiles to switch. A profile's PIN is asked for there, passed to the service and stored nowhere. Where TesFlix can't read the list, the service's own page is offered.
 - **Kept to the service.** That browser tab opens only the service's own pages.
 - **Picture.** Disney+ and HBO Max play in standard definition, at most 480p (Disney+ 854×480 was seen, HBO Max as little as 416×224), because they send only that to a browser on Linux. Paramount+ was seen sending 540p, Crunchyroll 1920×1080. Hulu's has not been measured. The sign-ins of the first three say **Plays in standard definition.**
 - **Crunchyroll's languages.** New episodes open in the dub the person's Crunchyroll prefers, where there is one. The player's audio and subtitle menus offer its other versions and languages; Crunchyroll saves a choice there to the person's profile, as its own app does. Its cookie notice is kept hidden, not agreed to.

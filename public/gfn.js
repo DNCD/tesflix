@@ -3,13 +3,12 @@
 // membership, its advertisements). The games themselves are on the Games page (games.js).
 import { $, autoGameLevel, esc, goTo, routeNow } from './util.js';
 import { backdrop, chrome, codeTiles, lastArt } from './app.js';
+import { nameCard, endCard, onQuiet, quietNow, setQuiet, soundBtn } from './gamesound.js';
 import { GAME_QUALITY, allSections, api, pref, reloadSession, toast, view } from './core.js';
 import { PAD_SVG, glAccount, glRows, openGame } from './games.js';
 import { setupPage, waitLine } from './setup.js';
 import { attach } from './netflix-view.js';
 
-const SOUND_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
-const SOUND_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6"/><path d="m21 9-5 6"/></svg>';
 let timer = null;
 export async function showGfn() {
   await allSections();
@@ -97,7 +96,8 @@ export async function showGfnPlay(id, name) {
   const forced = pref.get('gameQuality', 'auto');
   const quality = GAME_QUALITY[forced] || GAME_QUALITY[autoGameLevel(pref.get('gameAuto', null))] || GAME_QUALITY.high;
   clearTimeout(timer);
-  setupPage(`<div class="gfn-q"><div class="gfn-ad" id="gfn-ad" hidden><canvas id="gfn-pic" width="1280" height="720" aria-label="Advertisement"></canvas><button class="gfn-snd" id="gfn-snd" type="button" aria-label="Mute" aria-pressed="false">${SOUND_ON}</button></div>
+  if (!$('game')) setQuiet(false); // (another game goes on in the small window: its sound is left as it is)
+  setupPage(`<div class="gfn-q"><div class="gfn-ad" id="gfn-ad" hidden><canvas id="gfn-pic" width="1280" height="720" aria-label="Advertisement"></canvas>${soundBtn()}</div>
     <div class="sc-body sc-center"><h1>${esc(game.name)}</h1>${waitLine('Asking GeForce NOW…', 'gfn-q-state')}<p class="muted" id="gfn-q-ad"></p><button class="btn" id="gfn-play" hidden>Play</button></div></div>`, opts);
   view.querySelector('.setup').classList.add('gfn-wait'); // (the whole screen, as a game's is: the advertisement fills it and the wait's lines sit along the bottom)
   // The game's own picture stands behind the wait whenever no advertisement is on (the rest of a queue, a tier without them).
@@ -124,7 +124,8 @@ export async function showGfnPlay(id, name) {
   const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
   // (How long the clip now playing has really been on: the clock runs only while it plays.)
   const onNow = () => ad.ranMs + (ad.startedAt ? Date.now() - ad.startedAt : 0);
-  const tick = setInterval(() => { if (over || !here()) return clearInterval(tick); if (ad.playing && ad.startedAt) show(); }, 1000);
+  const tick = setInterval(() => { if (over || !here()) { if (!$('game')) endCard(); return clearInterval(tick); } if (!$('game')) nameCard('gfn', game.id, game.name); // (named once: a game in the small window has ended)
+    if (ad.playing && ad.startedAt) show(); }, 1000);
   let telling = Promise.resolve();
   const report = (event, m = ad.last) => {
     const body = { id: ad.id, event, watchedMs: m.watchedMs || 0, durationMs: m.durationMs || 0, playedMs: m.playedMs || 0, clips: ad.done, totalMs: ad.watched };
@@ -146,7 +147,7 @@ export async function showGfnPlay(id, name) {
   const finish = async () => { if (ad.finished || !ad.begun) return; ad.finished = true; tell({ cmd: 'stop' }); ad.playing = false; endLive(); await report('FINISH'); show(); }; // (the advertisements are over: the Chrome that played them is let go) // (and no further clip is played once they are finished)
   const onAd = async (m) => {
     if (!m || !here()) return;
-    if (m.event === 'READY') { ad.ready = true; ad.playing = false; tell({ cmd: 'sound', on: !quiet }); return maybePlay(); } // (also when the frame has loaded afresh)
+    if (m.event === 'READY') { ad.ready = true; ad.playing = false; tell({ cmd: 'sound', on: !quietNow() }); return maybePlay(); } // (also when the frame has loaded afresh)
     // A clip that loaded and then stood still (gfn-ads.js): it counts for nothing, and another is asked for.
     if (m.event === 'STALLED') {
       ad.playing = false; ad.startedAt = 0; ad.ranMs = 0; ad.stalls++; ad.retryAt = Date.now() + Math.min(60, 5 * 2 ** (ad.stalls - 1)) * 1000; // (5 s, then 10, 20, 40, 60: a vehicle being driven would ask for one after another)
@@ -207,9 +208,9 @@ export async function showGfnPlay(id, name) {
     // When the game screen closes, back to Games: the rig this page speaks of is gone by then.
     const back = setInterval(() => { if ($('game')) return; clearInterval(back); leave(); }, 500);
   };
-  // The advertisement's sound, off and on again: the watcher's own choice, for this wait only.
-  let quiet = false;
-  $('gfn-snd').onclick = () => { quiet = !quiet; tell({ cmd: 'sound', on: !quiet }); const b = $('gfn-snd'); b.innerHTML = quiet ? SOUND_OFF : SOUND_ON; b.setAttribute('aria-label', quiet ? 'Unmute' : 'Mute'); b.setAttribute('aria-pressed', String(quiet)); };
+  // The advertisement's sound: the one mute of every game (gamesound.js), which the game then starts with. The vehicle's card names the game from here on.
+  const heard = onQuiet((q) => { if (over || !here()) return heard(); tell({ cmd: 'sound', on: !q }); });
+  if (!$('game')) nameCard('gfn', game.id, game.name);
   // The X ends the wait (there was an End button as well: two ways out, one of which left the wait running unseen).
   const x = view.querySelector('.sc-close');
   x.setAttribute('aria-label', 'End the wait');
@@ -217,7 +218,7 @@ export async function showGfnPlay(id, name) {
   // many seconds, and the X did nothing to see for all of them (the owner, in the vehicle, 2026-12-04).
   x.onclick = (e) => { e.preventDefault(); if (over && !$('gfn-ad')) return; over = true; tell({ cmd: 'stop' }); onAdMessage = null; endLive(); clearTimeout(timer); fetch('/api/gfn/session', { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {}); leave(); };
   try { session = waiting || await api('/api/gfn/session', { body: { id: game.id, height: quality.height, fps: quality.fps } }); }
-  catch (err) { state(err.message, 'err'); return; }
+  catch (err) { state(err.message, 'err'); over = true; return; }
   show(); maybePlay();
   const poll = async () => {
     if (over || !here()) { onAdMessage = null; endLive(); return; }

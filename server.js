@@ -86,7 +86,7 @@ for (const level of ['error', 'warn']) {
   };
 }
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 for (const w of config.warnings) console.error(`Settings: ${w}`);
 if (notify.misconfigured()) console.error('Settings: NOTIFY_URL isn’t a web address; no notifications will be sent');
 if (notify.unknownEvents().length) console.error(`Settings: NOTIFY_EVENTS has ${notify.unknownEvents().join(', ')}, which isn’t one of ${Object.keys(notify.KINDS).join(', ')}`);
@@ -927,6 +927,7 @@ app.get('/api/remote/session', (req, res) => {
 });
 app.post('/api/remote/queue', wrap(async (req, res) => {
   const carId = needRemote(req, res); if (!carId) return;
+  if (ownAsked(req)) return res.status(403).json(OWN_LIST);
   const me = req.chooser ? null : remote.phoneOf(req);
   if (!req.chooser) remote.phoneMay(req, 'queue', req.body); // (a phone at Queue: add, remove and move only; for a browser signed in too, which the gate let by)
   const queue = remote.queueOp(carId, me && me.carId === carId ? me.pid : null, req.body, req.chooser && req.chooser.name);
@@ -945,6 +946,7 @@ app.post('/api/remote/cmd', wrap(async (req, res) => {
   const carId = needRemote(req, res); if (!carId) return;
   // A phone acts for its vehicle's screen: playing one of the person's one-player services (lib/players.js) while another
   // of their screens has it is asked on the phone (409 IN_USE), and taken for the vehicle once it confirms (`over`).
+  if (ownAsked(req)) return res.status(403).json(OWN_LIST); // (nor played through from a phone, which would hear of each title)
   const b = req.body || {}, sk = b.type === 'play' || b.type === 'music' ? b.sk : b.type === 'next' ? (remote.queueOf(carId)[0] || {}).sk : '';
   if (req.chooser) remote.chooserMay(req.chooser, b); // (a follower browsing to choose: Choose's commands only)
   else remote.phoneMay(req, 'cmd', b); // (a phone at Queue: none; checked here too for a browser signed in as well, which the gate let by)
@@ -1797,7 +1799,13 @@ app.get('/api/twitch/channel/:login', twitchOn((req) => twitch.channel(String(re
 app.post('/api/twitch/follow', twitchOn(async (req) => { twitch.follow(String((req.body || {}).login || ''), !!(req.body || {}).on); return { ok: true }; }));
 app.get('/api/yt/live', (req, res) => res.json({ categories: youtube.liveCategories() }));
 app.get('/api/yt/live/:cat', wrap(async (req, res) => res.json(await youtube.liveCategory(String(req.params.cat)))));
-app.get('/api/yt/feed/:kind', wrap(async (req, res) => res.json(await youtube.feed(req.params.kind, req.query.next ? String(req.query.next).slice(0, 6200) : undefined))));
+// Asked by a phone, or a watch-along device choosing: in with a code alone. (By who the request acts as, whoFor above, and not
+// by what else its browser holds: a friend's signed-in tablet watching along acts as the vehicle's person.)
+const onlyCode = (req) => (req.chooser ? req.chooser.kind === 'watch' : !req.carSession);
+app.get('/api/yt/feed/:kind', wrap(async (req, res) => {
+  const r = await youtube.feed(req.params.kind, req.query.next ? String(req.query.next).slice(0, 6200) : undefined);
+  res.json(r.playlists && onlyCode(req) ? { ...r, playlists: r.playlists.filter(p => !youtube.ownList(p.id)) } : r); // (a phone's, or a watch-along device's: without the person's own two)
+}));
 
 // ---- Sources ----------------------------------------------------------------
 
@@ -1904,7 +1912,12 @@ app.get('/api/src/:sk/search', wrap(async (req, res) => {
   const q = str(req.query.q, 100);
   res.json(q.length < 2 ? { items: [], channels: [] } : await sources.search(sk(req), q));
 }));
-app.get('/api/src/:sk/children/:id', wrap(async (req, res) => res.json(await sources.children(sk(req), req.params.id))));
+// (Watch later and Liked videos, asked for by a phone or a watch-along device: lib/youtube.js ownList)
+const youtubeOwn = (req, sk = req.params.sk, id = req.params.id) => (sk === 'youtube' || sk === 'ytmusic') && youtube.ownList(id, sk) && onlyCode(req);
+// (A command or an add naming one: a video's `list`, or music `from` a playlist or kept in Up Next as one.)
+const ownAsked = (req) => { const b = req.body || {}; return (b.list !== undefined && youtubeOwn(req, b.sk, b.list)) || ((b.from === 'mpl' || b.music === 'mpl') && youtubeOwn(req, b.sk, b.id)); };
+const OWN_LIST = { error: 'Only the vehicle can open that.', code: 'REMOTE_DENIED' };
+app.get('/api/src/:sk/children/:id', wrap(async (req, res) => youtubeOwn(req) ? res.status(403).json(OWN_LIST) : res.json(await sources.children(sk(req), req.params.id))));
 // Netflix isn't a source with a library: what the player needs to know about "the film on now" comes from Netflix's page.
 // How tall a service played on the server sends this title, for the player's quality list (that height and those below it): its
 // known cap, else what its own video says, read again a moment later should it still be sharpening, as a step at least 480 tall.
@@ -1941,7 +1954,7 @@ app.get('/api/src/:sk/item/:id', wrap(async (req, res) => res.json(await sources
 app.post('/api/yt/warm', (req, res) => { const b = req.body || {}; youtube.warm((Array.isArray(b.ids) ? b.ids : []).slice(0, 4).map(String), LEVEL_OK(b.q)); res.status(204).end(); });
 app.get('/api/src/:sk/music/:key', wrap(async (req, res) => res.json(await sources.musicHome(sk(req), req.params.key))));
 app.get('/api/src/:sk/music/:key/:what', wrap(async (req, res) => res.json(await sources.musicList(sk(req), req.params.key, req.params.what, Math.max(0, Number(req.query.start) || 0), String(req.query.sort || 'title')))));
-app.get('/api/src/:sk/mpl/:id', wrap(async (req, res) => res.json(await sources.playlistItems(sk(req), req.params.id))));
+app.get('/api/src/:sk/mpl/:id', wrap(async (req, res) => youtubeOwn(req) ? res.status(403).json(OWN_LIST) : res.json(await sources.playlistItems(sk(req), req.params.id))));
 app.get('/api/src/:sk/tracks/:id', wrap(async (req, res) => res.json(await sources.allTracks(sk(req), req.params.id))));
 app.get('/api/src/:sk/next/:id', wrap(async (req, res) => res.json({ next: await sources.nextEpisode(sk(req), req.params.id) })));
 app.post('/api/src/:sk/progress', wrap(async (req, res) => {
@@ -1983,15 +1996,15 @@ app.get('/api/src/:sk/img', wrap(async (req, res) => {
 }));
 // What's playing's picture, copied where the vehicle's own Now Playing card can fetch it (above).
 app.post('/api/card-art', wrap(async (req, res) => {
-  const m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(String((req.body || {}).src || ''));
-  if (!m) return res.status(400).json({ error: 'bad request' });
-  const q = Object.fromEntries(new URLSearchParams(m[2]));
-  const r = relayed.hasPics(m[1]) ? await relayedPic(m[1], q) : await sources.image(m[1], q, 512, 512);
+  const src = String((req.body || {}).src || ''), m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(src), game = m ? null : cardart.cover(src); // (a source's picture, or a game's cover from its service: lib/cardart.js)
+  if (!m && !game) return res.status(400).json({ error: 'bad request' });
+  const q = m ? Object.fromEntries(new URLSearchParams(m[2])) : null;
+  const r = game ? await game : relayed.hasPics(m[1]) ? await relayedPic(m[1], q) : await sources.image(m[1], q, 512, 512);
   if (!r.ok) return res.status(404).end();
   const type = r.headers.get('content-type') || 'image/jpeg';
   if (!/^image\/(jpeg|png|webp|gif)/.test(type)) return res.status(415).end();
-  const body = Buffer.from(await r.arrayBuffer());
-  if (body.length > 3e6) return res.status(413).end();
+  const body = await readCapped(r, 3e6).catch(() => null);
+  if (!body) return res.status(413).end();
   // Three sizes of it in its own shape, each said to be a JPEG, as the sites whose pictures the vehicle's card
   // does show give theirs (YouTube Music's page: 60 to 544 across, each `image/jpeg`; YouTube's: one of 320x180).
   const made = await Promise.all([128, 256, 512].map((n) => cardart.fit(body, n)));

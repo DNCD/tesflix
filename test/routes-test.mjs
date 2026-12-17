@@ -130,7 +130,7 @@ ok((await req('POST', '/api/tips/seen', { tip: 'other', names: [] })).status ===
   // route of the router; nothing of the main screen's own, nothing that plays. test/watch-test.mjs walks them at each level.
   const ch = remote.CHOOSER;
   const routeFor = (k) => { const s = k.replace(/:(\w+)/g, 'x1'); return order.some(r => new RegExp(`^${r.replace(/:\w+/g, '[^/]+')}$`).test(s)); };
-  ok(ch.length === 18 && ch.every(routeFor) && ch.every(k => remote.PHONE.includes(k)) && !ch.includes('POST /api/remote/name'), `a chooser’s list: ${ch.length} routes, each the router’s and the phone’s`);
+  ok(ch.length === 19 && ch.every(routeFor) && ch.every(k => remote.PHONE.includes(k)) && !ch.includes('POST /api/remote/name'), `a chooser’s list: ${ch.length} routes, each the router’s and the phone’s`);
   const never = ['POST /api/remote/name', 'GET /api/src/plex/item/1', 'GET /api/stream/plex/1', 'POST /api/car/front', 'POST /api/car/watchers/level', 'POST /api/car/followers/level', 'GET /api/sources', 'GET /api/yt/feed/history', 'POST /api/src/plex/live/fav', 'GET /api/remote/sessionx', 'GET /api/src/plex/home/x'];
   const fa = async (p) => { const r = await fetch(BASE + p); return `${(/frame-ancestors [^;]+/.exec(r.headers.get('content-security-policy') || '') || [''])[0]} / ${r.headers.get('x-frame-options')}`; };
   const [asChooser, asPhone, app] = [await fa('/remote.html?choose=watch'), await fa('/remote.html'), await fa('/')];

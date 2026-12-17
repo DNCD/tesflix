@@ -155,10 +155,16 @@ export function keepPosition(duration, position) {
   posAt = Date.now();
   try { navigator.mediaSession.setPositionState({ duration, position: Math.max(0, Math.min(duration, position || 0)), playbackRate: 1 }); } catch {}
 }
+/** Nothing named on the card (a multi-view's, after a game had it). */
+export function clearCard() { cardKey = ''; try { navigator.mediaSession.metadata = null; } catch {} }
+/** Nothing with a length is on: the bar of what was before goes. */
+export function noPosition() { posAt = 0; try { navigator.mediaSession.setPositionState(); } catch {} }
+/** What the wheel's next and previous do just now, for a controller's bumpers (nav.js). */
+export const pressMedia = (name) => { if (buttons && buttons[name]) buttons[name](); };
 /** What's playing, for the system's media controls: `m` is { title, artist, album }, `pic` its picture
  * (TesFlix's own address or another site's). The vehicle's card fetches the picture itself, without
  * the sign-in, so TesFlix's own pictures go there as a copy the server keeps (lib/cardart.js). */
-export function cardMeta(m, pic) {
+export function cardMeta(m, pic, spare) { // (`spare`: the picture to show where `pic` can't be had)
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
   // `pics`: one address, or a list of {src, sizes, type} (several sizes of the same picture, each with its type).
   const set = (pics, sizes = '512x512', more = '') => { const artwork = !pics ? [] : typeof pics === 'string' ? [{ src: pics, sizes }] : pics; try { navigator.mediaSession.metadata = new MediaMetadata({ title: (m.title || '') + more, artist: m.artist || '', album: m.album || '', artwork }); } catch {} };
@@ -202,10 +208,10 @@ export function cardMeta(m, pic) {
   setTimeout(() => { if (same() && !cardGiven) bare(); }, 6000); // (no picture came: the title alone)
   cardGiven = false;
   if (yt) { give([{ src: `https://i.ytimg.com/vi/${yt[1]}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' }]); return; }
-  const own = pic && /^\/api\/src\/[\w-]+\/img\?/.test(pic);
+  const own = pic && (m.copy || /^\/api\/src\/[\w-]+\/img\?/.test(pic)); // (`copy`: a game's cover from its service, cut as a poster is)
   if (!own) { give([{ src: `${pic}${pic.includes('?') ? '&' : '?'}w=512&h=512`, sizes: '512x512' }]); return; }
-  fetch('/api/card-art', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src: pic, build: (new RegExp('/v/([^/]+)/').exec(import.meta.url) || [])[1] || '' }) })
-    .then(r => r.ok ? r.json() : null)
+  const made = (src) => fetch('/api/card-art', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src, build: (new RegExp('/v/([^/]+)/').exec(import.meta.url) || [])[1] || '' }) }).then(r => r.ok ? r.json() : null);
+  made(pic).then(j => (j && j.url) || !spare || spare === pic || !same() ? j : made(spare))
     .then(j => { if (!j || !j.url) return bare(); if (same()) return give(j.pics && j.pics.length ? j.pics.map(p => ({ src: location.origin + p.url, sizes: `${p.w}x${p.h}`, type: p.type })) : [{ src: location.origin + j.url, sizes: '512x512' }]); })
     .catch(() => bare());
 }
@@ -251,7 +257,7 @@ function startKeep() {
       const at = Date.now();
       setTimeout(() => {
         if (stopping) return;
-        if (lastAction < at - 800 && buttons && !buttons.isPaused()) buttons.pause();
+        if (lastAction < at - 800 && buttons && !buttons.own && !buttons.isPaused()) buttons.pause();
         go();
       }, 300);
     });
@@ -268,7 +274,7 @@ function startKeep() {
 /** `h`: isPaused(), play(), pause(), and next() / prev() where there is a queue. */
 export function mediaButtons(h) {
   buttons = h; // (also for the steering wheel's pause: startKeep above)
-  if (!('mediaSession' in navigator)) return;
+  if (!('mediaSession' in navigator)) return h;
   let skipped = 0;
   const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn ? (d) => { lastAction = Date.now(); fn(d || {}); } : null); } catch {} };
   on('play', () => h.play());
@@ -285,6 +291,7 @@ export function mediaButtons(h) {
   on('seekbackward', can ? (d) => h.seekTo(Math.max(0, h.now() - (d.seekOffset || 10))) : null);
   on('seekforward', can ? (d) => h.seekTo(h.now() + (d.seekOffset || 10)) : null);
   on('seekto', can ? (d) => { if (typeof d.seekTime === 'number' && isFinite(d.seekTime)) h.seekTo(Math.max(0, d.seekTime)); } : null);
+  return h;
 }
 
 // ---- Full screen ---------------------------------------------------------------------------------------------------------

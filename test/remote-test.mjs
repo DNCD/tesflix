@@ -74,6 +74,15 @@ ok(badMusic && badMusic.status === 400, 'only songs, albums, artists and playlis
 ok(remote.queueNext(CAR).music === 'album' && remote.queueOf(CAR).length === 1, 'the next item comes off the top, music too');
 remote.queueOp(CAR, null, { op: 'clear' });
 
+// ---- A video of a YouTube playlist, from a phone: played through from it ----
+{
+  const s = req(); remote.screenStream(s, res(), CAR);
+  const tries = (b) => { try { remote.command(CAR, { type: 'play', sk: 'youtube', id: 'aaaaaaaaaaa', ...b }); return true; } catch { return false; } };
+  ok(tries({}) && tries({ list: 'pl.PLabc_1-2' }) && tries({ list: 'pl.WL', shuffle: true }), 'a video can name the playlist it is played from, shuffled or not');
+  ok(!tries({ list: '../x' }) && !tries({ list: ['pl.WL'] }) && !tries({ list: 'pl.WL', shuffle: 'yes' }), 'and nothing that isn’t a playlist’s id');
+  s.emit('close');
+}
+
 // ---- The rear screen following the front ----------------------------------------------------
 const OWNER = { role: 'owner', uid: 'owner' };
 const FRONT = 'car-front-0001', REAR = 'car-rear-00001', OTHER = 'car-other-0001';

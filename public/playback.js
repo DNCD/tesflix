@@ -1,13 +1,14 @@
 // Playing a video: opening it, the controls, Skip Intro and Credits, the next episode,
 // quality, audio and subtitles.
 import { $, esc, enc, anyPhone, onAnyPhoneChange, onPhone, onPhoneChange } from './util.js';
-import { markOf } from './mark.js';
-import { cardMeta, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
+import { markOf, markSays } from './mark.js';
+import { cardMeta, clearCard, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
 import { LEVEL_SAY, followerRows, goTo, levelSaid, levelSeg, ringedInitial, routeNow, rowLevel, rowSay } from './util.js';
 import { Player, setBoost, setCut, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
 import { LIFT_TOP, keepLift, liftAt, liftFor, liftHeard, liftLevel, liftOf, liftSource } from './lift.js';
 import { MultiPlayer } from './multiplayer.js';
 import { isFinished } from './finished.js';
+import { dropList, inList, listAgain, listNext, listRepeat, listStep, handedFrom, handedShuffled, musicStarts, openedInList, setListRepeat } from './playlist.js';
 import { endMulti, heardSk, leftMulti, multiCommand, multiMedia, multiShown, startMulti } from './multiview.js';
 import { addingDone, adding, playerClosed, startAdding, takeTile } from './mvadd.js';
 import { parseVtt, CaptionLayer } from './captions.js';
@@ -293,7 +294,9 @@ function streamUrl(t, behind = 0) {
 // (code YT_SIGNIN: YouTube plays it only to someone signed in, an age-restricted video: Sign in, in place of Try again)
 // A player that is small (its viewer hidden: a multi-view opened small by public/mvadd.js, a film in the corner) says it
 // in a toast instead, and the small player closes.
+// A playlist's video that doesn't play is passed over instead (skipBad).
 function failed(text, reopen, code) {
+  if (skipBad(reopen)) return;
   if (current && current.mini && $('player').hidden) { toast(text || 'That didn’t play.'); closePlayer(); return; }
   showPlayError(text, reopen, code);
 }
@@ -322,13 +325,13 @@ function handOff(sk, opening) {
 }
 
 /** A multi-view opened straight into the small player (adding tiles to it from the app's pages: public/mvadd.js). */
-let openSmall = false;
+let openSmall = false; // (a playlist's next video too, while the one before it plays there: openListed)
 export function openViewSmall(id) { openSmall = true; return openPlayer('multi', id); }
 
 export async function openPlayer(sk, id, here = false, opened = false) {
   // Adding tiles to a multi-view (public/mvadd.js): whatever was asked for is added as a tile instead, and the page it was
   // asked from stays (a play page moved to by itself is left again).
-  if (sk !== 'multi' && !opened && takeTile(sk, id)) { if (/^#\/play\//.test(routeNow())) goTo(pageBehind(), true); return; }
+  if (sk !== 'multi' && !opened && takeTile(sk, id)) { openSmall = false; if (/^#\/play\//.test(routeNow())) goTo(pageBehind(), true); return; }
   // A Netflix title by its id (from a phone, Up Next or the rear screen): Netflix opens it first, then this player takes 'film'.
   // (Each asks a following screen "Play where?" itself, before its service opens anything: `here`, answered already.)
   if (sk === 'netflix' && id !== 'film') return handOff(sk, playNetflix(id, here));
@@ -344,13 +347,16 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   const stepped = !!stepTo && stepTo.sk === sk && stepTo.id === String(id) && Date.now() - stepTo.at < 120e3;
   if (stepped) stepTo = null;
   const multi = sk === 'multi'; // (a multi-view, public/multiview.js: plays on this screen, the one that started it)
-  const small = multi && openSmall; openSmall = false; // (straight into the small player: openViewSmall)
-  if (!here && !stepped && !opened && id !== 'film' && !multi && askWhere('video', { sk, id }, () => openPlayer(sk, id, true))) return;
+  const small = openSmall; openSmall = false; // (straight into the small player: openViewSmall, openListed)
+  if (!here && !stepped && !opened && id !== 'film' && !multi && askWhere('video', { sk, id, list: sk === 'youtube' ? handedFrom(id) : '', shuffle: sk === 'youtube' && handedShuffled(id) }, () => openPlayer(sk, id, true))) return;
   // One of the person's one-player services that no page of its own opened first (a Spotify episode's picture, the test
   // stream standing in): asked here when another of their screens plays one (public/takeover.js).
   if (isOne(sk) && !opened && id !== 'film' && !(current && current.sk === sk && String(current.id) === String(id)) && !(await mayPlay(sk).catch((err) => { toast(err.message); return false; }))) return;
   // The episode in the mini bar, opened again: its viewer comes back as it was.
-  if (current && current.mini && player && current.sk === sk && String(current.id) === String(id)) return restorePlayer();
+  if (current && current.mini && player && current.sk === sk && String(current.id) === String(id)) {
+    if (sk === 'youtube' && handedFrom(id)) { openedInList(sk, id); renderNext(); publishState(); } // (opened from a playlist now: it goes on from here)
+    return restorePlayer();
+  }
   stopMusic();
   const p = prefs();
   if (!supported()) {
@@ -363,10 +369,13 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   closePlayer(true, sk);
   const h = handed; handed = null; // (the list this channel was opened from, if it was: channelStep)
   ring = h && Date.now() - h.at < 120e3 && h.list[h.i].sk === sk && String(h.list[h.i].id) === String(id) ? h : null;
+  const l = listed; listed = null;
+  const whole = openedInList(sk, id); // (the YouTube playlist it plays in, if it does: public/playlist.js)
   // Nothing of what was watched before is shown while this starts: the picture is black until its own first one (the player blanks its own canvas as it is made, public/player.js).
   const quality = p.quality;
   const speed = quality === 'auto' ? sampleSpeed() : null; // (timed while the title loads; waited for below, a second at most)
-  current = { sk, id, quality, level: quality === 'auto' ? levelFor(net.kbps) : Number(quality), audio: null, sub: null, tracks: { audio: [], subs: [] }, live: false, stalls: [], sid: sessionId(), tl: [] };
+  current = { sk, id, quality, level: quality === 'auto' ? levelFor(net.kbps) : Number(quality), audio: null, sub: null, tracks: { audio: [], subs: [] }, live: false, stalls: [], sid: sessionId(), tl: [], byList: l && l.id === String(id) ? l.tries : whole ? 0 : -1, small };
+  // (byList: the playlist chose it, after passing over so many; -1, the person did)
   liftFollow(true); // (its source's level, before anything of it is heard; a multi-view's once its state says which tile is heard)
   $('p-title').textContent = sk === 'test' ? 'Test stream' : '';
   $('p-sub').textContent = sk === 'test' ? 'Generated by the server' : '';
@@ -383,15 +392,15 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   player = multi ? new MultiPlayer($('screen'), streamUrl) : new Player($('screen'), streamUrl, { liveSeek: sk === 'spotify' ? spotifySeek : inBrowser(sk) ? netflixSeek : null });
   const me = player;
   $('player').classList.toggle('multi', multi); // (its tiles' controls only: style.css #player.multi)
-  if (small) { current.pipWanted = true; current.mini = true; current.live = true; renderVmini(); }
+  if (small) { current.pipWanted = true; current.mini = true; if (multi) current.live = true; renderVmini(); }
   nfAt = null; nfWas = null; nfOff = 0; nfSaw = null; nfLine = ''; nfStill = 0; showAd(null);
   // The car's play/pause button works on a video too.
   // Next: what's first in Up Next, else the next episode. Previous: back to the start of this one.
   // A live channel opened from a list: the next and previous channel in it (channelStep).
   // (A multi-view: the tile heard, public/multiview.js.)
-  mediaButtons(multi ? multiMedia() : { isPaused: () => !player || player.paused, play: () => player && player.play(), pause: () => player && player.pause(),
-    next: () => { if (channelStep(1)) return; if (!carQueue.length && current && current.nextEp) goNextEp(); else playNext(false); },
-    prev: () => { if (channelStep(-1)) return; if (player && current && !current.live) player.seek(0); },
+  wheel = mediaButtons(multi ? multiMedia() : { isPaused: () => !player || player.paused, play: () => player && player.play(), pause: () => player && player.pause(),
+    next: () => { if (channelStep(1)) return; if (!carQueue.length && current && current.nextEp && !inList()) goNextEp(); else playNext(false); },
+    prev: () => { if (channelStep(-1) || listBack()) return; if (player && current && !current.live) player.seek(0); },
     now: () => (player ? player.currentTime : 0), seekTo: (t) => { if (player && current && !current.live) player.seek(t); } });
   keepMedia('video', true); // (the page counts as playing media, so the steering wheel's buttons reach it: util.js)
   player.addEventListener('state', (e) => {
@@ -406,10 +415,18 @@ export async function openPlayer(sk, id, here = false, opened = false) {
     renderTime();
   });
   player.addEventListener('time', renderTime);
+  player.addEventListener('time', warmNext);
   player.addEventListener('info', () => { renderTime(); renderLive(); });
   player.addEventListener('ended', async () => {
     report('stopped');
-    if (player === me && current && current.mini) return closePlayer(true); // (over, with its viewer put away: the mini bar goes too)
+    if (player === me && current && current.mini) {
+      if (current.sk !== 'multi' && !adding()) { // (Up Next, then the playlist: on in the small player)
+        goingOn = true;
+        try { if (await playNext(true)) return; } finally { goingOn = false; }
+      }
+      if (player === me) closePlayer(true); // (over, with its viewer put away: the mini bar goes too)
+      return;
+    }
     if (player !== me || !current || current.live) return;
     if (!(await playNext(true)) && player === me && wantNextEp()) countNext(); // (the next episode, after a count of ten: countNext)
   });
@@ -434,8 +451,9 @@ export async function openPlayer(sk, id, here = false, opened = false) {
     start = m.start; current.title = m.title;
     renderLive(); renderLabels();
   } else if (sk !== 'test') {
-    const meta = await api(`/api/src/${sk}/item/${enc(id)}?q=${current.level}`).catch(err => ({ error: err.message, code: err.code }));
+    const meta = await api(`/api/src/${sk}/item/${enc(id)}?q=${current.level}`).catch(err => ({ error: err.message, code: err.code, unreached: !err.status }));
     if (player !== me) return;
+    current.unreached = !!meta.unreached;
     if (meta.error) { $('p-title').textContent = 'Couldn’t load this'; failed(meta.error, true, meta.code); return; }
     current.live = !!meta.live;
     current.relay = !!meta.relay; // (live as it plays, but a title, not a channel: no LIVE badge and no favourite star)
@@ -462,12 +480,14 @@ export async function openPlayer(sk, id, here = false, opened = false) {
     } else {
       $('p-title').textContent = meta.title;
       current.about = String((meta.live ? meta.station : meta.year) || ''); // (a live channel's programme: the channel's name under it; a Spotify episode: its show)
-      $('p-sub').textContent = [current.about, sourceName(sk)].filter(Boolean).join(' · ');
+      current.subtitle = [current.about, sourceName(sk)].filter(Boolean).join(' · '); // (for the phones and the vehicle's own card, which show no logo)
+      $('p-sub').textContent = markSays(sk, sourceName(sk)) ? current.about : current.subtitle;
     }
     // What's playing, for wherever the car or the browser shows it (as music does: music.js).
-    cardMeta({ title: meta.title || '', artist: $('p-sub').textContent }, meta.art || meta.thumb);
-    if (chosen) sayChosen(meta.title || 'something'); // ("iPad chose Sintel", with Undo) // (the vehicle's own Now Playing card, util.js: a video's wide picture, its still or backdrop, as a video site gives one; the poster only where there is no other)
-    if ((p.resume || sk === 'spotify') && !meta.live && meta.viewOffset > 30 && !isFinished(meta.viewOffset, meta.duration)) start = meta.viewOffset; // (finished.js: as the server decides it)
+    current.card = [{ title: meta.title || '', artist: current.subtitle || $('p-sub').textContent }, (!meta.live && meta.poster) || meta.art || meta.thumb, meta.art || meta.thumb];
+    cardMeta(...current.card);
+    if (chosen) sayChosen(meta.title || 'something'); // ("iPad chose Sintel", with Undo) // (the vehicle's own Now Playing card, util.js: a film's poster, an episode's show's, cut to a square by the server: lib/cardart.js. A wide picture lost its sides on the card and left its people tiny, 2026-12-16; it is shown only where there is no poster)
+    if ((p.resume || sk === 'spotify') && !meta.live && meta.viewOffset > 30 && !isFinished(meta.viewOffset, meta.duration) && !(current.byList >= 0 && meta.duration < SONG)) start = meta.viewOffset; // (finished.js: as the server decides it)
     if (inBrowser(sk) && !meta.live) start = meta.viewOffset || 0; // (the film is taken from where Netflix has it)
     try {
       const hop = JSON.parse(sessionStorage.getItem('tc-resume') || 'null');
@@ -483,7 +503,8 @@ export async function openPlayer(sk, id, here = false, opened = false) {
     if (meta.type === 'episode') api(`/api/src/${sk}/next/${enc(id)}`).then(r => { if (current && current.id === id) current.nextEp = r.next; }).catch(() => {});
     if (meta.type === 'episode') { current.showId = meta.showId || null; current.season = meta.parentIndex; loadEps(); }
     current.thumb = meta.thumb || meta.art || null;
-    current.title = $('p-title').textContent; current.subtitle = $('p-sub').textContent;
+    current.title = $('p-title').textContent; current.subtitle = current.subtitle || $('p-sub').textContent;
+    if (small && current.mini) renderVmini(); // (its name, known now)
     renderProg();
     renderPic();
     publishState();
@@ -518,6 +539,65 @@ export function channelStep(d) {
   return true;
 }
 export const hasChannels = () => !!(ring && current && current.live);
+
+// ---- A YouTube playlist, played through (public/playlist.js) ------------------------------------------------------
+// A video opened from its playlist's page goes on to the one after it, at once (a jukebox: no count, and no "Still
+// watching?"), in the small player too. The steering wheel's and the phone's next and previous go along it.
+const SONG = 20 * 60; // seconds: gone on to by itself, a video shorter than this plays from its start, a longer one from where it was left
+const PASS_OVER = 3;  // videos in a row that don't play are passed over; the one after them says why
+const WARM_AT = 60;   // seconds before the end that the next video's address is looked up
+let listed = null;    // the video the list is opening, and how many were passed over to reach it
+function openListed(v, tries = 0) {
+  const small = !!(current && current.mini && $('player').hidden), hash = `#/play/youtube/${enc(v.id)}`;
+  // (The same video again, one alone on Repeat: from its start.)
+  if (player && current && !tries && current.sk === 'youtube' && String(current.id) === v.id) { openedInList('youtube', v.id); player.play(); if (player.currentTime > 1) player.seek(0); renderNext(); return; }
+  listed = { id: v.id, tries };
+  stepTo = { sk: 'youtube', id: v.id, at: Date.now() }; // (where the one before it played, with no "Play where?": openPlayer)
+  if (small) { openSmall = true; openPlayer('youtube', v.id); }
+  else if (routeNow() === hash) openPlayer('youtube', v.id);
+  else goTo(hash, /^#\/play\//.test(routeNow())); // (in this one's place: Back leaves the player, however many have played)
+}
+/** Up Next's video: small, if the one before it played in the small player. (A service whose player is opened for it first
+ *  comes up in the full one, as it does from its own page.) */
+export function openQueued(sk, id) {
+  if (current && current.mini && $('player').hidden && current.sk !== 'multi' && !adding() && !isOne(sk) && !isWeb(sk) && !['netflix', 'prime', 'appletv', 'ytv'].includes(sk)
+    && !(current.sk === sk && String(current.id) === String(id))) { stepTo = { sk, id: String(id), at: Date.now() }; openSmall = true; openPlayer(sk, String(id)); }
+  else goTo(`#/play/${sk}/${enc(id)}`);
+}
+/** A video of a playlist just handed over (public/phones.js): opened by its address, or here when that is already the page. */
+export function openHanded(id) { const hash = `#/play/youtube/${enc(id)}`; if (routeNow() === hash) openPlayer('youtube', id); else goTo(hash); }
+/** On to the playlist's next video. False when there is none, or while tiles are being added to a multi-view (it would be one). */
+export function listOn(tries = 0) { if (adding()) return false; const v = listStep(1); if (!v) return false; openListed(v, tries); return true; }
+// Back: the one before it, within the first three seconds; later in, this one's start, as a song's.
+function listBack() {
+  if (!inList() || adding() || !player || player.currentTime > 3) return false;
+  const at = listHere(), v = listStep(current && current.sk === 'youtube' && at && String(current.id) === at.id ? -1 : 0); if (!v) return false; // (during Up Next's: the one it came after)
+  openListed(v);
+  return true;
+}
+// A video the list came to by itself that never showed a picture (private, removed, blocked here) is passed over, saying
+// which. Not with TesFlix itself out of reach (`reopen` and no answer from it: the connection, not the video).
+function skipBad(reopen) {
+  const c = current;
+  if (!c || !(c.byList >= 0) || c.byList >= PASS_OVER || !navigator.onLine || adding() || (player && player.stats && player.stats.drawn > 0) || !listNext()) return false;
+  if (reopen && c.unreached) return false;
+  const name = c.title || (listHere() || {}).title;
+  setTimeout(() => { if (current === c && listOn(c.byList + 1)) toast(name ? `Skipped: ${name}` : 'Skipped a video that can’t be played'); }, 0);
+  return true;
+}
+const listHere = () => listStep(0);
+function warmNext() {
+  const c = current, v = c && player && !c.live && c.warmed !== true && player.duration && player.duration - player.currentTime < WARM_AT ? listNext() : null;
+  if (!v || carQueue.length) return;
+  c.warmed = true;
+  api('/api/yt/warm', { body: { ids: [v.id], q: c.level } }).catch(() => {});
+}
+/** The player's Repeat: there while a playlist plays. */
+export function renderRepeat() {
+  const b = $('p-rep'), on = listRepeat();
+  b.hidden = !inList() || !current;
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+}
 
 // A live channel that says what is on when (`guided`: YouTube TV, Prime Video): the bar is the programme being watched,
 // with a mark where live is, and nothing past live can be gone to. Its source is asked what is on at the picture's time
@@ -1039,7 +1119,10 @@ function wirePip() {
 }
 // (The same for every kind of video: the X stops it; Picture in picture, or a swipe down on the
 // picture, keeps it playing small. Not the browser's own player, which can't be copied small.)
-const keeps = () => !!current && !!player && (current.pipWanted || current.mini) && player.state !== 'error' && player.state !== 'ended' && player.state !== 'idle';
+// (One opened straight into the small player, a playlist's next, is kept while it loads, and the one that ended while what
+// comes next is asked for: a page opened in that moment closed the player and ended the playlist.)
+let goingOn = false;
+const keeps = () => !!current && !!player && (current.pipWanted || current.mini) && player.state !== 'error' && (player.state !== 'ended' || goingOn) && (player.state !== 'idle' || !!current.small);
 // A film in the small player: press along its bottom line and drag to move through it, or hold it a moment. While held the
 // line lifts into a track with a knob and the second line of text gives the time; the film goes there on letting go. A
 // plain tap there does what a tap there did before the line was one (opens the player, or the card's own drag takes a
@@ -1230,12 +1313,14 @@ function reportHealth(done = true) {
     sid: current.sid, done, title: current.title || '', sub: current.about ?? current.subtitle ?? '', tl: current.tl, build: myBuild() } }).catch(() => {});
 }
 export function closePlayer(silent, nextSk = '') {
+  if (scrub != null) { scrub = null; scrubOver = true; seeking = false; $('p-bubble').hidden = true; }
   endMiniSeek(); // (held on the small player's line as it went: the next film's time and bar aren't held still)
   const m = $('mini');
   if (m.classList.contains('vmini')) { m.classList.remove('vmini', 'pip'); pipCorner(''); m.hidden = true; m.innerHTML = ''; }
   $('p-pic').hidden = true; $('p-poster').hidden = true;
   $('player').classList.remove('multi');
   if (current && current.sk === 'multi') { if (current.keep) leftMulti(); else endMulti(current.id); } // (the view ends with its player: its tiles stop on the server. Not the same view opened again)
+  if (!silent) dropList(); // (closed by the person: the playlist it was in ends with it)
   if (!silent && current) playerClosed(); // (what played closed by the person: adding tiles to a multi-view ends too, public/mvadd.js)
   if (player) {
     if (current && current.sk === 'ytv' && nextSk !== 'ytv' && nextSk !== 'multi') api('/api/ytv/leave', { body: {} }).catch(() => {}); // (the channel stops on the server: it would hold one of the membership's streams. Not when another channel has just been opened in its place)
@@ -1261,9 +1346,27 @@ export function closePlayer(silent, nextSk = '') {
   publishState();
 }
 
+// The vehicle's card and the wheel, this video's again after a game had them (gamesound.js).
+let wheel = null;
+export function videoCard() { if (!current || !wheel) return; mediaButtons(wheel); if (current.card) cardMeta(...current.card); else clearCard(); } // (a multi-view names nothing on the card)
+// (On while it plays, and while the next of a playlist or Up Next is found and loads: a game in the small window took the card
+// for those seconds at each step.)
+export const videoOn = () => !!current && !!player && (goingOn || ['playing', 'buffering', 'idle'].includes(player.state));
+// A controller's right stick over a video (nav.js): the volume by so many points, and through the video by so much of it. The
+// bar moves with it and shows the time; the video goes there once, as the stick is let go.
+let nudge = null, scrub = null, scrubOver = false; // (scrubOver: the video went while the stick was held; the next one isn't moved by it)
+export function nudgeVolume(d) { if (nudge && current && current.sk !== 'multi') nudge(d); }
+export function scrubBy(part) {
+  const s = $('p-seek');
+  if (scrubOver || !current || current.sk === 'multi' || !player || s.disabled || $('player').classList.contains('nf-ad') || !(player.duration || liveBack())) return;
+  if (scrub == null) scrub = Number(s.value) / 1000;
+  scrub = Math.max(0, Math.min(1, scrub + part));
+  s.value = String(Math.round(scrub * 1000)); s.dispatchEvent(new Event('input'));
+}
+export function scrubEnd() { scrubOver = false; if (scrub == null) return; scrub = null; if (player && current) $('p-seek').dispatchEvent(new Event('change')); }
 export function wirePlayer() {
   const p = () => player;
-  $('p-play').onclick = (e) => { e.stopPropagation(); unlockAudio(); if (!p()) return; p().state === 'playing' ? p().pause() : p().play(); };
+  $('p-play').onclick = (e) => { e.stopPropagation(); unlockAudio(); if (!p()) return; const first = p().state === 'ended' && listAgain(); if (first) return openListed(first); p().state === 'playing' ? p().pause() : p().play(); };
   // Skips add up (util.js): tap +30 three times, one jump of +90 s.
   const skip = skipTally((d) => { if (p()) p().seek(p().currentTime + d); });
   $('p-rew').onclick = (e) => { e.stopPropagation(); if (p()) { skip(e.currentTarget, -10); showControls(); } };
@@ -1274,6 +1377,8 @@ export function wirePlayer() {
   $('p-golive').onclick = (e) => { e.stopPropagation(); if (player && liveBack()) player.seekBehind(0); };
   // Picture in picture: the video carries on in a small player while the rest of TesFlix is used.
   $('p-pip').onclick = (e) => { e.stopPropagation(); goPip($('player').getBoundingClientRect()); };
+  // Repeat: the playlist starts again after its last video.
+  $('p-rep').onclick = (e) => { e.stopPropagation(); setListRepeat(!listRepeat()); renderNext(); publishState(); showControls(); };
   // Multi-view: what plays goes small, and Play anywhere adds a tile to it (public/mvadd.js).
   $('p-mv').onclick = (e) => { e.stopPropagation(); startAdding(); };
   // Scores: the strip under the picture shows or goes (public/scores.js).
@@ -1328,7 +1433,7 @@ export function wirePlayer() {
   window.addEventListener('pointercancel', swEnd);
   pl.addEventListener('click', (e) => { if (Date.now() - swiped < 400) { e.stopPropagation(); e.preventDefault(); } }, true); // (the tap that ends a swipe isn't a tap on the picture)
   // Music starting takes the mini bar over.
-  music.beforePlay = () => { if (current && current.mini) closePlayer(); };
+  music.beforePlay = () => { if (current && current.mini) closePlayer(); musicStarts(); };
   $('p-stats-btn').onclick = (e) => { e.stopPropagation(); $('p-stats').hidden = !$('p-stats').hidden; renderTime(); };
   try { localStorage.removeItem('tesflix.mixdown'); } catch {} // (a choice kept on this screen on 2026-12-15 only, read no longer)
   const toggleMenu = (kind) => (e) => {
@@ -1397,7 +1502,7 @@ export function wirePlayer() {
     // shows where); a tap elsewhere sets that level. Nothing changes as it is pressed: a move of 6 px makes it a drag, from
     // anywhere (the speaker too), a lift in place a tap. Taken down to muted, the level brought back is the one from before,
     // not the last on the way down. (A following screen's sets the level as it is pressed, as before.)
-    let vdrag = null, back = 100;
+    let vdrag = null, back = 100, was0 = null; // (was0: the level a controller's stick is moving, in parts of a point)
     const now = () => Number(vv.getAttribute('aria-valuenow')) || 0;
     const onIcon = (e) => e.clientY > vv.querySelector(':scope > .sun').getBoundingClientRect().top - 12;
     const lift = (pct) => {
@@ -1434,6 +1539,7 @@ export function wirePlayer() {
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { put(cur + step); e.preventDefault(); }
       if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { put(cur - step); e.preventDefault(); }
     });
+    nudge = (d) => { if (!vv.offsetWidth) return; was0 = was0 == null || Math.abs(was0 - now()) > 3 ? now() : was0; was0 = Math.max(0, Math.min(hi, was0 + d * (hi > 100 ? 1.5 : 1))); if (Math.round(was0) !== now()) put(Math.round(was0)); showControls(); };
     // (A phone has no slider: style.css. The kept level comes back as the window stops being a phone's.)
     if (!isRear) onAnyPhoneChange(() => setLift(now(), false));
   }

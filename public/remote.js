@@ -6,6 +6,7 @@
 // screen, public/follow.js), over its picture (public/choose.js), laid out for a tablet (body.chooser, remote.css). It
 // browses as the main screen's person, as a phone does; its bar's Picture, a pick played now, or its level taken back
 // returns it to the picture. Every request says so (`choose`): the server checks its level on each one.
+import { ICONS } from './icons.js';
 import { logoAttrs, tileClass } from './pics.js'; // (pictures that fail, and Live TV logos' tiles, as on the vehicle)
 import { $, esc, enc, clean, continueOrder, LEVEL_NAME, levelChip, pretty, pulseChip, skipTally } from './util.js';
 const CHOOSE = (new URLSearchParams(location.search).get('choose') || '').slice(0, 64);
@@ -220,7 +221,7 @@ function renderState() {
       $('r-cc').innerHTML = m ? LIST : CC_HTML;
       $('r-cc').setAttribute('aria-label', m ? 'Queue' : 'Subtitles, audio and quality');
     }
-    $('r-next').disabled = m || ch ? false : !queue.length;
+    $('r-next').disabled = m || ch ? false : !queue.length && !s.more;
     $('r-cc').style.visibility = (m ? (s.queue || []).length < 2 : !!CHOOSE) ? 'hidden' : ''; // (one song: nothing to pick from, shuffle or repeat; choosing, a film's subtitles and quality stay the main screen's; its place kept so Play stays centred)
   }
   renderTime();
@@ -323,7 +324,7 @@ $('r-play').onclick = () => cmd(musicOn() ? 'mtoggle' : 'toggle');
 const skip = skipTally((d) => cmd('skip', { d: Math.max(-600, Math.min(600, d)) }));
 $('r-rew').onclick = (e) => musicOn() ? cmd('mprev') : state.live && state.chan ? cmd('chan', { d: -1 }) : skip(e.currentTarget, -10);
 $('r-fwd').onclick = (e) => skip(e.currentTarget, 30);
-$('r-next').onclick = () => { if (musicOn()) cmd('mnext'); else if (state.live && state.chan) cmd('chan', { d: 1 }); else if (queue.length) cmd('next'); };
+$('r-next').onclick = () => { if (musicOn()) cmd('mnext'); else if (state.live && state.chan) cmd('chan', { d: 1 }); else if (queue.length || state.more) cmd('next'); };
 $('r-fav').onclick = () => cmd('fav', { on: !state.fav });
 $('t-seek').oninput = () => {
   seeking = true;
@@ -422,7 +423,7 @@ function renderQueue() {
        <span class="un-txt"><span class="un-h">Up Next · ${queue.length}</span><span class="un-t">${esc(first.title)}</span></span>
        <span class="av flat" data-bg="${esc(first.byColor)}">${esc(initial(first.byName))}</span>${CHEV_UP}<span class="un-pill">${QUEUE_ICO}Up Next<b>${queue.length}</b></span>`
     : `<span class="un-art">${QUEUE_ICO}</span><span class="un-txt un-empty">Up Next is empty</span>${CHEV_UP}<span class="un-pill">${QUEUE_ICO}Up Next</span>`;
-  if (playing() && !(state.live && state.chan)) $('r-next').disabled = !queue.length;
+  if (playing() && !(state.live && state.chan)) $('r-next').disabled = !queue.length && !state.more;
   document.querySelectorAll('.c-add').forEach(b => {
     const on = queue.some(q => q.sk === b.dataset.sk && q.id === b.dataset.id);
     b.classList.toggle('on', on);
@@ -587,7 +588,7 @@ function upNextBody(it) {
   return { op: 'add', sk: it.sk, id: it.id, title, sub, thumb: thumb || '', live: it.kind === 'chan', ...(isMusic(it) ? { music: musicFrom(it) } : {}) };
 }
 // Play it now, for everyone: a video in the player, music in the music player.
-const playNow = (it) => isMusic(it) ? cmd('music', { from: musicFrom(it), sk: it.sk, id: it.id }) : cmd('play', { sk: it.sk, id: it.id });
+const playNow = (it) => isMusic(it) ? cmd('music', { from: musicFrom(it), sk: it.sk, id: it.id }) : cmd('play', { sk: it.sk, id: it.id, ...(it.from && it.sk === 'youtube' ? { list: it.from } : {}) }); // (`from`: the YouTube playlist it was shown in, played through from it)
 const isMusic = (it) => it && MUSIC_TYPES.includes(it.type);
 const drillable = (it) => it.type === 'show' || it.type === 'season' || it.type === 'playlist' || isMusic(it);
 
@@ -620,6 +621,11 @@ $('browse').addEventListener('click', async (e) => {
     if (await queueOp(upNextBody(mctx.item))) toast('Added to Up Next');
     return;
   }
+  const pt = e.target.closest('[data-pl]');
+  if (pt) { const it = cards[Number(pt.dataset.pl)]; if (it) showChildren(it, it.title); return; }
+  // A YouTube playlist: Play (from its first video) and Shuffle, for all of it.
+  const pb = e.target.closest('[data-plplay]');
+  if (pb) { const v = cards[Number(pb.dataset.i)]; if (v && !limited()) cmd('play', { sk: v.sk, id: v.id, list: v.from, ...(pb.dataset.plplay === 'shuffle' ? { shuffle: true } : {}) }); return; }
   const mb = e.target.closest('[data-mplay], [data-ti], [data-tm]');
   if (mb && mctx) {
     if (mb.dataset.tm !== undefined) return addSong(mctx.tracks[Number(mb.dataset.tm)], mb);
@@ -1120,10 +1126,12 @@ async function showChildren(it, label) {
   if (r.error) { browse().innerHTML = `<p class="err">${esc(r.error)}</p>`; return; }
   stack.push({ html: prev, cards: prevCards, scroll: prevScroll, mctx });
   cards = [];
-  const kids = r.items || [];
+  const kids = r.items || [], pl = it.type === 'playlist' ? it.id : '';
+  if (pl) for (const k of kids) k.from = pl;
+  const first = Math.max(0, kids.findIndex(k => !k.live)); // (a live one is no place to start a playlist: it never ends)
   const shape = kids.some(k => k.type === 'season') ? 'poster' : 'wide';
   browse().innerHTML = `<div class="crumbs"><button class="press" id="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>Back</button></div>
-    <h2>${esc(r.title || label)}</h2>${grid(kids, shape)}`;
+    <h2>${esc(r.title || label)}</h2>${pl && kids.length && !limited() ? `<div class="m-btns"><button class="btn press" data-plplay="play" data-i="${first}">${PLAY}Play</button><button class="btn ghost press" data-plplay="shuffle" data-i="${first}">${SHUFFLE}Shuffle</button></div>` : ''}${grid(kids, shape)}`;
   renderState();
   window.scrollTo({ top: Math.max(0, browse().offsetTop - 80), behavior: 'smooth' });
 }
@@ -1182,7 +1190,8 @@ function showSearch() {
   if (searchQ) run(); else $('s-q').focus();
 }
 
-// YouTube: search, paste a link, or pick from the feed.
+// YouTube: search, paste a link, or pick from the feed. Its playlists: a tap opens one (showChildren).
+const ytLists = (list) => list.length ? `<section class="fade-in"><h2>Playlists</h2><div class="rm-rail">${list.map(p => `<button class="rm-pl press" data-pl="${cards.push(p) - 1}">${ICONS.yt}<b>${esc(p.title)}</b></button>`).join('')}</div></section>` : '';
 const ytId = (s) => (String(s).match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/) || String(s).match(/^([\w-]{11})$/) || [])[1];
 async function showYt(q) {
   cards = [];
@@ -1200,9 +1209,9 @@ async function showYt(q) {
     const r = await api(`/api/src/youtube/search?q=${enc(q)}`);
     $('yt-body').innerHTML = r.items.length ? `<h2>Results</h2>${grid(r.items, 'wide')}` : '<p class="muted">No matches.</p>';
   } else {
-    const [home, subs] = await Promise.all([api('/api/yt/feed/home').catch(() => ({ items: [] })), api('/api/yt/feed/subs').catch(() => ({ items: [] }))]);
+    const [home, subs, lib] = await Promise.all([api('/api/yt/feed/home').catch(() => ({ items: [] })), api('/api/yt/feed/subs').catch(() => ({ items: [] })), api('/api/yt/feed/library').catch(() => ({}))]);
     const vids = home.items || [];
-    const html = rail('Recommended', vids.slice(0, 12)) + rail('Shorts', home.shorts || [], 'short') + rail('Subscriptions', subs.items || []) + (vids.length > 12 ? rail('More for you', vids.slice(12)) : '');
+    const html = rail('Recommended', vids.slice(0, 12)) + ytLists(lib.playlists || []) + rail('Shorts', home.shorts || [], 'short') + rail('Subscriptions', subs.items || []) + (vids.length > 12 ? rail('More for you', vids.slice(12)) : '');
     $('yt-body').innerHTML = html || `<p class="muted">${home.signedOut ? 'Search above, or sign in to YouTube on the vehicle for recommendations.' : 'Nothing here.'}</p>`;
   }
   renderState();

@@ -104,7 +104,9 @@ export function wireMusicResults(root, items) {
   root.querySelectorAll('[data-ti]').forEach(b => { b.onclick = () => playMusic([songs[Number(b.dataset.ti)]], 0); });
 }
 const SHUF_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path></svg>';
-const mzButtons = () => `<div class="row-btns"><button class="btn" type="button" id="mz-play">${PLAY_DARK}Play</button><button class="btn ghost" type="button" id="mz-shuf">${SHUF_SVG}Shuffle</button><button class="btn ghost" type="button" id="mz-next">${PLUS_SVG}Up Next</button></div>`;
+/** Play and Shuffle for a whole list (a YouTube playlist's page has them too: public/youtube.js). `more`: what stands after them. */
+export const mzPlayButtons = (play, shuf, more = '') => `<div class="row-btns"><button class="btn" type="button" id="${play}">${PLAY_DARK}Play</button><button class="btn ghost" type="button" id="${shuf}">${SHUF_SVG}Shuffle</button>${more}</div>`;
+const mzButtons = () => mzPlayButtons('mz-play', 'mz-shuf', `<button class="btn ghost" type="button" id="mz-next">${PLUS_SVG}Up Next</button>`);
 const PLUS_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
 // An album, artist or playlist into Up Next, to play through when its turn comes.
 function wireUpNext(it) {
@@ -420,6 +422,8 @@ function reportMusic(state) {
   music.reported = state;
   api(`/api/src/${t.sk}/progress`, { body: { id: t.id, state, time: p.currentTime, duration: p.duration } }).catch(() => {});
 }
+/** The vehicle's card and the wheel, the song's again after a game had them (gamesound.js). */
+export function musicCard() { const t = curTrack(); if (music.player && t) mediaSession(t); }
 function mediaSession(t) {
   if (!('mediaSession' in navigator)) return;
   try {

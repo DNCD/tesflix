@@ -6,6 +6,7 @@ import { runDiagnostics, checkSpeed, checkLocation, setup as diagSetup } from '.
 import { MAX_PINS, backdrop, chrome, dockApps, goFullscreen, isTesla, lastArt, pins, renderFs, togglePin } from './app.js';
 import { GAME_QUALITY, allSections, api, forgetHome, myBuild, pref, prefs, reloadSession, session, sized, sourceName, sources, toast, undoable, view } from './core.js';
 import { BRAND, ICONS } from './icons.js';
+import { nameLogo } from './mark.js'; // (each imports the other: neither uses the other's until a page is drawn)
 import { BACK_SVG, showLogin } from './setup.js';
 import { isFriend, whoRow } from './profiles.js';
 import { carId, closeSheet, disconnectRemotes, pointFollower, renameFollower, renderPhones, renderRemoteCount, screenRole, setScreenRole, setWatcherLevel, showRemotePair } from './phones.js';
@@ -51,6 +52,10 @@ const CHEVRON = '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fi
 // A service's square (services.js says how it is drawn); a service with none shows its first letter.
 const GLYPH = { pc: PC_SVG, pad: PAD_SVG };
 export const svcTile = (svc) => { const t = svc.tile || {}; return `<span class="kind ${esc(t.cls || 'kind-plain')}">${BRAND[t.icon] || ICONS[t.icon] || GLYPH[t.icon] || esc(svc.name[0])}</span>`; };
+// The head of a source's or service's own page: its full logo, with a server's own name beside it; else its tile and name.
+const srcHead = (id, tile, name, label) => { const l = nameLogo(id, 27), v = SERVICES.find(x => x.id === id); return !l ? `${tile}<h1>${esc(name)}</h1>` : name === label || (v && name === v.name) ? `<h1>${l}</h1>` : `${l}<h1>${esc(name)}</h1>`; };
+// The start of a service's row in Sources: its full logo, or its tile and name where it has none.
+const svcName = (v) => { const l = nameLogo(v.id, 19); return `${l ? '' : svcTile(v)}<span class="grow">${l || `<span class="set-label">${esc(v.name)}</span>`}`; };
 let srcTab = 'watch'; // (the tab of Sources last looked at, for as long as the page is open)
 export const kindTile = (s) => {
   const [cls, logo] = s.kind === 'youtube' ? ['kind-youtube', BRAND.youtube] : s.kind === 'ytmusic' ? ['kind-youtube', BRAND.ytmusic] : s.kind === 'spotify' ? ['kind-spotify', BRAND.spotify] : s.kind === 'plex' || s.kind === 'plexlive' ? ['kind-plex', BRAND.plex] : s.kind === 'jellyfin' ? ['kind-jellyfin', BRAND.jellyfin] : s.kind === 'twitch' ? ['kind-twitch', BRAND.twitch] : s.kind === 'stremio' ? ['kind-stremio', BRAND.stremio] : ['kind-xtream', BRAND.iptv];
@@ -70,7 +75,7 @@ let addChoices = [];
 function addSheet() {
   const card = $('sheet-card');
   card.innerHTML = `<div class="news-sheet"><div class="news-h"><div><h2>Add to ${esc(TYPES[srcTab])}</h2></div><button class="news-x" type="button" id="svc-x" aria-label="Close">✕</button></div>
-    <div class="svc-choices">${addChoices.map(({ v, more }, i) => `<button class="svc-choice" type="button" data-svc="${i}">${svcTile(v)}<span class="grow"><b>${esc(more ? v.more : v.name)}</b><span class="hint">${esc(v.what)}</span></span></button>`).join('')}</div>
+    <div class="svc-choices">${addChoices.map(({ v, more }, i) => { const l = nameLogo(v.id, 23); return `<button class="svc-choice mid" type="button" data-svc="${i}">${l || `<span class="svc-lg">${svcTile(v)}<b>${esc(more ? v.more : v.name)}</b></span>`}<span class="hint">${esc(more && l ? v.more : v.what)}</span></button>`; }).join('')}</div>
     <p class="sheet-foot">TesFlix is its own project. These services don’t make, endorse or support it.</p></div>`;
   $('sheet').hidden = false;
   $('svc-x').onclick = closeSheet;
@@ -151,7 +156,9 @@ export async function showSettings(section = 'sources', arg) {
     const noticed = new Set((session.notices || []).map(n => n.id));
     const srcRow = (s) => {
       const out = noticed.has(s.id) || noticed.has((serviceOfKind(s.kind) || {}).id); // (the service ended this person's sign-in, or refused this source's own: lib/notices.js on the server)
-      const inner = `${kindTile(s)}<span class="grow"><span class="set-label">${esc(s.name)}</span><span class="hint${out ? ' warn' : ''}">${esc(out ? 'Signed out. Sign in again.' : own.includes(s.kind) || s.name === s.kindLabel ? (s.detail || s.kindLabel) : `${s.kindLabel} · ${s.detail || ''}`)}</span></span>`; // "Plex" once, not "Plex · Plex"
+      const l = nameLogo(s.kind, 19), plain = own.includes(s.kind) || s.name === s.kindLabel; // (plain: called what its service is, "Plex" once, not "Plex · Plex")
+      const say = out ? 'Signed out. Sign in again.' : plain ? (s.detail || s.kindLabel) : [l ? s.name : s.kindLabel, s.detail].filter(Boolean).join(' · '); // (beside a logo, a server's own name is in the line under it)
+      const inner = `${l ? '' : kindTile(s)}<span class="grow">${l || `<span class="set-label">${esc(s.name)}</span>`}<span class="hint${out ? ' warn' : ''}">${esc(say)}</span></span>`;
       // A Plex server someone shares (a Plex friend's with the owner; for a friend, the owner's and any other shared with them)
       // opens its list of libraries, each turned on or off. A friend's own server and their Live TV open their page.
       if (s.shared || (isFriend() && s.id === 'plex')) return `<a class="set-row src-row" href="#/settings/libraries/${esc(s.id)}">${inner}${CHEVRON}</a>`;
@@ -161,8 +168,8 @@ export async function showSettings(section = 'sources', arg) {
     const rowsOf = (type) => [
       ...sources().filter(s => inType(serviceOfKind(s.kind), type)).map(srcRow),
       ...(type === 'games' ? devs.map(d => `<a class="set-row src-row" href="#/settings/device/${d.kind}/${enc(d.id)}">${devTile(d)}<span class="grow"><span class="set-label">${esc(d.name)}</span><span class="hint">${esc(d.hint)}</span></span>${CHEVRON}</a>`) : []),
-      ...SERVICES.filter(v => noticed.has(v.id) && inType(v, type) && !has(v) && !(isFriend() && v.owner)).map(v => `<button class="set-row src-row" type="button" data-renew="${esc(v.id)}">${svcTile(v)}<span class="grow"><span class="set-label">${esc(v.name)}</span><span class="hint warn">Signed out. Sign in again.</span></span>${CHEVRON}</button>`),
-      ...SERVICES.filter(v => v.flag && inType(v, type) && has(v)).map(v => `<a class="set-row src-row" href="${v.signout ? `#/settings/service/${esc(v.id)}` : esc(v.manage)}">${svcTile(v)}<span class="grow"><span class="set-label">${esc(v.name)}</span>${nameDue(v) ? `<span class="hint" data-name-of="${esc(v.id)}" data-name-row>${nameSoon(v) ? NAME_SK : 'Signed in'}</span>` : `<span class="hint">${session[`${v.flag}As`] ? `Signed in as ${esc(session[`${v.flag}As`])}` : 'Signed in'}</span>`}</span>${CHEVRON}</a>`),
+      ...SERVICES.filter(v => noticed.has(v.id) && inType(v, type) && !has(v) && !(isFriend() && v.owner)).map(v => `<button class="set-row src-row" type="button" data-renew="${esc(v.id)}">${svcName(v)}<span class="hint warn">Signed out. Sign in again.</span></span>${CHEVRON}</button>`),
+      ...SERVICES.filter(v => v.flag && inType(v, type) && has(v)).map(v => `<a class="set-row src-row" href="${v.signout ? `#/settings/service/${esc(v.id)}` : esc(v.manage)}">${svcName(v)}${nameDue(v) ? `<span class="hint" data-name-of="${esc(v.id)}" data-name-row>${nameSoon(v) ? NAME_SK : 'Signed in'}</span>` : `<span class="hint">${session[`${v.flag}As`] ? `Signed in as ${esc(session[`${v.flag}As`])}` : 'Signed in'}</span>`}</span>${CHEVRON}</a>`),
     ];
     // What the chooser offers: not yet connected (or one more can be), this person's to add, and its conditions met.
     const addable = (type) => SERVICES.filter(v => inType(v, type) && !(isFriend() && v.owner) && (!v.needs || session[v.needs]) && (!v.after || has(SERVICES.find(x => x.id === v.after))) && (!has(v) || v.many));
@@ -203,13 +210,13 @@ export async function showSettings(section = 'sources', arg) {
          <button class="set-row" data-act="rename"><span class="set-label grow">Name</span><span class="hint" id="src-name">${esc(s.name)}</span>${CHEVRON}</button>
          ${isFriend() && s.kind === 'plex' ? '' : '<button class="set-row hold" data-act="remove"><span class="fill"></span><span class="lbl">Hold to remove source</span></button>'}`;
     body = `<a class="set-back" href="#/settings/sources">${BACK_SVG}Sources</a>
-      <div class="src-title">${kindTile(s)}<h1>${esc(s.name)}</h1></div>
+      <div class="src-title">${srcHead(s.kind, kindTile(s), s.name, s.kindLabel)}</div>
       <div class="group" data-sk="${esc(s.id)}">${rows}</div>`;
   } else if (section === 'service') {
     // A service that is a sign-in only (it has no source of its own): whose account, a way in, and signing out.
     const v = SERVICES.find(x => x.id === arg), as = session[`${v.flag}As`];
     body = `<a class="set-back" href="#/settings/sources">${BACK_SVG}Sources</a>
-      <div class="src-title">${svcTile(v)}<h1>${esc(v.name)}</h1></div>
+      <div class="src-title">${srcHead(v.id, svcTile(v), v.name, v.name)}</div>
       <div class="group">
         <div class="set-row"><span class="set-label grow">Signed in</span>${as ? `<span class="hint">${esc(as)}</span>` : nameDue(v) ? `<span class="hint" data-name-of="${esc(v.id)}">${nameSoon(v) ? NAME_SK : ''}</span>` : ''}</div>
         <a class="set-row act" href="${esc(v.manage)}">Open ${esc(v.name)}</a>
@@ -232,7 +239,7 @@ export async function showSettings(section = 'sources', arg) {
         <span class="hint">Auto adjusts the quality to your connection speed.</span></div></div>
       ${isFriend() && !session.xbox && !session.gfn && !session.psn ? '' : `<p class="group-h">Games</p>
       <div class="group"><div class="set-row col">${seg('gameQuality', GAME_QUALITY[p.gameQuality] ? p.gameQuality : 'auto', [['auto', 'Auto'], ['high', 'Best'], ['balanced', 'Balanced'], ['data', 'Data saver']])}
-        <span class="hint">Auto adjusts the quality to your connection speed. Best: 1080p at 60, about 15 Mb/s. Balanced: 720p at 60, about 8. Data saver: 720p at 30, about 4. Applies from the next game you start.</span></div></div>`}
+        <span class="hint">Auto adjusts the quality to your connection speed. Best: 1080p at 60, about 15 Mb/s. Balanced: 720p at 60, about 8. Data saver: 720p at 30, about 4 (Xbox stays at 60). Change it during a game from its menu.</span></div></div>`}
       <p class="group-h">Player</p>
       <div class="group">
         ${toggle('resume', p.resume, 'Resume where you left off')}

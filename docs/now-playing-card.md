@@ -23,7 +23,7 @@ What TesFlix must do for the vehicle's own Now Playing card to show the title, t
 
 ## The title and picture
 
-`cardMeta(m, pic)`: `m` is `{ title, artist, album }`, `pic` the picture's address. Called by the video player (`public/playback.js`) and the music player (`public/music.js`).
+`cardMeta(m, pic, spare)`: `m` is `{ title, artist, album }`, `pic` the picture's address, `spare` the one to use where `pic` can't be had. A film gives its poster and an episode its show's, with the wide picture as the spare. Called by the video player (`public/playback.js`) and the music player (`public/music.js`).
 
 Sequence for one title:
 
@@ -40,12 +40,16 @@ Steps 4 and 5 are skipped if another title has been asked for in the meantime. W
 
 Nothing in this sequence pauses or restarts the hidden silence (R2).
 
+## A game
+
+`nameCard(kind, id, name, where)` and `endCard()`, `public/gamesound.js`. A game, or GeForce NOW's wait for one, holds the card under its name, its service as the artist, and its cover (`cardMeta` with `copy`, so the server cuts it as it does a poster). It has no length, so no position. It can't be paused: play, pause and stop turn its sound off and on, and next and previous are not answered. Music or a video of TesFlix's own playing beside it keeps the card.
+
 ## The public copy of a picture
 
 `POST /api/card-art` (signed in) and `GET /api/card-art/<token>` (open), `server.js` and `lib/cardart.js`.
 
-- **Input:** `{ src }`, one of TesFlix's own picture addresses. JPEG, PNG, WebP or GIF, up to 3 MB.
-- **Output:** `{ pics: [{ url, w, h, type }] }`: up to three JPEGs in the picture's own shape, the longer side 128, 256 and 512. Nothing is cropped or padded.
+- **Input:** `{ src }`, one of TesFlix's own picture addresses, or a game's cover on its service's picture server (the list is `COVERS` in `lib/cardart.js`; any other address is refused). JPEG, PNG, WebP or GIF, up to 3 MB.
+- **Output:** `{ pics: [{ url, w, h, type }] }`: up to three JPEGs, the longer side 128, 256 and 512. The card shows a square, so a tall picture (a poster) is cut to one, from a little above its middle. A wide one keeps its shape and the card cuts its sides. Nothing is padded.
 - **Address:** `/api/card-art/<token>`, a random token. The page names it with its origin in front.
 - **Kept:** in memory, for six hours, the last 120 (40 titles).
 - **Served with:** `Cache-Control: public, max-age=21600`, `Access-Control-Allow-Origin: *`, `Cross-Origin-Resource-Policy: cross-origin`.

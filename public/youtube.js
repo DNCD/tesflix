@@ -7,6 +7,9 @@ import { BRAND, ICONS } from './icons.js';
 import { card, liveCard, shortsRow, skeletonVideos } from './cards.js';
 import { setupPage, waitLine } from './setup.js';
 import { stopWatchingEnd, watchEnd } from './library.js';
+import { mzPlayButtons } from './music.js';
+import { unlockAudio } from './player.js';
+import { handPlaylist } from './playlist.js';
 
 // ---- YouTube --------------------------------------------------------------------------
 // Signed in like a TV: a code you approve at google.com/device on your phone.
@@ -28,6 +31,8 @@ document.addEventListener('pointerdown', (e) => {
   if (a) ytWarm([{ sk: 'youtube', id: decodeURIComponent(a.getAttribute('href').slice('#/play/youtube/'.length)) }]);
 }, { passive: true, capture: true });
 
+// How long a playlist runs: "43 min", "2 h 51 min".
+const span = (s) => { const m = Math.round(s / 60), h = Math.floor(m / 60); return [h ? `${h.toLocaleString()} h` : '', m % 60 || !h ? `${m % 60} min` : ''].filter(Boolean).join(' '); };
 export async function showYouTube(tab = 'home', arg) {
   await allSections();
   chrome(true, 'yt');
@@ -48,8 +53,16 @@ export async function showYouTube(tab = 'home', arg) {
       ytGlow(r.items);
     } else if (tab === 'pl' && arg) {
       const r = await api(`/api/src/youtube/children/${enc(arg)}`);
-      body.innerHTML = `<h2>${esc(r.title)}</h2>${grid(r.items)}`;
+      // A playlist plays through from the video tapped (public/playlist.js), or all of it: Play, Shuffle.
+      const secs = r.items.reduce((s, i) => s + (i.duration || 0), 0), n = r.items.length;
+      body.innerHTML = `<div class="yt-pl"><h2>${esc(r.title)}</h2><div class="meta">${[`${n.toLocaleString()} video${n === 1 ? '' : 's'}`, secs >= 60 ? span(secs) : ''].filter(Boolean).join(' · ')}</div>
+        ${n ? mzPlayButtons('yt-play', 'yt-shuf') : ''}</div>${grid(r.items)}`;
+      const open = (i, shuffle) => { const v = handPlaylist({ id: arg, title: r.title, items: r.items, i, shuffle, all: true }); if (v) { unlockAudio(); goTo(`#/play/youtube/${enc(v.id)}`); } };
+      if (n) { $('yt-play').onclick = () => open(0); $('yt-shuf').onclick = () => open(0, true); }
+      const cards = [...body.querySelectorAll('.vgrid > .card')];
+      body.querySelector('.vgrid')?.addEventListener('click', (e) => { const i = cards.indexOf(e.target.closest('.card')); if (i >= 0) handPlaylist({ id: arg, title: r.title, items: r.items, i }); });
       ytGlow(r.items);
+      ytWarm(r.items.slice(0, 1));
     } else if (tab === 'live') {
       // Official 24/7 live streams, picked by hand (lib/youtube.js LIVE_CATS), by category.
       const { categories } = await api('/api/yt/live');

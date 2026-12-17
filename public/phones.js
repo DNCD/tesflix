@@ -9,12 +9,14 @@ import { ICONS } from './icons.js';
 import { PHONE_SVG, noCamera, waitLine } from './setup.js';
 import { curTrack, music, musicFrom, musicPlaying, nextTrack, playMusic, prevTrack, queueTrack, renderMusic, setShuffle, startTrack, stopMusic, toggleMusic } from './music.js';
 import { holdButton } from './settings.js';
-import { channelStep, current, hasChannels, player, qualities, setAudio, setFav, setQuality, setSub, showControls } from './playback.js';
+import { channelStep, current, hasChannels, listOn, openHanded, openQueued, player, qualities, renderRepeat, setAudio, setFav, setQuality, setSub, showControls } from './playback.js';
 import { closeGame, game, gameInfo, inPip, openGame } from './games.js';
 import { askEnded, askRearSignin, askScreenRole, chosenBy as followChosen, follow,followAsk, followAsked, followConn, offerFront, pointed, serverNow, setLevel, setMyName, syncClock, update as followUpdate } from './follow.js';
 import { chosenBy, closePlayer, musicChosen, setRear, setWatchNotice } from './playback.js';
 import { multiCommand, multiMoved, multiNow } from './multiview.js';
+import { adding } from './mvadd.js';
 import { isOne, mayPlay, movedNotice } from './takeover.js';
+import { handPlaylist, inList, listAside, listNext, listUnparked, parkList } from './playlist.js';
 import { devicesChanged, setMyScreenName } from './settings.js';
 import { buttonTip, comeGo } from './tip.js';
 
@@ -156,6 +158,7 @@ function playerState() {
     title: current.title || $('p-title').textContent, sub: current.subtitle || $('p-sub').textContent, thumb: current.thumb || null,
     live: !!(current.live || player.live), relay: !!current.relay, onAir: !!current.onAir, fav: current.canFav ? !!current.fav : null, state: player.state, // (fav null: nothing to keep a favourite in, no star)
     chan: hasChannels(), // (a live channel opened from a list: the phone's previous and next go along it)
+    more: !!listNext() && !adding(), // (a YouTube playlist with a video after this one: the phone's next goes to it)
     time: Math.round(player.currentTime * 10) / 10, duration: player.duration || 0,
     quality: current.quality, level: current.level, height: player.height || 0, levels: qualities(),
     subId: current.sub, audio: current.audio, tracks: current.tracks,
@@ -211,11 +214,26 @@ function lostPlayer(d) {
 
 // The song a list just started with (shuffled: the one playing, if it is the list's).
 const songOf = (list, i) => { const t = curTrack(); return t && (list || []).some(x => x && x.sk === t.sk && String(x.id) === String(t.id)) ? t.title : ((list || [])[i || 0] || {}).title || ''; };
+// A video of a YouTube playlist, from a phone or a following screen: the playlist is read here, and played through from that
+// video (shuffled: all of it). One that can't be read, or no longer holds it: the video alone.
+let choice = 0; // (counts what phones and following screens pick: a long playlist still being read gives way to a later pick)
+async function playFromList(c) {
+  const mine = choice, was = current;
+  let v = null;
+  try {
+    const r = await api(`/api/src/youtube/children/${enc(c.list)}`), items = (r.items || []).filter(x => !x.live), i = items.findIndex(x => String(x.id) === String(c.id));
+    if (mine !== choice || (current && current !== was && !(current.byList >= 0))) return;
+    if (c.shuffle || i >= 0) v = handPlaylist({ id: c.list, title: r.title, items, i, shuffle: !!c.shuffle });
+  } catch { if (mine !== choice) return; }
+  openHanded(v ? v.id : String(c.id));
+}
 function handleCmd(c) {
   const p = player;
+  if (['play', 'music', 'mlist', 'game', 'stop', 'next', 'chan', 'nav'].includes(c.type)) choice++;
   // A multi-view: play, pause and skips are the tile heard's; `hear` another tile (public/multiview.js).
   if (current && current.sk === 'multi' && ['toggle', 'pause', 'resume', 'skip', 'seek', 'hear'].includes(c.type) && multiCommand(c)) { if (c.type !== 'hear') showControls(); return; }
-  switch (c.type) {
+  switch (c.type === 'play' && c.list && c.sk === 'youtube' ? 'list' : c.type) {
+    case 'list': playFromList(c); break;
     case 'play': {
       const hash = `#/play/${c.sk}/${enc(c.id)}`;
       if (routeNow() === hash && p) p.play(); else goTo(hash);
@@ -268,11 +286,12 @@ function handleCmd(c) {
 // music player was given) or someone presses Next, the car plays the first item.
 export function renderNext() {
   const b = $('p-next');
-  const n = carQueue[0];
+  const n = carQueue[0] || (current ? listNext() : null); // (Up Next first, then the playlist being played)
   if (b) {
     b.hidden = !n || !current;
-    if (n) b.innerHTML = `<span class="pn-h">Up next</span><span class="pn-t">${esc(n.title)}</span><span class="pn-dot" data-bg="${esc(n.byColor)}" title="${esc(n.byName)}"></span>${ICONS.next}`;
+    if (n) b.innerHTML = `<span class="pn-h">Up next</span><span class="pn-t">${esc(n.title)}</span>${n.qid ? `<span class="pn-dot" data-bg="${esc(n.byColor)}" title="${esc(n.byName)}"></span>` : ''}${ICONS.next}`;
   }
+  renderRepeat();
   renderHomeNext();
 }
 let nextBusy = false;
@@ -283,9 +302,10 @@ export async function playNext(auto) {
     // Going on by itself to one of the person's one-player services that another of their screens plays: it waits, first in
     // Up Next, with a quiet line; it never takes it (public/takeover.js).
     const q0 = carQueue[0];
-    if (auto && q0 && isOne(q0.sk) && !(await mayPlay(q0.sk, q0.title, true))) return false;
+    if (!q0 && inList() && !adding()) { if (listOn()) return true; if (!auto) toast('That was the last video'); return false; } // (a YouTube playlist: its next video, public/playback.js)
+    if (auto && q0 && isOne(q0.sk) && !(await mayPlay(q0.sk, q0.title, true))) return listOn();
     const r = await api('/api/car/queue/next', { body: { car: carId } });
-    if (!r.next) { if (!auto) toast('Up Next is empty'); return false; }
+    if (!r.next) { if (listOn()) return true; if (!auto) toast('Up Next is empty'); return false; }
     toast(`Up Next: ${r.next.title}${r.next.byName && r.next.by ? ` · from ${r.next.byName}` : ''}`);
     await playQueued(r.next);
     return true;
@@ -295,14 +315,15 @@ export async function playNext(auto) {
 // An item from Up Next: a video opens in the player; music (a song, or an album, artist or
 // playlist played through) goes to the music player, and a video on screen gives way.
 async function playQueued(q) {
-  if (!q.music) { goTo(`#/play/${q.sk}/${enc(q.id)}`); return; }
+  if (!q.music) { listAside(); openQueued(q.sk, q.id); return; } // (a playlist being played waits for it)
   const list = await musicFrom({ from: q.music, sk: q.sk, id: q.id });
   if (!list.length) throw new Error('That has no songs to play');
+  parkList(); // (a playlist being played carries on once the music has ended)
   if (current) leavePlayer();
   playMusic(list, 0, false, true);
 }
 // The music player ran out: Up Next carries on.
-music.afterLast = () => { if (!carQueue.length) return false; playNext(true); return true; }; // (true: it went on to Up Next)
+music.afterLast = () => { if (!carQueue.length) return listUnparked() && listOn(); playNext(true); return true; }; // (true: it went on to Up Next)
 
 // Up Next on Home: what's coming, who added it; a tap offers Play now, Move to top, Remove.
 const UN_MUSIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 17.5V6.2l10-2.2v11.3a3 3 0 1 1-2-2.8V7.3l-6 1.3v8.9a3 3 0 1 1-2-2.8z"></path></svg>';
