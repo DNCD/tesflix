@@ -14,6 +14,7 @@ import { closeGame, game, gameInfo, inPip, openGame } from './games.js';
 import { askEnded, askRearSignin, askScreenRole, chosenBy as followChosen, follow,followAsk, followAsked, followConn, offerFront, pointed, serverNow, setLevel, setMyName, syncClock, update as followUpdate } from './follow.js';
 import { chosenBy, closePlayer, musicChosen, setRear, setWatchNotice } from './playback.js';
 import { multiCommand, multiMoved, multiNow } from './multiview.js';
+import { adding } from './mvadd.js';
 import { isOne, mayPlay, movedNotice } from './takeover.js';
 import { handPlaylist, inList, listAside, listNext, listUnparked, parkList } from './playlist.js';
 import { devicesChanged, setMyScreenName } from './settings.js';
@@ -157,7 +158,7 @@ function playerState() {
     title: current.title || $('p-title').textContent, sub: current.subtitle || $('p-sub').textContent, thumb: current.thumb || null,
     live: !!(current.live || player.live), relay: !!current.relay, onAir: !!current.onAir, fav: current.canFav ? !!current.fav : null, state: player.state, // (fav null: nothing to keep a favourite in, no star)
     chan: hasChannels(), // (a live channel opened from a list: the phone's previous and next go along it)
-    more: !!listNext(), // (a YouTube playlist with a video after this one: the phone's next goes to it)
+    more: !!listNext() && !adding(), // (a YouTube playlist with a video after this one: the phone's next goes to it)
     time: Math.round(player.currentTime * 10) / 10, duration: player.duration || 0,
     quality: current.quality, level: current.level, height: player.height || 0, levels: qualities(),
     subId: current.sub, audio: current.audio, tracks: current.tracks,
@@ -215,16 +216,20 @@ function lostPlayer(d) {
 const songOf = (list, i) => { const t = curTrack(); return t && (list || []).some(x => x && x.sk === t.sk && String(x.id) === String(t.id)) ? t.title : ((list || [])[i || 0] || {}).title || ''; };
 // A video of a YouTube playlist, from a phone or a following screen: the playlist is read here, and played through from that
 // video (shuffled: all of it). One that can't be read, or no longer holds it: the video alone.
+let choice = 0; // (counts what phones and following screens pick: a long playlist still being read gives way to a later pick)
 async function playFromList(c) {
+  const mine = choice, was = current;
   let v = null;
   try {
     const r = await api(`/api/src/youtube/children/${enc(c.list)}`), items = (r.items || []).filter(x => !x.live), i = items.findIndex(x => String(x.id) === String(c.id));
+    if (mine !== choice || (current && current !== was && !(current.byList >= 0))) return;
     if (c.shuffle || i >= 0) v = handPlaylist({ id: c.list, title: r.title, items, i, shuffle: !!c.shuffle });
-  } catch {}
+  } catch { if (mine !== choice) return; }
   openHanded(v ? v.id : String(c.id));
 }
 function handleCmd(c) {
   const p = player;
+  if (['play', 'music', 'mlist', 'game', 'stop', 'next', 'chan', 'nav'].includes(c.type)) choice++;
   // A multi-view: play, pause and skips are the tile heard's; `hear` another tile (public/multiview.js).
   if (current && current.sk === 'multi' && ['toggle', 'pause', 'resume', 'skip', 'seek', 'hear'].includes(c.type) && multiCommand(c)) { if (c.type !== 'hear') showControls(); return; }
   switch (c.type === 'play' && c.list && c.sk === 'youtube' ? 'list' : c.type) {
@@ -297,7 +302,7 @@ export async function playNext(auto) {
     // Going on by itself to one of the person's one-player services that another of their screens plays: it waits, first in
     // Up Next, with a quiet line; it never takes it (public/takeover.js).
     const q0 = carQueue[0];
-    if (!q0 && inList()) { if (listOn()) return true; if (!auto) toast('That was the last video'); return false; } // (a YouTube playlist: its next video, public/playback.js)
+    if (!q0 && inList() && !adding()) { if (listOn()) return true; if (!auto) toast('That was the last video'); return false; } // (a YouTube playlist: its next video, public/playback.js)
     if (auto && q0 && isOne(q0.sk) && !(await mayPlay(q0.sk, q0.title, true))) return listOn();
     const r = await api('/api/car/queue/next', { body: { car: carId } });
     if (!r.next) { if (listOn()) return true; if (!auto) toast('Up Next is empty'); return false; }

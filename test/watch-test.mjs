@@ -297,6 +297,14 @@ await wait(300);
   ok(lv().level === 'choose' && (await car.req('GET', '/api/car/watchers')).body.devices.find(d => d.id === id).level === 'choose', 'set to Choose on the vehicle: stored, and the device is told');
   const wCh = await walk('?choose=watch', { yt: false });
   ok(Object.values(wCh).every(s => s && s !== 401 && s !== 403), `at Choose: each reaches its route (${Object.entries(wCh).map(([k, s]) => `${k.split(' ')[1].replace('/api/', '')} ${s}`).join(', ')})`);
+  // Watch later and Liked videos are never a device's, even one whose browser is signed in to TesFlix as well: it acts as the vehicle's person.
+  {
+    const both = jar(); for (const [k, v] of tab.c) both.c.set(k, v);
+    await both.req('POST', '/api/login', { code: 'DEV' });
+    const got = []; for (const j of [tab, both]) for (const p of ['/api/src/youtube/children/pl.WL', '/api/src/youtube/children/pl.LL', '/api/src/ytmusic/mpl/pl.WL']) { const r = await j.req('GET', `${p}?choose=watch`); got.push(`${r.status} ${(r.body || {}).code || ''}`); }
+    const c = await both.req('POST', '/api/remote/cmd?choose=watch', { type: 'play', sk: 'youtube', id: 'aaaaaaaaaaa', list: 'pl.WL' });
+    ok([...both.c.keys()].length > [...tab.c.keys()].length && got.every(g => g === '403 REMOTE_DENIED') && c.status === 403, `Watch later and Liked videos: refused to a device, one signed in to TesFlix too (${got.join(', ')}; a command ${c.status})`);
+  }
   const others = [['GET', '/api/sources?choose=watch'], ['POST', '/api/remote/name?choose=watch'], ['GET', '/api/src/plex/item/1?choose=watch'], ['POST', '/api/car/front?choose=watch'], ['GET', '/api/stream/plex/1?choose=watch'], ['POST', '/api/car/watchers/level?choose=watch']];
   const oth = []; for (const [m, p] of others) oth.push((await tab.req(m, p, m === 'POST' ? {} : null)).status);
   ok(oth.every(s => s === 403), `…and nothing else, even at Choose: naming itself, a title’s item, a stream, a following screen’s command, a level (${oth.join(',')})`);

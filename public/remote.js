@@ -1128,9 +1128,10 @@ async function showChildren(it, label) {
   cards = [];
   const kids = r.items || [], pl = it.type === 'playlist' ? it.id : '';
   if (pl) for (const k of kids) k.from = pl;
+  const first = Math.max(0, kids.findIndex(k => !k.live)); // (a live one is no place to start a playlist: it never ends)
   const shape = kids.some(k => k.type === 'season') ? 'poster' : 'wide';
   browse().innerHTML = `<div class="crumbs"><button class="press" id="back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>Back</button></div>
-    <h2>${esc(r.title || label)}</h2>${pl && kids.length && !limited() ? `<div class="m-btns"><button class="btn press" data-plplay="play" data-i="0">${PLAY}Play</button><button class="btn ghost press" data-plplay="shuffle" data-i="0">${SHUFFLE}Shuffle</button></div>` : ''}${grid(kids, shape)}`;
+    <h2>${esc(r.title || label)}</h2>${pl && kids.length && !limited() ? `<div class="m-btns"><button class="btn press" data-plplay="play" data-i="${first}">${PLAY}Play</button><button class="btn ghost press" data-plplay="shuffle" data-i="${first}">${SHUFFLE}Shuffle</button></div>` : ''}${grid(kids, shape)}`;
   renderState();
   window.scrollTo({ top: Math.max(0, browse().offsetTop - 80), behavior: 'smooth' });
 }

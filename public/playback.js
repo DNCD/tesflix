@@ -8,7 +8,7 @@ import { Player, setBoost, setCut, setMasterVolume, unlockAudio, supported, engi
 import { LIFT_TOP, keepLift, liftAt, liftFor, liftHeard, liftLevel, liftOf, liftSource } from './lift.js';
 import { MultiPlayer } from './multiplayer.js';
 import { isFinished } from './finished.js';
-import { dropList, inList, listAgain, listNext, listRepeat, listStep, handedFrom, musicStarts, openedInList, setListRepeat } from './playlist.js';
+import { dropList, inList, listAgain, listNext, listRepeat, listStep, handedFrom, handedShuffled, musicStarts, openedInList, setListRepeat } from './playlist.js';
 import { endMulti, heardSk, leftMulti, multiCommand, multiMedia, multiShown, startMulti } from './multiview.js';
 import { addingDone, adding, playerClosed, startAdding, takeTile } from './mvadd.js';
 import { parseVtt, CaptionLayer } from './captions.js';
@@ -331,7 +331,7 @@ export function openViewSmall(id) { openSmall = true; return openPlayer('multi',
 export async function openPlayer(sk, id, here = false, opened = false) {
   // Adding tiles to a multi-view (public/mvadd.js): whatever was asked for is added as a tile instead, and the page it was
   // asked from stays (a play page moved to by itself is left again).
-  if (sk !== 'multi' && !opened && takeTile(sk, id)) { if (/^#\/play\//.test(routeNow())) goTo(pageBehind(), true); return; }
+  if (sk !== 'multi' && !opened && takeTile(sk, id)) { openSmall = false; if (/^#\/play\//.test(routeNow())) goTo(pageBehind(), true); return; }
   // A Netflix title by its id (from a phone, Up Next or the rear screen): Netflix opens it first, then this player takes 'film'.
   // (Each asks a following screen "Play where?" itself, before its service opens anything: `here`, answered already.)
   if (sk === 'netflix' && id !== 'film') return handOff(sk, playNetflix(id, here));
@@ -348,12 +348,15 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   if (stepped) stepTo = null;
   const multi = sk === 'multi'; // (a multi-view, public/multiview.js: plays on this screen, the one that started it)
   const small = openSmall; openSmall = false; // (straight into the small player: openViewSmall, openListed)
-  if (!here && !stepped && !opened && id !== 'film' && !multi && askWhere('video', { sk, id, list: sk === 'youtube' ? handedFrom(id) : '' }, () => openPlayer(sk, id, true))) return;
+  if (!here && !stepped && !opened && id !== 'film' && !multi && askWhere('video', { sk, id, list: sk === 'youtube' ? handedFrom(id) : '', shuffle: sk === 'youtube' && handedShuffled(id) }, () => openPlayer(sk, id, true))) return;
   // One of the person's one-player services that no page of its own opened first (a Spotify episode's picture, the test
   // stream standing in): asked here when another of their screens plays one (public/takeover.js).
   if (isOne(sk) && !opened && id !== 'film' && !(current && current.sk === sk && String(current.id) === String(id)) && !(await mayPlay(sk).catch((err) => { toast(err.message); return false; }))) return;
   // The episode in the mini bar, opened again: its viewer comes back as it was.
-  if (current && current.mini && player && current.sk === sk && String(current.id) === String(id)) return restorePlayer();
+  if (current && current.mini && player && current.sk === sk && String(current.id) === String(id)) {
+    if (sk === 'youtube' && handedFrom(id)) { openedInList(sk, id); renderNext(); publishState(); } // (opened from a playlist now: it goes on from here)
+    return restorePlayer();
+  }
   stopMusic();
   const p = prefs();
   if (!supported()) {
@@ -371,7 +374,7 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   // Nothing of what was watched before is shown while this starts: the picture is black until its own first one (the player blanks its own canvas as it is made, public/player.js).
   const quality = p.quality;
   const speed = quality === 'auto' ? sampleSpeed() : null; // (timed while the title loads; waited for below, a second at most)
-  current = { sk, id, quality, level: quality === 'auto' ? levelFor(net.kbps) : Number(quality), audio: null, sub: null, tracks: { audio: [], subs: [] }, live: false, stalls: [], sid: sessionId(), tl: [], byList: l && l.id === String(id) ? l.tries : whole ? 0 : -1 };
+  current = { sk, id, quality, level: quality === 'auto' ? levelFor(net.kbps) : Number(quality), audio: null, sub: null, tracks: { audio: [], subs: [] }, live: false, stalls: [], sid: sessionId(), tl: [], byList: l && l.id === String(id) ? l.tries : whole ? 0 : -1, small };
   // (byList: the playlist chose it, after passing over so many; -1, the person did)
   liftFollow(true); // (its source's level, before anything of it is heard; a multi-view's once its state says which tile is heard)
   $('p-title').textContent = sk === 'test' ? 'Test stream' : '';
@@ -396,7 +399,7 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   // A live channel opened from a list: the next and previous channel in it (channelStep).
   // (A multi-view: the tile heard, public/multiview.js.)
   mediaButtons(multi ? multiMedia() : { isPaused: () => !player || player.paused, play: () => player && player.play(), pause: () => player && player.pause(),
-    next: () => { if (channelStep(1)) return; if (!carQueue.length && current && current.nextEp) goNextEp(); else playNext(false); },
+    next: () => { if (channelStep(1)) return; if (!carQueue.length && current && current.nextEp && !inList()) goNextEp(); else playNext(false); },
     prev: () => { if (channelStep(-1) || listBack()) return; if (player && current && !current.live) player.seek(0); },
     now: () => (player ? player.currentTime : 0), seekTo: (t) => { if (player && current && !current.live) player.seek(t); } });
   keepMedia('video', true); // (the page counts as playing media, so the steering wheel's buttons reach it: util.js)
@@ -417,7 +420,10 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   player.addEventListener('ended', async () => {
     report('stopped');
     if (player === me && current && current.mini) {
-      if (current.sk !== 'multi' && !adding() && await playNext(true)) return; // (Up Next, then the playlist: on in the small player)
+      if (current.sk !== 'multi' && !adding()) { // (Up Next, then the playlist: on in the small player)
+        goingOn = true;
+        try { if (await playNext(true)) return; } finally { goingOn = false; }
+      }
       if (player === me) closePlayer(true); // (over, with its viewer put away: the mini bar goes too)
       return;
     }
@@ -553,18 +559,18 @@ function openListed(v, tries = 0) {
 /** Up Next's video: small, if the one before it played in the small player. (A service whose player is opened for it first
  *  comes up in the full one, as it does from its own page.) */
 export function openQueued(sk, id) {
-  if (current && current.mini && $('player').hidden && current.sk !== 'multi' && !isOne(sk) && !isWeb(sk) && !['netflix', 'prime', 'appletv', 'ytv'].includes(sk)
+  if (current && current.mini && $('player').hidden && current.sk !== 'multi' && !adding() && !isOne(sk) && !isWeb(sk) && !['netflix', 'prime', 'appletv', 'ytv'].includes(sk)
     && !(current.sk === sk && String(current.id) === String(id))) { stepTo = { sk, id: String(id), at: Date.now() }; openSmall = true; openPlayer(sk, String(id)); }
   else goTo(`#/play/${sk}/${enc(id)}`);
 }
 /** A video of a playlist just handed over (public/phones.js): opened by its address, or here when that is already the page. */
 export function openHanded(id) { const hash = `#/play/youtube/${enc(id)}`; if (routeNow() === hash) openPlayer('youtube', id); else goTo(hash); }
-/** On to the playlist's next video. False when there is none. */
-export function listOn(tries = 0) { const v = listStep(1); if (!v) return false; openListed(v, tries); return true; }
+/** On to the playlist's next video. False when there is none, or while tiles are being added to a multi-view (it would be one). */
+export function listOn(tries = 0) { if (adding()) return false; const v = listStep(1); if (!v) return false; openListed(v, tries); return true; }
 // Back: the one before it, within the first three seconds; later in, this one's start, as a song's.
 function listBack() {
-  if (!inList() || !player || player.currentTime > 3) return false;
-  const v = listStep(-1); if (!v) return false;
+  if (!inList() || adding() || !player || player.currentTime > 3) return false;
+  const at = listHere(), v = listStep(current && current.sk === 'youtube' && at && String(current.id) === at.id ? -1 : 0); if (!v) return false; // (during Up Next's: the one it came after)
   openListed(v);
   return true;
 }
@@ -572,7 +578,7 @@ function listBack() {
 // which. Not with TesFlix itself out of reach (`reopen` and no answer from it: the connection, not the video).
 function skipBad(reopen) {
   const c = current;
-  if (!c || !(c.byList >= 0) || c.byList >= PASS_OVER || !navigator.onLine || (player && player.stats && player.stats.drawn > 0) || !listNext()) return false;
+  if (!c || !(c.byList >= 0) || c.byList >= PASS_OVER || !navigator.onLine || adding() || (player && player.stats && player.stats.drawn > 0) || !listNext()) return false;
   if (reopen && c.unreached) return false;
   const name = c.title || (listHere() || {}).title;
   setTimeout(() => { if (current === c && listOn(c.byList + 1)) toast(name ? `Skipped: ${name}` : 'Skipped a video that can’t be played'); }, 0);
@@ -1112,7 +1118,10 @@ function wirePip() {
 }
 // (The same for every kind of video: the X stops it; Picture in picture, or a swipe down on the
 // picture, keeps it playing small. Not the browser's own player, which can't be copied small.)
-const keeps = () => !!current && !!player && (current.pipWanted || current.mini) && player.state !== 'error' && player.state !== 'ended' && player.state !== 'idle';
+// (One opened straight into the small player, a playlist's next, is kept while it loads, and the one that ended while what
+// comes next is asked for: a page opened in that moment closed the player and ended the playlist.)
+let goingOn = false;
+const keeps = () => !!current && !!player && (current.pipWanted || current.mini) && player.state !== 'error' && (player.state !== 'ended' || goingOn) && (player.state !== 'idle' || !!current.small);
 // A film in the small player: press along its bottom line and drag to move through it, or hold it a moment. While held the
 // line lifts into a track with a knob and the second line of text gives the time; the film goes there on letting go. A
 // plain tap there does what a tap there did before the line was one (opens the player, or the card's own drag takes a

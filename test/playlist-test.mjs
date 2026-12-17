@@ -48,5 +48,11 @@ P.handPlaylist({ id: 'pl.X', items, i: 0, all: true }); const all = P.openedInLi
 P.handPlaylist({ id: 'pl.X', items, i: 1 });
 ok(all === true && P.openedInList('youtube', 'b') === false, 'Play chose its first video; a tap is the person’s own choice');
 
+const lives = [{ id: 'L', title: 'L', live: true }, ...items];
+ok(P.handPlaylist({ id: 'pl.X', items: lives, i: 0 }) === null && P.handPlaylist({ id: 'pl.X', items: lives, i: 0, all: true }).id === 'a' && P.handPlaylist({ id: 'pl.X', items: lives, i: 3 }).id === 'c', 'a live video never ends: left out of the list, and alone when tapped');
+P.handPlaylist({ id: 'pl.X', items, i: 2, shuffle: true }); const sh = P.handedShuffled(P.handPlaylist({ id: 'pl.X', items, shuffle: true }).id);
+P.handPlaylist({ id: 'pl.X', items, i: 1 });
+ok(sh === true && P.handedShuffled('b') === false, 'a shuffle says so, for "Play for everyone"');
+
 console.log(`${n - bad} of ${n} passed`);
 process.exit(bad ? 1 : 0);
