@@ -3,6 +3,7 @@
 // into a small tile, the long ones (Crunchyroll, Disney+, HBO Max, Hulu) couldn't be read in the vehicle (2026-12-16). A Live
 // TV provider has no logo: its tile from Settings. '' where there is nothing to show.
 import { LOGOS } from './icons.js';
+import { esc } from './util.js';
 import { sources } from './core.js';
 import { SERVICES } from './services.js';
 import { kindTile, svcTile } from './settings.js'; // (each imports the other's kin: none is used until something plays)
@@ -21,6 +22,12 @@ export function markOf(sk, size = 17) {
   const s = sources().find(x => x.id === sk); if (s) return kindTile(s);
   const v = SERVICES.find(x => x.id === sk);
   return v ? svcTile(v) : '';
+}
+/** A service's full logo standing for its name (Settings), its lettering `size` px; '' where it has none (a Live TV provider, a
+ *  device). Plex Channels wears Plex's logo, so "Channels" is written after it. */
+export function nameLogo(id, size) {
+  const l = logoAt(id, size), v = l && SERVICES.find(x => x.id === id);
+  return v ? `<span class="svc-lg" role="img" aria-label="${esc(v.name)}">${l}${id === 'plexlive' ? '<b aria-hidden="true">Channels</b>' : ''}</span>` : '';
 }
 /** Is `name` only what the logo already says ("Plex" beside Plex's)? A server's own name isn't. */
 export const markSays = (sk, name) => { const k = kindOf(sk), v = SERVICES.find(x => x.id === k); return !!(LOGOS[k] && v && name && v.name.toLowerCase() === String(name).toLowerCase()); };
