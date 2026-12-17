@@ -7,6 +7,7 @@ Made for a vehicle full of people: parents up front with the speakers and the sa
 - Browse the libraries and services on the vehicle, and search them.
 - Play something on the vehicle's screen (it asks first if something is already on), pause, skip, seek, pick subtitles, audio and quality, and go up and down live channels.
 - Add films, episodes, videos and songs to one Up Next for the whole vehicle. Each phone has a name and a colour, so everyone sees who added what. Drag to reorder, swipe to remove, tap to play now.
+- Open your YouTube playlists and play or shuffle them. Watch later and Liked videos stay off phones.
 - Type on the PC during a PC game or on its desktop.
 - Hold the phone button on the vehicle to disconnect every phone. Phones stay for the day, or until idle for 30 minutes (Settings → Devices).
 

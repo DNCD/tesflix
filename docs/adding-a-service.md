@@ -10,7 +10,7 @@ For a new video service, music service, or place games come from. The general pr
 4. Add its page.
 5. Add tests.
 
-Settings → Sources needs no code: its tab, row and chooser tile come from the entry.
+Settings → Sources needs no code: its tab, row and chooser tile come from the entry and its logo.
 
 ## A new service ships listed
 
@@ -31,11 +31,11 @@ A service that reaches the main branch is offered to everyone and expected to wo
 | Field | What it is |
 |---|---|
 | `id` | Lowercase letters and digits. |
-| `name`, `what` | The name, and one short line for the chooser. |
+| `name`, `what` | The name, and one line for the chooser, short enough for its tile (about 30 characters). |
 | `type` | `watch`, `music` or `games`. Exactly one. |
 | `shelf` | Its group on the Watch and Music shelves: `libraries` for a server of the person's own media (Plex, Jellyfin), `services` for everything else. Say which, and why, in the pull request. Games entries say `services`. |
 | `also` | A second type it truly serves (Plex: music). Usually left out. |
-| `tile` | A class from `style.css` and an icon key from `icons.js`. |
+| `tile` | A class from `style.css` and an icon key from `icons.js`: its small icon, in Settings only where it has no logo (below). |
 | `add` | `{go: '#/…'}` opens a page; `{post: '/api/…'}` switches it on. |
 | `kinds`, `flag` or `device` | How TesFlix knows it is connected. Exactly one. |
 | `manage`, `signout` | For a `flag` service: its own page, and the address that signs out of it (POST). Settings → Sources then gives it the same page every sign-in service has: whose account, Open, and Hold to sign out. |
@@ -78,8 +78,9 @@ Video that has to play on the service's own page plays in a browser on the serve
 
 Such a service whose sign-in asks for a password signs in on TesFlix's own form (`public/signin-form.js`). The server reads the step its sign-in page is on as `{head, notes, fields, buttons}` (a note says whether it is one of the page's errors, and by which box: `NOTE_JS` in `lib/netflix.js`), enters what was typed as real keys, and presses its button (`signIn()` and `signInDo()`, as in `lib/netflix.js`, `lib/webvideo.js` and `lib/appletv.js`). The routes are `GET`/`POST …/signin/:code`, with a code from `POST …/pair`. The vehicle shows that code as a QR code for a phone; a screen with a keyboard of its own (anything `isTesla` in `public/util.js` says isn't the vehicle) shows the form in the card. The live picture is the fallback for a step the form can't show.
 
-A service played as Disney+ is needs only a spec in `lib/webservices.js`; its fields are listed at the top of that file. Two of them are about the service's own limits:
+A service played as Disney+ is needs only a spec in `lib/webservices.js`; its fields are listed at the top of that file. Some to know about:
 
+- `profilePage`: the address of its "who is watching" page, for TesFlix's own profile sheet. `chooser`: for one that has no address and opens over the page (Crunchyroll), the button that brings it up and what shows while it is up.
 - `refused`: the selector of its player's own notice that it won't play (Crunchyroll's "Stream Limit Reached"). Opening a title stops there, and the vehicle shows the notice's own words.
 - `letGo`: its player holds a stream until its own site leaves it. Its own link to its front page is pressed before its page is put away.
 
@@ -144,6 +145,8 @@ The service supplies, in `LOGOS` in `public/icons.js`:
 - **The SVG**, from the service's brand page or a recognised free logo source, its source and terms added to `THIRD-PARTY.md`. Plain shapes only (paths, polygons, rects, circles; gradients if the logo has them): no script, styles, links, images or metadata. Class `mark`, `aria-hidden="true"`, and the viewBox cropped to the ink.
 - **`f`**, its size: the logo is drawn C × f tall.
 - **`mid`**, where its lettering's centre line sits, from the top, as a fraction of its height.
+
+The same logo stands before the title in the player, on each multi-view tile, and for the service's name in Settings → Sources (`public/mark.js`). A service without one shows its `tile` there.
 
 ### Measuring f and mid
 
