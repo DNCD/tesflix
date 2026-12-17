@@ -2,7 +2,7 @@
 // quality, audio and subtitles.
 import { $, esc, enc, anyPhone, onAnyPhoneChange, onPhone, onPhoneChange } from './util.js';
 import { markOf, markSays } from './mark.js';
-import { cardMeta, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
+import { cardMeta, clearCard, keepMedia, keepPlaying, keepPosition, mediaButtons, skipTally } from './util.js';
 import { LEVEL_SAY, followerRows, goTo, levelSaid, levelSeg, ringedInitial, routeNow, rowLevel, rowSay } from './util.js';
 import { Player, setBoost, setCut, setMasterVolume, unlockAudio, supported, engineName, soundLines, pageSpeed } from './player.js';
 import { LIFT_TOP, keepLift, liftAt, liftFor, liftHeard, liftLevel, liftOf, liftSource } from './lift.js';
@@ -1348,8 +1348,10 @@ export function closePlayer(silent, nextSk = '') {
 
 // The vehicle's card and the wheel, this video's again after a game had them (gamesound.js).
 let wheel = null;
-export function videoCard() { if (!current || !wheel) return; mediaButtons(wheel); if (current.card) cardMeta(...current.card); }
-export const videoOn = () => !!current && !!player && (player.state === 'playing' || player.state === 'buffering');
+export function videoCard() { if (!current || !wheel) return; mediaButtons(wheel); if (current.card) cardMeta(...current.card); else clearCard(); } // (a multi-view names nothing on the card)
+// (On while it plays, and while the next of a playlist or Up Next is found and loads: a game in the small window took the card
+// for those seconds at each step.)
+export const videoOn = () => !!current && !!player && (goingOn || ['playing', 'buffering', 'idle'].includes(player.state));
 // A controller's right stick over a video (nav.js): the volume by so many points, and through the video by so much of it. The
 // bar moves with it and shows the time; the video goes there once, as the stick is let go.
 let nudge = null, scrub = null, scrubOver = false; // (scrubOver: the video went while the stick was held; the next one isn't moved by it)

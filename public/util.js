@@ -155,6 +155,8 @@ export function keepPosition(duration, position) {
   posAt = Date.now();
   try { navigator.mediaSession.setPositionState({ duration, position: Math.max(0, Math.min(duration, position || 0)), playbackRate: 1 }); } catch {}
 }
+/** Nothing named on the card (a multi-view's, after a game had it). */
+export function clearCard() { cardKey = ''; try { navigator.mediaSession.metadata = null; } catch {} }
 /** Nothing with a length is on: the bar of what was before goes. */
 export function noPosition() { posAt = 0; try { navigator.mediaSession.setPositionState(); } catch {} }
 /** What the wheel's next and previous do just now, for a controller's bumpers (nav.js). */
