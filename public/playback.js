@@ -1344,6 +1344,18 @@ export function closePlayer(silent, nextSk = '') {
   publishState();
 }
 
+// A controller's right stick over a video (nav.js): the volume by so many points, and through the video by so much of it. The
+// bar moves with it and shows the time; the video goes there once, as the stick is let go.
+let nudge = null, scrub = null;
+export function nudgeVolume(d) { if (nudge && current && current.sk !== 'multi') nudge(d); }
+export function scrubBy(part) {
+  const s = $('p-seek');
+  if (!current || current.sk === 'multi' || !player || s.disabled || $('player').classList.contains('nf-ad') || !(player.duration || liveBack())) return;
+  if (scrub == null) scrub = Number(s.value) / 1000;
+  scrub = Math.max(0, Math.min(1, scrub + part));
+  s.value = String(Math.round(scrub * 1000)); s.dispatchEvent(new Event('input'));
+}
+export function scrubEnd() { if (scrub == null) return; scrub = null; if (player && current) $('p-seek').dispatchEvent(new Event('change')); }
 export function wirePlayer() {
   const p = () => player;
   $('p-play').onclick = (e) => { e.stopPropagation(); unlockAudio(); if (!p()) return; const first = p().state === 'ended' && listAgain(); if (first) return openListed(first); p().state === 'playing' ? p().pause() : p().play(); };
@@ -1482,7 +1494,7 @@ export function wirePlayer() {
     // shows where); a tap elsewhere sets that level. Nothing changes as it is pressed: a move of 6 px makes it a drag, from
     // anywhere (the speaker too), a lift in place a tap. Taken down to muted, the level brought back is the one from before,
     // not the last on the way down. (A following screen's sets the level as it is pressed, as before.)
-    let vdrag = null, back = 100;
+    let vdrag = null, back = 100, was0 = null; // (was0: the level a controller's stick is moving, in parts of a point)
     const now = () => Number(vv.getAttribute('aria-valuenow')) || 0;
     const onIcon = (e) => e.clientY > vv.querySelector(':scope > .sun').getBoundingClientRect().top - 12;
     const lift = (pct) => {
@@ -1519,6 +1531,7 @@ export function wirePlayer() {
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { put(cur + step); e.preventDefault(); }
       if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { put(cur - step); e.preventDefault(); }
     });
+    nudge = (d) => { if (!vv.offsetWidth) return; was0 = was0 == null || Math.abs(was0 - now()) > 3 ? now() : was0; was0 = Math.max(0, Math.min(hi, was0 + d * (hi > 100 ? 1.5 : 1))); if (Math.round(was0) !== now()) put(Math.round(was0)); showControls(); };
     // (A phone has no slider: style.css. The kept level comes back as the window stops being a phone's.)
     if (!isRear) onAnyPhoneChange(() => setLift(now(), false));
   }

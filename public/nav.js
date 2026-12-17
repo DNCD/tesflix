@@ -1,10 +1,14 @@
 // Moving around without touching the screen: arrow keys and a game controller's
 // D-pad or left stick move a focus ring between cards and buttons, Enter or A opens,
-// Escape or B goes back. Usage: initNav({ mode, back, player }).
+// Escape or B goes back. The controller's other buttons: LB and RB the tab at the foot of the page before and after, LT
+// and RT the page's own tabs, the right stick scrolls (and slides a row) and leaves the ring where it is, X a card's menu
+// and Y the search. Over a video: the right stick is the volume and moves through it, LB and RB the one before and after.
+// Usage: initNav({ mode, back, player, page }).
 //   mode()    'page' (move between things), 'player' (keys drive the video) or 'off'
 //             (a game is on screen: the controller and keys belong to it)
 //   back()    go back a page
-//   player    { toggle(), skip(seconds), close() }
+//   player    { toggle(), skip(seconds), close(), step(d), volume(points), scrub(part), scrubbed() }
+//   page      { tab(d), sub(d), menu(card), search(), step(d) } (step: the song before or after, over the full music player)
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), [tabindex]:not([tabindex="-1"])';
 
 const visible = (el) => {
@@ -52,10 +56,11 @@ function next(from, dir, list) {
   return best;
 }
 
+const PS = /054c|dualshock|dualsense|playstation/i; // (its buttons are called L1, R1, L2 and R2)
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // The ring shows while keys or a controller are in use, and goes when a finger takes over.
 const ringOn = () => document.body.classList.add('nav-on');
-addEventListener('pointerdown', () => document.body.classList.remove('nav-on'), true);
+addEventListener('pointerdown', () => document.body.classList.remove('nav-on', 'pad-on'), true);
 function focus(el) {
   if (!el) return false;
   ringOn();
@@ -64,13 +69,17 @@ function focus(el) {
   return true;
 }
 
+// What the right stick left behind: the ring is taken up again from what is on the screen, if its own place has gone off it.
+let scrolled = false;
+const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 80 && r.top < innerHeight - 80 && r.right > 0 && r.left < innerWidth; };
 function move(dir) {
   const list = candidates();
   if (!list.length) return false;
-  const at = document.activeElement;
-  if (!at || at === document.body || !list.includes(at)) {
+  const at = document.activeElement, left = scrolled && at && !onScreen(at);
+  scrolled = false;
+  if (!at || at === document.body || !list.includes(at) || left) {
     // Nothing chosen yet: start with the first thing on the page itself, not the top bar.
-    const inView = list.filter(el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; });
+    const inView = list.filter(left ? onScreen : (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; });
     const main = inView.find(el => el.closest('#view, .sheet-card, #p-menu, .controls, .np-main')) || inView[0] || list[0];
     return focus(main);
   }
@@ -83,9 +92,27 @@ function move(dir) {
   return focus(next(at, dir, list));
 }
 
+// The right stick: the page (or the sheet or menu over it) up and down, and the row the ring is in, else the one nearest the
+// middle of the screen, sideways. The further it is held, the faster. Not under a raised shelf, which scrolling puts away.
+const scrolls = (el, way) => { for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const s = getComputedStyle(e); if (/(auto|scroll)/.test(way === 'x' ? s.overflowX : s.overflowY) && (way === 'x' ? e.scrollWidth > e.clientWidth + 4 : e.scrollHeight > e.clientHeight + 4)) return e; } return null; };
+function glideBy(x, y, dt) {
+  if (shelfUp()) return;
+  const top = layer(), at = document.activeElement, fast = (v) => v * Math.abs(v) * dt;
+  if (Math.abs(y) >= Math.abs(x)) {
+    const box = top === document.body ? null : scrolls(top.contains(at) ? at : top.firstElementChild, 'y') || [top, ...top.querySelectorAll('*')].find(e => scrolls(e, 'y') === e);
+    if (top === document.body) window.scrollBy({ top: fast(y) * 1.7, behavior: 'instant' }); else if (box) box.scrollBy({ top: fast(y) * 1.4, behavior: 'instant' });
+  } else {
+    const mid = innerHeight / 2, off = (e) => { const r = e.getBoundingClientRect(); return Math.abs(r.top + r.height / 2 - mid); };
+    const row = (at && at !== document.body && onScreen(at) && scrolls(at, 'x')) || [...top.querySelectorAll('.row, .mz-row, .eps, .chips')].filter(e => visible(e) && scrolls(e, 'x') === e).sort((a, b) => off(a) - off(b))[0];
+    if (row) row.scrollBy({ left: fast(x) * 1.9, behavior: 'instant' });
+  }
+  scrolled = true;
+}
+
 const typing = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(el.type)));
 
-export function initNav({ mode, back, player }) {
+export function initNav({ mode, back, player, page }) {
+  let from = null; // (the card whose menu X opened: the ring goes back to it)
   const act = (what) => {
     const m = mode();
     if (m === 'off') return false;
@@ -112,7 +139,7 @@ export function initNav({ mode, back, player }) {
       if (tab) { tab.click(); focus(tab); return true; }
       if (at && at !== document.body) at.blur();
       const sheet = document.querySelector('.pin-sheet, #sheet:not([hidden]), #p-menu:not([hidden])');
-      if (sheet) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; }
+      if (sheet) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); if (from) setTimeout(() => { if (from && from.isConnected && layer() === document.body) focus(from); from = null; }, 80); return true; }
       if (m === 'player') return player.close(), true;
       back();
       return true;
@@ -142,20 +169,48 @@ export function initNav({ mode, back, player }) {
 
   // Controller: D-pad or left stick moves (repeating while held), A opens, B goes back.
   let held = '', heldAt = 0, repeatAt = 0, wasA = false, wasB = false, polling = false;
+  let was = [], lastAt = 0, scrubbing = false;
+  const STILL = 0.18; // (a stick at rest isn't quite at nothing)
+  // LB, RB, LT, RT, X and Y, each once a press.
+  const extra = (i) => {
+    const m = mode(), sheet = layer() !== document.body, np = !!document.querySelector('#np:not([hidden])');
+    document.body.classList.add('pad-on'); // (their letters show by what they turn: style.css)
+    if (m === 'player') { if (i === 4 || i === 5) player.step(i === 4 ? -1 : 1); return; }
+    if ((i === 4 || i === 5) && np) return page.step(i === 4 ? -1 : 1);
+    if (sheet) return; // (a sheet, a menu or the PIN pad is up: what is under it stays)
+    ringOn();
+    if (i === 4 || i === 5) return page.tab(i === 4 ? -1 : 1);
+    if (shelfUp()) return;
+    if (i === 6 || i === 7) return page.sub(i === 6 ? -1 : 1);
+    if (i === 2) { const at = document.activeElement; if (at && at !== document.body) { page.menu(at); from = at; setTimeout(() => { const b = document.querySelector('#sheet:not([hidden]) .sheet-card button'); if (b) focus(b); }, 80); } return; }
+    if (i === 3) page.search();
+  };
+  const rightStick = (x, y, dt) => {
+    if (Math.abs(x) < STILL) x = 0; if (Math.abs(y) < STILL) y = 0;
+    if (mode() !== 'player' || layer().id !== 'player') { if (scrubbing) { scrubbing = false; player.scrubbed(); } if (x || y) glideBy(x, y, dt); return; }
+    if (scrubbing || Math.abs(x) > Math.abs(y)) { // (once moving through it, until let go)
+      if (x) { scrubbing = true; player.scrub(x * Math.abs(x) * dt * 0.00012); } else if (scrubbing && !y) { scrubbing = false; player.scrubbed(); }
+    } else if (y) player.volume(-y * dt * 0.06);
+  };
   const poll = () => {
     const pads = (navigator.getGamepads ? [...navigator.getGamepads()] : []).filter(Boolean);
     if (!pads.length) { polling = false; return; }
     requestAnimationFrame(poll);
-    if (mode() === 'off' || document.hidden) { held = ''; wasA = wasB = true; return; } // (true: a button held as a game ends doesn't fire here)
+    const at = performance.now(), dt = Math.min(50, at - lastAt); lastAt = at;
+    if (mode() === 'off' || document.hidden) { held = ''; wasA = wasB = true; was = Array(8).fill(true); return; } // (true: a button held as a game ends doesn't fire here)
     const p = pads[0], b = (i) => !!(p.buttons[i] && p.buttons[i].pressed), ax = p.axes || [];
     const dir = b(14) || ax[0] < -0.6 ? 'left' : b(15) || ax[0] > 0.6 ? 'right' : b(12) || ax[1] < -0.6 ? 'up' : b(13) || ax[1] > 0.6 ? 'down' : '';
     const now = performance.now();
+    if (dir) document.body.classList.add('pad-on');
     if (dir !== held) { held = dir; heldAt = now; repeatAt = now + 380; if (dir) act(dir); }
     else if (dir && now >= repeatAt) { repeatAt = now + 140; act(dir); }
     const a = b(0), bb = b(1);
     if (a && !wasA) act('ok');
     if (bb && !wasB) act('back');
     wasA = a; wasB = bb;
+    for (const i of [2, 3, 4, 5, 6, 7]) { const on = b(i) || ((p.buttons[i] || {}).value || 0) > 0.5; if (on && !was[i]) extra(i); was[i] = on; }
+    document.body.classList.toggle('pad-ps', PS.test(p.id));
+    rightStick(ax[2] || 0, ax[3] || 0, dt);
   };
   const startPolling = () => { if (!polling) { polling = true; requestAnimationFrame(poll); } };
   addEventListener('gamepadconnected', startPolling);

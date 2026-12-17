@@ -11,7 +11,7 @@ import { closeWeb, searchWeb, showWeb } from './web.js';
 import { closeYtv, showYtv } from './youtubetv.js';
 import { closePrime, searchPrime, showPrime } from './prime.js';
 import { closeAppleTv, searchAppleTv, showAppleTv } from './appletv.js';
-import { $, esc, enc, drawFsBtn, fsCan, fsToggle, isTesla, onFsChange, onPhone, onPhoneChange } from './util.js';
+import { $, esc, enc, drawFsBtn, fsCan, fsToggle, isTesla, onFsChange, onPhone, onPhoneChange, pressMedia } from './util.js';
 import { allSections, api, forgetHome, hooks, liveSources, pref, prefs, reloadSession, sectionCache, session, sized, smooth, sourceName, sources, toast, view } from './core.js';
 import { BRAND, ICONS, isMark, logo } from './icons.js';
 import { itemHref, playHref } from './cards.js';
@@ -31,7 +31,7 @@ import { isFriend, loadProfiles, profiles, renderWhoBtn, showFriendWait, showWho
 import { carId, closeSheet, connectCar, phoneTipAway, phoneTipVisit, publishState } from './phones.js';
 import { stepAside as followStepAside } from './follow.js';
 import { gearSync, gearTipAway, gearTipVisit } from './signedout.js';
-import { closePlayer, current, minimizePlayer, openPlayer, player, report, wirePlayer } from './playback.js';
+import { closePlayer, current, minimizePlayer, nudgeVolume, openPlayer, player, report, scrubBy, scrubEnd, wirePlayer } from './playback.js';
 import { multiCommand, showMulti } from './multiview.js';
 import { closeGame, game, inPip, openGame, showGameLib, showGames, showPcAdd, showPsAdd, warmGameArt } from './games.js';
 // What the shared core asks of the other parts (it loads first, so it can't import them).
@@ -870,8 +870,35 @@ initNav({
     toggle: () => (current && current.sk === 'multi' ? multiCommand({ type: 'toggle' }) : $('p-play').click()),
     skip: (d) => (current && current.sk === 'multi' ? multiCommand({ type: 'skip', d }) : (d < 0 ? $('p-rew') : $('p-fwd')).click()),
     close: () => leavePlayer(),
+    step: (d) => pressMedia(d < 0 ? 'prev' : 'next'), // (as the steering wheel's)
+    volume: (d) => nudgeVolume(d), scrub: (part) => scrubBy(part), scrubbed: () => scrubEnd(),
+  },
+  page: {
+    tab: dockStep, sub: chipStep, step: (d) => pressMedia(d < 0 ? 'prev' : 'next'),
+    menu: (at) => { const el = at.closest('[data-item]'), r = el && el.getBoundingClientRect(); if (el) el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 20 })); }, // (what holding it opens: watched.js)
+    search: () => { const b = $('search-open'); if ($('bar').hidden) return; if (b.offsetWidth) b.click(); else $('search').focus(); },
   },
 });
+// A controller's LB and RB: the tab before or after, round the ends, pins too. Watch and Music raise their shelf, the ring on
+// the app last used there. LT and RT: the page's own tabs (its .lib-tabs, else its first line of chips with one lit).
+function dockStep(d) {
+  const list = [...$('dock').querySelectorAll('a')].filter(a => a.offsetWidth);
+  if ($('dock').hidden || !list.length) return;
+  let i = list.findIndex(a => a.classList.contains('shelf-open'));
+  if (i < 0) i = list.findIndex(a => a.classList.contains('on'));
+  const a = list[i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length], kind = a.dataset.kind;
+  if (!kind) closeShelf();
+  a.click();
+  if (kind) setTimeout(() => { const el = $('shelf'), lead = el.hidden ? null : el.querySelector(`[data-app="${CSS.escape(String(lastApp()[kind] || ''))}"]`) || el.querySelector('.shelf-tile'); if (lead) lead.focus({ preventScroll: true }); }, 60);
+}
+function chipStep(d) {
+  const line = [...view.querySelectorAll('.lib-tabs'), ...view.querySelectorAll('.chips:not(.lib-tabs):not(.sc-chips)')].find(n => n.offsetWidth && (n.matches('.lib-tabs') || n.querySelector('.chip.on')));
+  const list = line ? [...line.querySelectorAll('.chip')].filter(c => c.offsetWidth) : [], i = list.findIndex(c => c.classList.contains('on'));
+  if (list.length < 2) return;
+  const c = list[i < 0 ? (d > 0 ? 0 : list.length - 1) : (i + d + list.length) % list.length]; // (a page under none of them, a playlist: from the ends)
+  c.scrollIntoView({ block: 'nearest', inline: 'center' });
+  c.click();
+}
 
 // The top bar darkens once the page has scrolled (on Home it starts light, over the big picture: style.css).
 addEventListener('scroll', () => document.body.classList.toggle('scrolled', window.scrollY > 24), { passive: true });
