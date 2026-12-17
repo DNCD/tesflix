@@ -1996,15 +1996,15 @@ app.get('/api/src/:sk/img', wrap(async (req, res) => {
 }));
 // What's playing's picture, copied where the vehicle's own Now Playing card can fetch it (above).
 app.post('/api/card-art', wrap(async (req, res) => {
-  const m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(String((req.body || {}).src || ''));
-  if (!m) return res.status(400).json({ error: 'bad request' });
-  const q = Object.fromEntries(new URLSearchParams(m[2]));
-  const r = relayed.hasPics(m[1]) ? await relayedPic(m[1], q) : await sources.image(m[1], q, 512, 512);
+  const src = String((req.body || {}).src || ''), m = /^\/api\/src\/([\w-]{1,40})\/img\?(.{1,2000})$/.exec(src), game = m ? null : cardart.cover(src); // (a source's picture, or a game's cover from its service: lib/cardart.js)
+  if (!m && !game) return res.status(400).json({ error: 'bad request' });
+  const q = m ? Object.fromEntries(new URLSearchParams(m[2])) : null;
+  const r = game ? await game : relayed.hasPics(m[1]) ? await relayedPic(m[1], q) : await sources.image(m[1], q, 512, 512);
   if (!r.ok) return res.status(404).end();
   const type = r.headers.get('content-type') || 'image/jpeg';
   if (!/^image\/(jpeg|png|webp|gif)/.test(type)) return res.status(415).end();
-  const body = Buffer.from(await r.arrayBuffer());
-  if (body.length > 3e6) return res.status(413).end();
+  const body = await readCapped(r, 3e6).catch(() => null);
+  if (!body) return res.status(413).end();
   // Three sizes of it in its own shape, each said to be a JPEG, as the sites whose pictures the vehicle's card
   // does show give theirs (YouTube Music's page: 60 to 544 across, each `image/jpeg`; YouTube's: one of 320x180).
   const made = await Promise.all([128, 256, 512].map((n) => cardart.fit(body, n)));

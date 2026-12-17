@@ -398,7 +398,7 @@ export async function openPlayer(sk, id, here = false, opened = false) {
   // Next: what's first in Up Next, else the next episode. Previous: back to the start of this one.
   // A live channel opened from a list: the next and previous channel in it (channelStep).
   // (A multi-view: the tile heard, public/multiview.js.)
-  mediaButtons(multi ? multiMedia() : { isPaused: () => !player || player.paused, play: () => player && player.play(), pause: () => player && player.pause(),
+  wheel = mediaButtons(multi ? multiMedia() : { isPaused: () => !player || player.paused, play: () => player && player.play(), pause: () => player && player.pause(),
     next: () => { if (channelStep(1)) return; if (!carQueue.length && current && current.nextEp && !inList()) goNextEp(); else playNext(false); },
     prev: () => { if (channelStep(-1) || listBack()) return; if (player && current && !current.live) player.seek(0); },
     now: () => (player ? player.currentTime : 0), seekTo: (t) => { if (player && current && !current.live) player.seek(t); } });
@@ -484,7 +484,8 @@ export async function openPlayer(sk, id, here = false, opened = false) {
       $('p-sub').textContent = markSays(sk, sourceName(sk)) ? current.about : current.subtitle;
     }
     // What's playing, for wherever the car or the browser shows it (as music does: music.js).
-    cardMeta({ title: meta.title || '', artist: current.subtitle || $('p-sub').textContent }, (!meta.live && meta.poster) || meta.art || meta.thumb, meta.art || meta.thumb);
+    current.card = [{ title: meta.title || '', artist: current.subtitle || $('p-sub').textContent }, (!meta.live && meta.poster) || meta.art || meta.thumb, meta.art || meta.thumb];
+    cardMeta(...current.card);
     if (chosen) sayChosen(meta.title || 'something'); // ("iPad chose Sintel", with Undo) // (the vehicle's own Now Playing card, util.js: a film's poster, an episode's show's, cut to a square by the server: lib/cardart.js. A wide picture lost its sides on the card and left its people tiny, 2026-12-16; it is shown only where there is no poster)
     if ((p.resume || sk === 'spotify') && !meta.live && meta.viewOffset > 30 && !isFinished(meta.viewOffset, meta.duration) && !(current.byList >= 0 && meta.duration < SONG)) start = meta.viewOffset; // (finished.js: as the server decides it)
     if (inBrowser(sk) && !meta.live) start = meta.viewOffset || 0; // (the film is taken from where Netflix has it)
@@ -1312,6 +1313,7 @@ function reportHealth(done = true) {
     sid: current.sid, done, title: current.title || '', sub: current.about ?? current.subtitle ?? '', tl: current.tl, build: myBuild() } }).catch(() => {});
 }
 export function closePlayer(silent, nextSk = '') {
+  if (scrub != null) { scrub = null; scrubOver = true; seeking = false; $('p-bubble').hidden = true; }
   endMiniSeek(); // (held on the small player's line as it went: the next film's time and bar aren't held still)
   const m = $('mini');
   if (m.classList.contains('vmini')) { m.classList.remove('vmini', 'pip'); pipCorner(''); m.hidden = true; m.innerHTML = ''; }
@@ -1344,6 +1346,22 @@ export function closePlayer(silent, nextSk = '') {
   publishState();
 }
 
+// The vehicle's card and the wheel, this video's again after a game had them (gamesound.js).
+let wheel = null;
+export function videoCard() { if (!current || !wheel) return; mediaButtons(wheel); if (current.card) cardMeta(...current.card); }
+export const videoOn = () => !!current && !!player && (player.state === 'playing' || player.state === 'buffering');
+// A controller's right stick over a video (nav.js): the volume by so many points, and through the video by so much of it. The
+// bar moves with it and shows the time; the video goes there once, as the stick is let go.
+let nudge = null, scrub = null, scrubOver = false; // (scrubOver: the video went while the stick was held; the next one isn't moved by it)
+export function nudgeVolume(d) { if (nudge && current && current.sk !== 'multi') nudge(d); }
+export function scrubBy(part) {
+  const s = $('p-seek');
+  if (scrubOver || !current || current.sk === 'multi' || !player || s.disabled || $('player').classList.contains('nf-ad') || !(player.duration || liveBack())) return;
+  if (scrub == null) scrub = Number(s.value) / 1000;
+  scrub = Math.max(0, Math.min(1, scrub + part));
+  s.value = String(Math.round(scrub * 1000)); s.dispatchEvent(new Event('input'));
+}
+export function scrubEnd() { scrubOver = false; if (scrub == null) return; scrub = null; if (player && current) $('p-seek').dispatchEvent(new Event('change')); }
 export function wirePlayer() {
   const p = () => player;
   $('p-play').onclick = (e) => { e.stopPropagation(); unlockAudio(); if (!p()) return; const first = p().state === 'ended' && listAgain(); if (first) return openListed(first); p().state === 'playing' ? p().pause() : p().play(); };
@@ -1482,7 +1500,7 @@ export function wirePlayer() {
     // shows where); a tap elsewhere sets that level. Nothing changes as it is pressed: a move of 6 px makes it a drag, from
     // anywhere (the speaker too), a lift in place a tap. Taken down to muted, the level brought back is the one from before,
     // not the last on the way down. (A following screen's sets the level as it is pressed, as before.)
-    let vdrag = null, back = 100;
+    let vdrag = null, back = 100, was0 = null; // (was0: the level a controller's stick is moving, in parts of a point)
     const now = () => Number(vv.getAttribute('aria-valuenow')) || 0;
     const onIcon = (e) => e.clientY > vv.querySelector(':scope > .sun').getBoundingClientRect().top - 12;
     const lift = (pct) => {
@@ -1519,6 +1537,7 @@ export function wirePlayer() {
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { put(cur + step); e.preventDefault(); }
       if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { put(cur - step); e.preventDefault(); }
     });
+    nudge = (d) => { if (!vv.offsetWidth) return; was0 = was0 == null || Math.abs(was0 - now()) > 3 ? now() : was0; was0 = Math.max(0, Math.min(hi, was0 + d * (hi > 100 ? 1.5 : 1))); if (Math.round(was0) !== now()) put(Math.round(was0)); showControls(); };
     // (A phone has no slider: style.css. The kept level comes back as the window stops being a phone's.)
     if (!isRear) onAnyPhoneChange(() => setLift(now(), false));
   }

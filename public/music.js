@@ -422,6 +422,8 @@ function reportMusic(state) {
   music.reported = state;
   api(`/api/src/${t.sk}/progress`, { body: { id: t.id, state, time: p.currentTime, duration: p.duration } }).catch(() => {});
 }
+/** The vehicle's card and the wheel, the song's again after a game had them (gamesound.js). */
+export function musicCard() { const t = curTrack(); if (music.player && t) mediaSession(t); }
 function mediaSession(t) {
   if (!('mediaSession' in navigator)) return;
   try {

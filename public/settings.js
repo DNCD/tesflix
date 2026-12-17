@@ -239,7 +239,7 @@ export async function showSettings(section = 'sources', arg) {
         <span class="hint">Auto adjusts the quality to your connection speed.</span></div></div>
       ${isFriend() && !session.xbox && !session.gfn && !session.psn ? '' : `<p class="group-h">Games</p>
       <div class="group"><div class="set-row col">${seg('gameQuality', GAME_QUALITY[p.gameQuality] ? p.gameQuality : 'auto', [['auto', 'Auto'], ['high', 'Best'], ['balanced', 'Balanced'], ['data', 'Data saver']])}
-        <span class="hint">Auto adjusts the quality to your connection speed. Best: 1080p at 60, about 15 Mb/s. Balanced: 720p at 60, about 8. Data saver: 720p at 30, about 4. Applies from the next game you start.</span></div></div>`}
+        <span class="hint">Auto adjusts the quality to your connection speed. Best: 1080p at 60, about 15 Mb/s. Balanced: 720p at 60, about 8. Data saver: 720p at 30, about 4 (Xbox stays at 60). Change it during a game from its menu.</span></div></div>`}
       <p class="group-h">Player</p>
       <div class="group">
         ${toggle('resume', p.resume, 'Resume where you left off')}
