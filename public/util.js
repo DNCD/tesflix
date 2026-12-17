@@ -155,6 +155,8 @@ export function keepPosition(duration, position) {
   posAt = Date.now();
   try { navigator.mediaSession.setPositionState({ duration, position: Math.max(0, Math.min(duration, position || 0)), playbackRate: 1 }); } catch {}
 }
+/** What the wheel's next and previous do just now, for a controller's bumpers (nav.js). */
+export const pressMedia = (name) => { if (buttons && buttons[name]) buttons[name](); };
 /** What's playing, for the system's media controls: `m` is { title, artist, album }, `pic` its picture
  * (TesFlix's own address or another site's). The vehicle's card fetches the picture itself, without
  * the sign-in, so TesFlix's own pictures go there as a copy the server keeps (lib/cardart.js). */
@@ -202,7 +204,7 @@ export function cardMeta(m, pic, spare) { // (`spare`: the picture to show where
   setTimeout(() => { if (same() && !cardGiven) bare(); }, 6000); // (no picture came: the title alone)
   cardGiven = false;
   if (yt) { give([{ src: `https://i.ytimg.com/vi/${yt[1]}/mqdefault.jpg`, sizes: '320x180', type: 'image/jpeg' }]); return; }
-  const own = pic && /^\/api\/src\/[\w-]+\/img\?/.test(pic);
+  const own = pic && (m.copy || /^\/api\/src\/[\w-]+\/img\?/.test(pic)); // (`copy`: a game's cover from its service, cut as a poster is)
   if (!own) { give([{ src: `${pic}${pic.includes('?') ? '&' : '?'}w=512&h=512`, sizes: '512x512' }]); return; }
   const made = (src) => fetch('/api/card-art', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src, build: (new RegExp('/v/([^/]+)/').exec(import.meta.url) || [])[1] || '' }) }).then(r => r.ok ? r.json() : null);
   made(pic).then(j => (j && j.url) || !spare || spare === pic || !same() ? j : made(spare))

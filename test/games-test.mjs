@@ -93,5 +93,23 @@ ok(m.readInt16LE(6) === 1000 && m.readInt16LE(8) === 32767 && m.readInt16LE(10) 
   ok(!transcodeArgs('libx264', { codec: 'h264', height: 720, fps: 60 }, { height: 720, fps: 60, kbps: 5500 }).join(' ').includes('scale='), 'no resize when only the rate changes');
 }
 
+// ---- Xbox's picture size, and the data limit changed during a game ----
+{
+  const { deviceInfo, osOf } = await import('../lib/games/xbox.js'), { relayToCar } = await import('../lib/games/relay.js'), { coverAt, cover } = await import('../lib/cardart.js');
+  const big = JSON.parse(deviceInfo(false)).dev, small = JSON.parse(deviceInfo(true)).dev;
+  ok(big.os.name === 'windows' && big.displayInfo.dimensions.heightInPixels === 1080 && small.os.name === 'android' && small.displayInfo.dimensions.heightInPixels === 720 && osOf(true) === 'android', 'Xbox is told of a 1080p desktop, or of a 720p phone for Balanced and Data saver');
+  const { PassThrough } = await import('node:stream'), sent = [], asked = [];
+  let on = true;
+  const ws = { readyState: 1, bufferedAmount: 9e6, send: (x) => { if (typeof x === 'string') sent.push(JSON.parse(x)); } }, tel = { log() {} };
+  const r = relayToCar({ stdout: new PassThrough(), stdin: new PassThrough() }, ws, { tel, hevc: () => false, adapt: { kbps: 15000, height: 1080, fps: 60, on: () => on, setKbps: (k) => asked.push(k) } });
+  await new Promise(x => setTimeout(x, 4200));
+  const fell = asked.length; on = false; r.best(); const back = asked[asked.length - 1]; const n = asked.length;
+  await new Promise(x => setTimeout(x, 2500)); r.done();
+  ok(fell > 0 && asked[0] < 15000 && back === 15000 && asked.length === n, `Auto asks Xbox for less when the connection falls behind (${asked.slice(0, fell).join(', ')} kb/s); a fixed quality stops that, and asks for all of it again`);
+  ok(coverAt('https://store-images.s-microsoft.com/image/a?w=600') && coverAt('https://img.nvidiagrid.net/apps/1/a.jpg') && coverAt('https://shared.akamai.steamstatic.com/a/library_600x900.jpg')
+    && ['http://img.nvidiagrid.net/a', 'https://evil.example/https://img.nvidiagrid.net/a', 'https://img.nvidiagrid.net.evil.example/a', 'https://steamstatic.com.evil.example/a', 'https://img.nvidiagrid.net@evil.example/a', 'http://192.168.1.1/', '', null].every(u => !coverAt(u) && cover(u) === null),
+    'a game’s cover is fetched from its service’s picture servers alone');
+}
+
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log('games: all good');

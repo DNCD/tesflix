@@ -225,6 +225,8 @@ export function playGame(canvas, opts) {
   // own small buffer on the audio thread, so late packets and busy moments on the
   // page don't break it up. Browsers without AudioWorklet schedule buffers instead.
   let worklet = null, workletReady = false, pendingPcm = [];
+  let vol = null, quiet = !!opts.quiet; // (the mute: public/gamesound.js. The sound goes on arriving, so it is back at once)
+  const out = () => { if (!vol) { vol = audio.createGain(); vol.gain.value = quiet ? 0 : 1; vol.connect(audio.destination); } return vol; };
   function setupAudio() {
     if (audioDec || typeof AudioDecoder !== 'function') return;
     audio = audio || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive', sampleRate: audioCfg.rate });
@@ -233,7 +235,7 @@ export function playGame(canvas, opts) {
       audio.audioWorklet.addModule(new URL('./game-audio.js', import.meta.url)).then(() => {
         if (ended) return;
         worklet = new AudioWorkletNode(audio, 'tc-game-audio', { numberOfInputs: 0, outputChannelCount: [2] });
-        worklet.connect(audio.destination);
+        worklet.connect(out());
         worklet.port.onmessage = (e) => { if (e.data && e.data.stats) addAudioStats(e.data.stats); };
         workletReady = true;
         for (const m of pendingPcm) worklet.port.postMessage(m, m.pcm.map(a => a.buffer));
@@ -258,7 +260,7 @@ export function playGame(canvas, opts) {
           if (nextAt < now || nextAt > now + 0.3) { if (nextAt) tel.audioResets++; nextAt = now + 0.06; }
           const src = audio.createBufferSource();
           src.buffer = buf;
-          src.connect(audio.destination);
+          src.connect(out());
           src.start(nextAt);
           nextAt += buf.duration;
         } catch {} finally { data.close(); }
@@ -409,6 +411,9 @@ export function playGame(canvas, opts) {
     /** A stream this screen holds itself can say how its connection is doing ({rttMs, lostPct}); the others can't (null). */
     net() { return ws.net ? ws.net() : Promise.resolve(null); },
     quality: () => quality,
+    setQuiet(on) { quiet = !!on; if (vol) vol.gain.setTargetAtTime(quiet ? 0 : 1, audio.currentTime, 0.015); },
+    /** Xbox: the data limit chosen during the game, {kbps, auto} (lib/games/xbox.js). */
+    rate(r) { if (ws.readyState === 1) ws.send(JSON.stringify({ cmd: 'rate', ...r })); },
     menuClosed() { menuOpen = false; comboSince = 0; lastSent = ''; },
     /** The touch controller's state: {buttons, l2, r2, lx, ly, rx, ry} (sticks -1…1). */
     setTouch(t) { Object.assign(touch, t); readPad(); },

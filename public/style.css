@@ -77,6 +77,11 @@ body:has(#mini:not([hidden])) .view { padding-bottom: 220px; }
 /* ---- Floating tab bar ----------------------------------------------------------------- */
 .dock { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 10; max-width: calc(100vw - 48px); height: 68px; padding: 6px; border-radius: 34px; background: rgba(30,30,32,.62); border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%); box-shadow: 0 20px 50px rgba(0,0,0,.55); display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .dock a { flex: 0 0 auto; height: 56px; padding: 0 22px; border-radius: 28px; display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; color: var(--fg-2); white-space: nowrap; }
+/* A controller in use: the letters of what turns the tabs, at either end of the dock and of a page's own tabs (nav.js). */
+body.pad-on:not(.rm) #dock::before, body.pad-on:not(.rm) #dock::after, body.pad-on:not(.rm) #view .lib-tabs::before, body.pad-on:not(.rm) #view .lib-tabs::after { content: 'LB'; flex: 0 0 auto; align-self: center; min-width: 36px; height: 27px; padding: 0 7px; box-sizing: border-box; border: 1.5px solid rgba(255,255,255,.4); border-radius: 9px; color: var(--fg); font-size: 13px; font-weight: 700; line-height: 24px; text-align: center; }
+body.pad-on:not(.rm) #dock::before { margin: 0 4px 0 8px; } body.pad-on:not(.rm) #dock::after { content: 'RB'; margin: 0 8px 0 4px; }
+body.pad-on:not(.rm) #view .lib-tabs::before { content: 'LT'; } body.pad-on:not(.rm) #view .lib-tabs::after { content: 'RT'; }
+body.pad-on.pad-ps #dock::before { content: 'L1' !important; } body.pad-on.pad-ps #dock::after { content: 'R1' !important; } body.pad-on.pad-ps #view .lib-tabs::before { content: 'L2' !important; } body.pad-on.pad-ps #view .lib-tabs::after { content: 'R2' !important; }
 .dock a small { font-weight: 500; font-size: 14px; color: var(--fg-2); }
 .dock a.on { background: rgba(255,255,255,.16); color: var(--fg); }
 
@@ -1591,6 +1596,12 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 .game-msg.ended .spin { display: none; }
 @keyframes g-spin { to { transform: rotate(360deg); } }
 .game-more { position: absolute; top: 20px; right: 20px; opacity: .55; font-weight: 800; letter-spacing: .05em; }
+/* Every game's mute, beside the button in the corner: the menu's three dots, or the X of GeForce NOW's wait. Muted, it is lit. */
+.game-snd { position: absolute; top: 20px; right: 88px; z-index: 4; opacity: .55; }
+.game-snd.on, .gfn-wait .game-snd { opacity: 1; }
+.game-q { display: flex; gap: 4px; padding: 4px; border-radius: 30px; background: rgba(255,255,255,.10); }
+.game-q button { flex: 1 1 auto; min-height: 50px; padding: 0 6px; border: 0; border-radius: 26px; background: transparent; color: var(--fg-2); font: inherit; font-size: 16px; font-weight: 600; white-space: nowrap; }
+.game-q button.on { background: rgba(255,255,255,.9); color: var(--bg); }
 .game.menu-open .tpad { opacity: 0; pointer-events: none; }
 .game-menu { position: absolute; z-index: 5; width: min(460px, calc(100% - 32px)); padding: 18px; border-radius: 32px; display: flex; flex-direction: column; gap: 10px; }
 .game-menu .btn { width: 100%; }
@@ -1707,7 +1718,7 @@ body.flat .search-drop { backdrop-filter: none; -webkit-backdrop-filter: none; b
 /* Picture in picture: the game in a corner while you browse */
 .game-pip-x { display: none; }
 .game.pip { inset: auto 24px 112px auto; width: min(420px, 46vw); height: auto; aspect-ratio: 16 / 9; border-radius: 18px; overflow: hidden; z-index: 70; box-shadow: 0 20px 60px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.14); cursor: pointer; transition: box-shadow .2s; }
-.game.pip .tpad, .game.pip .game-more, .game.pip .game-menu, .game.pip .game-pull, .game.pip .game-stats { display: none; }
+.game.pip .tpad, .game.pip .game-snd, .game.pip .game-more, .game.pip .game-menu, .game.pip .game-pull, .game.pip .game-stats { display: none; }
 .game-stats { left: 24px; top: 24px; z-index: 3; color: #fff; }
 .game.pip .game-msg { font-size: 14px; gap: 8px; }
 .game.pip .game-pip-x { display: grid; place-items: center; position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; z-index: 2; }
@@ -1842,7 +1853,6 @@ body.nav-on .chan:focus, .chan:focus-visible { outline: 3px solid #fff; outline-
 .setup.gfn-wait .gfn-q:has(.gfn-ad[hidden])::before { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,.78)); } /* (the game's picture, darkened under the wait's lines) */
 .setup.gfn-wait .gfn-ad { position: absolute; inset: 0; width: auto; aspect-ratio: auto; border-radius: 0; border: 0; }
 .setup.gfn-wait .gfn-ad[hidden] { display: none; }
-.setup.gfn-wait .gfn-snd { right: 104px; top: 24px; } /* (beside the X, not under it) */
 .setup.gfn-wait .sc-body { position: absolute; left: 24px; bottom: 24px; width: auto; max-width: min(760px, calc(100% - 48px)); box-sizing: border-box; padding: 14px 22px 16px; border-radius: 22px; background: rgba(0,0,0,.6); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); display: block; text-align: left; pointer-events: none; }
 .setup.gfn-wait .sc-body h1 { font-size: 26px; margin: 0 0 4px; }
 .setup.gfn-wait .sc-body > :not(h1):not(.btn) { margin: 0; justify-content: flex-start; }
@@ -1855,9 +1865,6 @@ body.nav-on .chan:focus, .chan:focus-visible { outline: 3px solid #fff; outline-
 /* (The picture keeps its own shape and sits in the middle, so a touch on it lands where it shows.) */
 .gfn-ad canvas { position: absolute; inset: 0; margin: auto; width: min(100%, calc(100vh * 16 / 9)); width: min(100%, calc(100dvh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; display: block; background: #000; }
 .gfn-ad canvas[hidden] { display: none; }
-.gfn-snd { position: absolute; right: 14px; top: 14px; width: 56px; height: 56px; border-radius: 50%; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; cursor: pointer; }
-.gfn-snd svg { width: 26px; height: 26px; }
-.gfn-snd[aria-pressed="true"] { background: rgba(255,255,255,.92); color: #000; }
 
 /* The Games page's shelf: every source is a case. Spines (name, light, mark) for all of them,
    and the one pulled out takes the room that is left. */
